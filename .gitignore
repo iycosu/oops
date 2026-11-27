@@ -1,0 +1,62 @@
+# oO!ps holds code only. Nothing below may be committed.
+# If a test ever needs one of these (for example a reference replay),
+# add a narrow exception on purpose; don't loosen a whole rule.
+
+# Replays and beatmaps
+*.osr
+*.osu
+*.osz
+*.olz
+*.osk
+*.osb
+
+# osu!lazer database and copied game files
+*.realm
+*.realm.lock
+*.dll
+lazer-sr/
+
+# Player data, per-note data, dumps
+*.parquet
+*.pkl
+*.pickle
+*.sql
+*.zip
+*.rar
+*.7z
+data/
+replays/
+players/
+beatmaps/
+beatmap dump/
+
+# Health check-in data
+check-ins*
+daily check-in*
+
+# Keys and secrets
+*api*.txt
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Web and desktop builds
+node_modules/
+dist/
+build/
+target/
+
+# Editors and system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
