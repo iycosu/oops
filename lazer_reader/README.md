@@ -21,4 +21,4 @@ Read only: it never writes to the osu! folders and never reads the game's memory
 
 ## Status
 
-First version. Not yet tested against a real database in this repository.
+First version. Checked on one real database (2026-11-27): it listed the same 3,680 scores as the project's earlier script, with every compared field equal. There is no automated test yet, because a test needs a database file and those are never stored in this repository.

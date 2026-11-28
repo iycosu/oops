@@ -122,17 +122,20 @@ class LazerData:
                 max_combo=scores.get(a, i, "MaxCombo"),
                 mods=scores.get(a, i, "Mods", "str"),
                 statistics=scores.get(a, i, "Statistics", "str"),
-                beatmap_md5=scores.get(a, i, "BeatmapHash", "str"),
                 replay_hash=replay,
                 replay_file=store_path(replay),
-                map_hash=None,
-                map_file=None,
+                # the beatmap file's hash as the score recorded it; used when the
+                # score is no longer linked to a beatmap in the database
+                map_hash=scores.get(a, i, "BeatmapHash", "str") or None,
+                beatmap_in_database=False,
             )
+            d["map_file"] = store_path(d["map_hash"]) if d["map_hash"] else None
             mrow = maps.linked(scores.get(a, i, "BeatmapInfo"))
             if mrow is not None:
                 ma, mi = mrow
-                h = maps.get(ma, mi, "Hash", "str")
+                h = maps.get(ma, mi, "Hash", "str") or d["map_hash"]
                 d.update(
+                    beatmap_in_database=True,
                     beatmap_id=maps.get(ma, mi, "OnlineID"),
                     difficulty_name=maps.get(ma, mi, "DifficultyName", "str"),
                     map_hash=h,

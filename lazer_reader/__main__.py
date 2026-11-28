@@ -26,8 +26,8 @@ def main(argv):
         print(__doc__)
         return 2
     scores = data.scores(int(argv[3]))
-    with_map = sum(1 for s in scores if s["map_file"])
-    print("%d scores with a replay; %d of them have a beatmap file listed" % (len(scores), with_map))
+    linked = sum(1 for s in scores if s["beatmap_in_database"])
+    print("%d scores with a replay; %d of them are linked to a beatmap in the database" % (len(scores), linked))
     for s in scores[-10:]:
         when = datetime.datetime.fromtimestamp(s["date"], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
         print("%s  %s - %s [%s]  %.2f%%" % (when, s.get("artist"), s.get("title"),
