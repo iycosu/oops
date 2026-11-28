@@ -3,6 +3,7 @@
 //! It keeps the app's own data in the app's data folder on this PC. Nothing
 //! here talks to a server.
 
+mod lazer;
 mod store;
 
 use serde_json::Value;
@@ -39,6 +40,21 @@ fn settings_save(app: tauri::AppHandle, setting: Value) -> Result<(), String> {
     )
 }
 
+/// The players found in this PC's osu!lazer data, most saved replays first.
+///
+/// Reads only: it copies lazer's database file into the app's own data
+/// folder and reads the copy. Nothing in the osu! folder is changed.
+#[tauri::command]
+fn lazer_players(app: tauri::AppHandle) -> Result<Value, String> {
+    let osu = lazer::osu_folder(&app)?;
+    let copy = oops_lazer_reader::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
+    let players = oops_lazer_reader::users(&copy)?;
+    Ok(serde_json::json!({
+        "osu_folder": osu.to_string_lossy(),
+        "players": players,
+    }))
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -53,6 +69,7 @@ pub fn run() {
             checkins_save,
             settings_load,
             settings_save,
+            lazer_players,
             data_folder
         ])
         .run(tauri::generate_context!())

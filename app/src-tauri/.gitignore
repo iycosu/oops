@@ -9,3 +9,5 @@
 # The store crate is built on its own when its tests run
 /store-core/target/
 /store-core/Cargo.lock
+/lazer-reader/target/
+/lazer-reader/Cargo.lock

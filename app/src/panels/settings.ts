@@ -1,6 +1,7 @@
 // The settings panel. For now: the theme.
 
 import { THEMES, ThemeId, loadTheme, saveTheme, showTheme } from "../data/settings";
+import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
   const status = document.createElement("p");
@@ -54,7 +55,32 @@ export async function initSettings(panel: HTMLElement) {
   const label = document.createElement("h2");
   label.textContent = "Theme";
   box.append(label, choices, status);
-  panel.replaceChildren(heading, box);
+
+  // Player
+  const playerBox = document.createElement("section");
+  playerBox.className = "ci-sub";
+  const playerHead = document.createElement("h2");
+  playerHead.textContent = "Player";
+  const playerNow = document.createElement("p");
+  playerNow.className = "set-player";
+  const playerNote = document.createElement("p");
+  playerNote.className = "hint";
+  playerNote.textContent = "All data in oO!ps comes only from this player.";
+  const change = document.createElement("button");
+  change.type = "button";
+  change.className = "set-button";
+  change.textContent = "Change player";
+  change.addEventListener("click", () => openPlayerPicker(true));
+  const showPlayer = () => {
+    const p = currentPlayer();
+    playerNow.textContent = p ? playerLabel(p) : "No player chosen yet.";
+    change.textContent = p ? "Change player" : "Choose player";
+  };
+  document.addEventListener("oops:player-changed", showPlayer);
+  showPlayer();
+  playerBox.append(playerHead, playerNow, playerNote, change);
+
+  panel.replaceChildren(heading, playerBox, box);
 
   try {
     const saved = await loadTheme();

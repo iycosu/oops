@@ -531,3 +531,145 @@ td.none {
   background: var(--panel);
   border: 1px solid var(--line);
 }
+
+.foot-end {
+  margin-left: auto;
+}
+
+.set-player {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.set-button,
+.pl-use,
+.pl-cancel {
+  margin-top: 10px;
+  padding: 6px 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.set-button:hover,
+.pl-use:hover,
+.pl-cancel:hover {
+  border-color: var(--accent);
+}
+
+/* ---- which player are you ---- */
+
+.pl-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 20px;
+  overflow: auto;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.pl-box {
+  width: 100%;
+  max-width: 560px;
+  padding: 24px 26px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.pl-box > p {
+  margin: 0 0 10px;
+}
+
+.pl-only {
+  padding: 10px 12px;
+  font-weight: 600;
+  background: var(--bg);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+}
+
+.pl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  margin: 14px 0;
+  overflow: auto;
+}
+
+.pl-choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 12px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pl-choice:hover,
+.pl-choice.current {
+  border-color: var(--accent);
+}
+
+.pl-name {
+  font-weight: 600;
+}
+
+.pl-id {
+  grid-row: 2;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.pl-count {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.pl-manual {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.pl-manual label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+
+.pl-manualrow {
+  display: flex;
+  gap: 8px;
+}
+
+.pl-manualrow input {
+  flex: 1;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.pl-manualrow .pl-use {
+  margin-top: 0;
+}
+
+.pl-error {
+  color: var(--band-red);
+}
+
+.pl-status:empty {
+  display: none;
+}
