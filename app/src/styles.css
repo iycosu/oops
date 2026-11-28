@@ -102,7 +102,3 @@ h1 {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
-
-.foot span:last-child {
-  margin-left: auto;
-}
