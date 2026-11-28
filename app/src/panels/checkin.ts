@@ -326,10 +326,13 @@ async function save() {
   entry.updated_at = now;
   button.disabled = true;
   try {
+    const wasNew = isNew;
     await saveCheckin(entry);
     all = await loadCheckins();
     open(all.find((c) => c.id === entry.id) ?? entry);
     q("#ci-status").textContent = "Saved.";
+    // Tell the rest of the app. A new check-in for today sends the player on to the session screen.
+    root.dispatchEvent(new CustomEvent("oops:checkin-saved", { bubbles: true, detail: { isNew: wasNew, date: entry.date } }));
   } catch (err) {
     q("#ci-status").textContent = `Not saved: ${err}`;
   } finally {

@@ -1,5 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { checkedInToday, loadCheckins } from "./data/checkins";
+import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
 
 function showTab(name: string) {
@@ -39,4 +39,9 @@ window.addEventListener("DOMContentLoaded", () => {
   const checkin = document.querySelector<HTMLElement>("#checkin");
   if (checkin) initCheckin(checkin);
   openFirstScreen();
+  // Saving a new check-in for today moves on to Current session; editing one stays put.
+  document.addEventListener("oops:checkin-saved", (e) => {
+    const { isNew, date } = (e as CustomEvent<{ isNew: boolean; date: string }>).detail;
+    if (isNew && date === today()) showTab("session");
+  });
 });
