@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { checkedInToday, loadCheckins } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
 
 function showTab(name: string) {
@@ -21,6 +22,15 @@ async function showVersion() {
   }
 }
 
+// The app opens on Check-in until one has been saved today, then on Current session.
+async function openFirstScreen() {
+  try {
+    showTab(checkedInToday(await loadCheckins()) ? "session" : "checkin");
+  } catch {
+    showTab("checkin"); // the check-in panel explains what went wrong
+  }
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((tab) => {
     tab.addEventListener("click", () => showTab(tab.dataset.tab ?? "session"));
@@ -28,4 +38,5 @@ window.addEventListener("DOMContentLoaded", () => {
   showVersion();
   const checkin = document.querySelector<HTMLElement>("#checkin");
   if (checkin) initCheckin(checkin);
+  openFirstScreen();
 });

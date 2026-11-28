@@ -91,6 +91,19 @@ export async function saveCheckin(checkin: Checkin): Promise<void> {
   localStorage.setItem(BROWSER_KEY, JSON.stringify(list));
 }
 
+/** Today's date as check-ins store it (local, YYYY-MM-DD). */
+export function today(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Whether a check-in has been saved today. */
+export function checkedInToday(list: Checkin[]): boolean {
+  const day = today();
+  return list.some((c) => c.date === day);
+}
+
 /** The most recent check-in, or null. Used by anything that plans training. */
 export function latestCheckin(list: Checkin[]): Checkin | null {
   return list.length ? list[list.length - 1] : null;
