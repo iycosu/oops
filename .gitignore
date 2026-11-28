@@ -60,3 +60,7 @@ target/
 .idea/
 .DS_Store
 Thumbs.db
+
+# osu!lazer file store copies
+files/
+client.realm*

@@ -134,8 +134,15 @@ class LazerData:
                 u["with_replay"] += 1
         return sorted(out.values(), key=lambda u: (-u["with_replay"], -u["scores"]))
 
-    def scores(self, user_id):
-        """The user's osu!standard scores that have a saved replay, oldest first."""
+    def scores(self, user_id, osu_folder=None):
+        """The user's osu!standard scores that have a saved replay, oldest first.
+
+        With `osu_folder` (the osu! folder, or any folder holding a copy of its
+        `files` tree), each score also says whether its replay and beatmap
+        files are really there: `replay_exists`, `map_exists`, and `scoreable`
+        (both exist). A play whose beatmap was deleted or updated since has a
+        replay but no beatmap file, and can't be scored.
+        """
         users = self._table("RealmUser")
         scores = self._table("Score")
         maps = self._table("Beatmap")
@@ -192,6 +199,11 @@ class LazerData:
                     d.update(ar=diff.get(row[0], row[1], "ApproachRate", "dbl"),
                              cs=diff.get(row[0], row[1], "CircleSize", "dbl"),
                              od=diff.get(row[0], row[1], "OverallDifficulty", "dbl"))
+            if osu_folder is not None:
+                d["replay_exists"] = os.path.isfile(os.path.join(osu_folder, d["replay_file"]))
+                d["map_exists"] = bool(d["map_file"]) and os.path.isfile(
+                    os.path.join(osu_folder, d["map_file"]))
+                d["scoreable"] = d["replay_exists"] and d["map_exists"]
             out.append(d)
         out.sort(key=lambda d: d["date"])
         return out
