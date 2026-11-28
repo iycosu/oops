@@ -1,8 +1,8 @@
 // Which player the app is for.
 //
 // A lazer database holds scores from many players (imported and watched
-// replays), so the player picks themselves once. Everything the app shows,
-// tracks and trains on comes only from that player's plays.
+// replays), so the player picks themselves once. Everything the app shows
+// and tracks comes only from that player's plays.
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getSetting, setSetting } from "./settings";

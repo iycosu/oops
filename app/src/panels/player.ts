@@ -88,7 +88,7 @@ export async function openPlayerPicker(canCancel: boolean) {
       "These are the players with replays saved in your osu!lazer data, most replays first. Pick yourself.",
     ]),
     el("p", { class: "pl-only" }, [
-      "All data in oO!ps will come only from this player: everything it shows, tracks and trains on.",
+      "All data in oO!ps will come only from this player: everything it shows and tracks.",
     ]),
     list,
     el("div", { class: "pl-manual" }, [
