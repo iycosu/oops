@@ -1,0 +1,28 @@
+import { getVersion } from "@tauri-apps/api/app";
+
+function showTab(name: string) {
+  document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((tab) => {
+    tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
+  });
+  document.querySelectorAll<HTMLElement>("[data-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.panel !== name;
+  });
+}
+
+async function showVersion() {
+  const el = document.querySelector("#version");
+  if (!el) return;
+  try {
+    el.textContent = `oO!ps ${await getVersion()}`;
+  } catch {
+    // Outside the desktop app (a plain browser) there is no version to ask for.
+    el.textContent = "oO!ps";
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => showTab(tab.dataset.tab ?? "session"));
+  });
+  showVersion();
+});

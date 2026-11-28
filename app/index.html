@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>oO!ps</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <header class="top">
+      <div class="name">oO!ps</div>
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button role="tab" data-tab="session" aria-selected="true">Current session</button>
+        <button role="tab" data-tab="checkin" aria-selected="false">Check-in</button>
+        <button role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
+        <button role="tab" data-tab="skills" aria-selected="false">Skills</button>
+        <button role="tab" data-tab="training" aria-selected="false">Training</button>
+      </nav>
+    </header>
+
+    <main>
+      <section role="tabpanel" data-panel="session">
+        <h1>Current session</h1>
+        <p class="empty">Not built yet. This will show the plays of the session in progress.</p>
+      </section>
+      <section role="tabpanel" data-panel="checkin" hidden>
+        <h1>Check-in</h1>
+        <p class="empty">Not built yet. This will track how your hands and arms feel over time.</p>
+      </section>
+      <section role="tabpanel" data-panel="sessions" hidden>
+        <h1>Sessions</h1>
+        <p class="empty">Not built yet. This will let you browse past sessions.</p>
+      </section>
+      <section role="tabpanel" data-panel="skills" hidden>
+        <h1>Skills</h1>
+        <p class="empty">Not built yet. This will show your level in each skill and how it is changing.</p>
+      </section>
+      <section role="tabpanel" data-panel="training" hidden>
+        <h1>Training</h1>
+        <p class="empty">Not built yet. This will suggest what to practise from the maps you have.</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span id="version">oO!ps</span>
+      <span>Experimental</span>
+      <span>oO!ps has no affiliation with ppy.</span>
+    </footer>
+  </body>
+</html>
