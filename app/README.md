@@ -6,7 +6,17 @@ Built with [Tauri](https://tauri.app). The screens are a web page (`index.html`,
 
 ## Status
 
-A shell only: five tabs with placeholders. Nothing is read from osu!lazer yet.
+Five tabs. **Check-in** works; the other four are placeholders. Nothing is read from osu!lazer yet.
+
+## Where the app keeps its data
+
+In the app's data folder on the player's PC, as plain JSON files that the scoring core and the trainer can also read:
+
+| File | What |
+|---|---|
+| `checkins.json` | Every check-in: `{"format": 1, "checkins": [...]}`. Health data: never uploaded. |
+
+Screens reach this data through `src/data/` (for check-ins, `src/data/checkins.ts`); the program side is `src-tauri/src/store.rs`.
 
 ## Safety choices
 

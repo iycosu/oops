@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { initCheckin } from "./panels/checkin";
 
 function showTab(name: string) {
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((tab) => {
@@ -25,4 +26,6 @@ window.addEventListener("DOMContentLoaded", () => {
     tab.addEventListener("click", () => showTab(tab.dataset.tab ?? "session"));
   });
   showVersion();
+  const checkin = document.querySelector<HTMLElement>("#checkin");
+  if (checkin) initCheckin(checkin);
 });

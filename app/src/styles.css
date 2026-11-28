@@ -5,6 +5,7 @@
   --text: #ece9ff;
   --muted: #a39fc4;
   --accent: #ff8a5c;
+  --warn: #f0b446;
 
   font-family: "Segoe UI", system-ui, sans-serif;
   font-size: 15px;
@@ -101,4 +102,292 @@ h1 {
   color: var(--muted);
   background: var(--panel);
   border-top: 1px solid var(--line);
+}
+
+/* ---- shared ---- */
+
+h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: var(--text);
+}
+
+input[type="date"],
+input[type="time"],
+select,
+textarea {
+  padding: 5px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color-scheme: dark;
+}
+
+/* ---- check-in ---- */
+
+#checkin {
+  max-width: 980px;
+}
+
+.ci-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.ci-head h1 {
+  margin-bottom: 2px;
+}
+
+.ci-head .hint {
+  margin: 0;
+  max-width: 60ch;
+}
+
+.ci-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-sub {
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ci-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ci-ready {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-ready.warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.ci-groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 32px;
+}
+
+@media (max-width: 760px) {
+  .ci-groups {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ci-row {
+  display: grid;
+  grid-template-columns: 170px 1fr 28px;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+}
+
+.ci-label {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.ci-ends {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ci-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.ci-row.high .ci-value {
+  color: var(--warn);
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.ci-row.high input[type="range"] {
+  accent-color: var(--warn);
+}
+
+.ci-sens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.ci-senslab {
+  width: 76px;
+  font-size: 14px;
+}
+
+.ci-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ci-seg button {
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ci-seg button[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.ci-alert {
+  margin: 10px 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: var(--text);
+  background: rgba(240, 180, 70, 0.12);
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+}
+
+.ci-notes {
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-notes textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 4px;
+  resize: vertical;
+}
+
+.ci-savebar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.ci-save {
+  padding: 8px 18px;
+  font-weight: 600;
+  color: var(--bg);
+  background: var(--accent);
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ci-save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ci-status {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-tablewrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+th,
+td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+th {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+td.n {
+  font-variant-numeric: tabular-nums;
+}
+
+td.high {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+td.none {
+  color: var(--muted);
+}
+
+#ci-hist tr {
+  cursor: pointer;
+}
+
+#ci-hist tr:hover td,
+#ci-hist tr.current td {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
