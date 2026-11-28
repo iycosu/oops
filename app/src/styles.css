@@ -194,14 +194,9 @@ textarea {
   gap: 12px;
 }
 
-.ci-ready {
+.ci-scale {
   font-size: 13px;
   color: var(--muted);
-}
-
-.ci-ready.warn {
-  color: var(--warn);
-  font-weight: 600;
 }
 
 .ci-groups {
@@ -225,14 +220,7 @@ textarea {
 }
 
 .ci-label {
-  display: flex;
-  flex-direction: column;
   line-height: 1.25;
-}
-
-.ci-ends {
-  font-size: 11px;
-  color: var(--muted);
 }
 
 .ci-value {
@@ -241,8 +229,30 @@ textarea {
   text-align: right;
 }
 
-.ci-row.high .ci-value {
-  color: var(--warn);
+/* body scores: 0-4 green, 5-6 yellow, 7-8 orange, 9-10 red */
+[data-band="green"] {
+  --band: #5fce8a;
+}
+
+[data-band="yellow"] {
+  --band: #f2d14b;
+}
+
+[data-band="orange"] {
+  --band: #ff9a3d;
+}
+
+[data-band="red"] {
+  --band: #ff5c5c;
+}
+
+.ci-row[data-band] .ci-value,
+td[data-band] {
+  color: var(--band);
+}
+
+td[data-band]:not([data-band="green"]) {
+  font-weight: 600;
 }
 
 input[type="range"] {
@@ -250,8 +260,8 @@ input[type="range"] {
   accent-color: var(--accent);
 }
 
-.ci-row.high input[type="range"] {
-  accent-color: var(--warn);
+.ci-row[data-band] input[type="range"] {
+  accent-color: var(--band);
 }
 
 .ci-sens {
@@ -369,11 +379,6 @@ td.n {
   font-variant-numeric: tabular-nums;
 }
 
-td.high {
-  color: var(--warn);
-  font-weight: 600;
-}
-
 td.none {
   color: var(--muted);
 }
@@ -390,4 +395,15 @@ td.none {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.ci-why {
+  max-width: 75ch;
+  margin: 18px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-why p {
+  margin: 0;
 }

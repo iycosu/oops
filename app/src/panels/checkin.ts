@@ -2,14 +2,14 @@
 
 import {
   BODY_AREAS,
-  BODY_THRESHOLD,
+  BODY_START,
   Checkin,
   GENERAL,
+  GENERAL_START,
   NERVE_SIGNS,
   SENSATIONS,
   ScoreKey,
-  areasAtThreshold,
-  dataFolder,
+  bodyBand,
   loadCheckins,
   saveCheckin,
 } from "../data/checkins";
@@ -17,6 +17,18 @@ import {
 const NEW = "__new__";
 const CARRY_OVER: ScoreKey[] = ["sleep_quality", "caffeine"]; // kept from the day's earlier check-in
 const KEEP_EDITING_MS = 60 * 60 * 1000; // reopen a check-in saved in the last hour
+
+// The history table: general feeling first, then every body area, then the rest.
+const HISTORY_COLS: { key: ScoreKey; short: string; body: boolean }[] = [
+  { key: GENERAL[0].key, short: GENERAL[0].short, body: false },
+  ...BODY_AREAS.map((a) => ({ key: a.key as ScoreKey, short: a.short, body: true })),
+  ...GENERAL.slice(1).map((g) => ({ key: g.key as ScoreKey, short: g.short, body: false })),
+];
+
+const WHY_CHECK_IN =
+  "osu! loads the same few muscles and tendons thousands of times a session, and overuse problems usually build up quietly before they hurt. " +
+  "Rating each area when you sit down makes a number that keeps creeping up visible early, while an easier day or a rest is still enough to settle it. " +
+  "It helps with frustration too: when a session goes badly and you can see that sleep, focus or a sore wrist was off that day, it reads as an off day, not as getting worse.";
 
 let all: Checkin[] = [];
 let draft: Checkin;
@@ -48,20 +60,24 @@ function ofDay(date: string): Checkin[] {
 
 function blank(date: string, time: string): Checkin {
   const scores = {} as Record<ScoreKey, number>;
-  for (const a of BODY_AREAS) scores[a.key] = 0;
-  for (const g of GENERAL) scores[g.key] = g.start;
+  for (const a of BODY_AREAS) scores[a.key] = BODY_START;
+  for (const g of GENERAL) scores[g.key] = GENERAL_START;
   const earlier = ofDay(date)[0];
   if (earlier) for (const k of CARRY_OVER) scores[k] = earlier.scores[k];
   return { id: "", date, time, at: "", scores, sensations: { tap: [], aim: [] }, notes: "", updated_at: "" };
 }
 
 function copy(c: Checkin): Checkin {
-  return JSON.parse(JSON.stringify(c));
+  const out: Checkin = JSON.parse(JSON.stringify(c));
+  // A check-in saved before an area or score existed opens with its starting value.
+  for (const a of BODY_AREAS) out.scores[a.key] ??= BODY_START;
+  for (const g of GENERAL) out.scores[g.key] ??= GENERAL_START;
+  return out;
 }
 
 // ---- building the panel ----------------------------------------------------
 
-function slider(key: ScoreKey, label: string, ends?: string): HTMLElement {
+function slider(key: ScoreKey, label: string): HTMLElement {
   const value = el("output", { class: "ci-value" });
   const input = el("input", { type: "range", min: "0", max: "10", step: "1", id: `ci-${key}` });
   input.dataset.score = key;
@@ -71,7 +87,6 @@ function slider(key: ScoreKey, label: string, ends?: string): HTMLElement {
     touched();
   });
   const text = el("label", { class: "ci-label", htmlFor: `ci-${key}` }, [label]);
-  if (ends) text.append(el("span", { class: "ci-ends" }, [ends]));
   const row = el("div", { class: "ci-row" }, [text, input, value]);
   row.dataset.row = key;
   return row;
@@ -102,8 +117,8 @@ function build() {
   const aim = el("div", { class: "ci-group" }, [el("h3", {}, ["Aiming"])]);
   for (const a of BODY_AREAS) (a.group === "tap" ? tap : aim).append(slider(a.key, a.label));
   const general = el("div", { class: "ci-groups" }, [
-    el("div", { class: "ci-group" }, GENERAL.slice(0, 3).map((g) => slider(g.key, g.label, `0 ${g.low} · 10 ${g.high}`))),
-    el("div", { class: "ci-group" }, GENERAL.slice(3).map((g) => slider(g.key, g.label, `0 ${g.low} · 10 ${g.high}`))),
+    el("div", { class: "ci-group" }, GENERAL.slice(0, 3).map((g) => slider(g.key, g.label))),
+    el("div", { class: "ci-group" }, GENERAL.slice(3).map((g) => slider(g.key, g.label))),
   ]);
 
   root.replaceChildren(
@@ -121,7 +136,7 @@ function build() {
       ]),
     ]),
     el("section", { class: "ci-sub" }, [
-      el("div", { class: "ci-subhead" }, [el("h2", {}, ["Body"]), el("div", { class: "ci-ready", id: "ci-ready" })]),
+      el("h2", {}, ["Body"]),
       el("div", { class: "ci-groups" }, [tap, aim]),
       el("p", { class: "hint" }, [
         "0 nothing · 1–2 barely noticeable · 3–4 mild · 5–6 clearly there · ",
@@ -129,7 +144,13 @@ function build() {
         " · 8–9 painful · 10 can't play",
       ]),
     ]),
-    el("section", { class: "ci-sub" }, [el("h2", {}, ["General"]), general]),
+    el("section", { class: "ci-sub" }, [
+      el("div", { class: "ci-subhead" }, [
+        el("h2", {}, ["General"]),
+        el("div", { class: "ci-scale" }, ["0 worse · 5 normal · 10 better"]),
+      ]),
+      general,
+    ]),
     el("section", { class: "ci-sub" }, [
       el("h2", {}, ["How it feels"]),
       el("div", { class: "ci-sens" }, [el("span", { class: "ci-senslab" }, ["Tap hand"]), sensationButtons("tap")]),
@@ -154,16 +175,17 @@ function build() {
             el(
               "tr",
               {},
-              ["Date", "Time", "Feel", "T-fing", "T-wrist", "T-arm", "T-shldr", "A-wrist", "A-arm", "Fatigue", "Focus", "Motiv", "Sleep", "Caff"].map(
-                (h) => el("th", {}, [h]),
-              ),
+              ["Date", "Time", ...HISTORY_COLS.map((c) => c.short)].map((h) => el("th", {}, [h])),
             ),
           ]),
           el("tbody", { id: "ci-hist" }),
         ]),
       ]),
       el("p", { class: "hint" }, ["Click a row to open and edit that check-in."]),
-      el("p", { class: "hint", id: "ci-where" }),
+    ]),
+    el("section", { class: "ci-why" }, [
+      el("h2", {}, ["Why check in"]),
+      el("p", {}, [WHY_CHECK_IN]),
     ]),
   );
   q("#ci-status").setAttribute("role", "status");
@@ -198,15 +220,8 @@ function paintScores() {
     input.value = String(v);
     const row = input.closest<HTMLElement>(".ci-row")!;
     row.querySelector("output")!.textContent = String(v);
-    const body = BODY_AREAS.some((a) => a.key === key);
-    row.classList.toggle("high", body && v >= BODY_THRESHOLD);
+    if (BODY_AREAS.some((a) => a.key === key)) row.dataset.band = bodyBand(v);
   });
-  const ready = q("#ci-ready");
-  const high = areasAtThreshold(draft);
-  ready.textContent = high.length
-    ? `${BODY_THRESHOLD}+ in: ${high.join(", ")}. Go light on that area today.`
-    : `No area at ${BODY_THRESHOLD} or above.`;
-  ready.classList.toggle("warn", high.length > 0);
 }
 
 function paintSensations() {
@@ -230,16 +245,13 @@ function paintPicker() {
 
 function paintHistory() {
   const body = q("#ci-hist");
-  const cols: ScoreKey[] = [
-    "general_feeling", "tap_finger", "tap_wrist", "tap_arm", "tap_shoulder", "aim_wrist", "aim_arm",
-    "fatigue", "focus", "motivation", "sleep_quality", "caffeine",
-  ];
   const rows = [...all].reverse().slice(0, 30).map((c) => {
     const tr = el("tr", {}, [el("td", {}, [c.date]), el("td", {}, [c.time || ""])]);
-    for (const k of cols) {
-      const v = c.scores[k];
-      const td = el("td", { class: "n" }, [v === undefined || v === null ? "" : String(v)]);
-      if (BODY_AREAS.some((a) => a.key === k) && v >= BODY_THRESHOLD) td.classList.add("high");
+    for (const col of HISTORY_COLS) {
+      const v = c.scores[col.key];
+      const known = v !== undefined && v !== null;
+      const td = el("td", { class: "n" }, [known ? String(v) : ""]);
+      if (known && col.body) td.dataset.band = bodyBand(v);
       tr.append(td);
     }
     tr.tabIndex = 0;
@@ -250,7 +262,7 @@ function paintHistory() {
     if (!isNew && c.id === draft.id) tr.classList.add("current");
     return tr;
   });
-  if (!rows.length) rows.push(el("tr", {}, [el("td", { colSpan: 14, class: "none" }, ["No check-ins yet."])]));
+  if (!rows.length) rows.push(el("tr", {}, [el("td", { colSpan: HISTORY_COLS.length + 2, class: "none" }, ["No check-ins yet."])]));
   body.replaceChildren(...rows);
 }
 
@@ -336,8 +348,4 @@ export async function initCheckin(panel: HTMLElement) {
     paint(`Check-ins could not be loaded: ${err}`);
     q<HTMLButtonElement>("#ci-save").disabled = true;
   }
-  const where = await dataFolder().catch(() => null);
-  q("#ci-where").textContent = where
-    ? `Check-ins are kept on this PC only, in ${where}. They are never uploaded.`
-    : "Check-ins are kept on this PC only. They are never uploaded.";
 }
