@@ -16,7 +16,27 @@ fn checkins_load(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
 /// Save one check-in. A check-in with the same id is replaced.
 #[tauri::command]
 fn checkins_save(app: tauri::AppHandle, checkin: Value) -> Result<(), String> {
-    store::save_item(&store::data_file(&app, store::CHECKINS_FILE)?, "checkins", checkin)
+    store::save_item(
+        &store::data_file(&app, store::CHECKINS_FILE)?,
+        "checkins",
+        checkin,
+    )
+}
+
+/// Every saved setting, as `{"id": <name>, "value": <value>}` items.
+#[tauri::command]
+fn settings_load(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
+    store::load_list(&store::data_file(&app, store::SETTINGS_FILE)?, "settings")
+}
+
+/// Save one setting. A setting with the same id is replaced.
+#[tauri::command]
+fn settings_save(app: tauri::AppHandle, setting: Value) -> Result<(), String> {
+    store::save_item(
+        &store::data_file(&app, store::SETTINGS_FILE)?,
+        "settings",
+        setting,
+    )
 }
 
 /// Where the app keeps its data, so the screens can tell the player.
@@ -31,6 +51,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             checkins_load,
             checkins_save,
+            settings_load,
+            settings_save,
             data_folder
         ])
         .run(tauri::generate_context!())

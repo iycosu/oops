@@ -1,6 +1,10 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
+import { initSettings } from "./panels/settings";
+import { applyRememberedTheme } from "./data/settings";
+
+applyRememberedTheme(); // before anything is drawn, so the window doesn't flash another theme
 
 function showTab(name: string) {
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((tab) => {
@@ -38,6 +42,8 @@ window.addEventListener("DOMContentLoaded", () => {
   showVersion();
   const checkin = document.querySelector<HTMLElement>("#checkin");
   if (checkin) initCheckin(checkin);
+  const settings = document.querySelector<HTMLElement>("#settings");
+  if (settings) initSettings(settings);
   openFirstScreen();
   // Saving a new check-in for today moves on to Current session; editing one stays put.
   document.addEventListener("oops:checkin-saved", (e) => {

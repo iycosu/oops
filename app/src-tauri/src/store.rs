@@ -7,10 +7,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::Manager;
 
 pub const CHECKINS_FILE: &str = "checkins.json";
+pub const SETTINGS_FILE: &str = "settings.json";
 
 /// The app's data folder, created if it isn't there yet.
 pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
