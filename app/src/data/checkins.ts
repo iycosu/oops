@@ -26,7 +26,8 @@ export const GENERAL_START = 5;
 
 export const GENERAL = [
   { key: "general_feeling", label: "General feeling", short: "Feel" },
-  { key: "fatigue", label: "Fatigue", short: "Fatigue" },
+  // "Energy" replaces the dashboard's "fatigue" (which ran the other way: 10 = exhausted).
+  { key: "energy", label: "Energy", short: "Energy" },
   { key: "focus", label: "Focus", short: "Focus" },
   { key: "motivation", label: "Motivation", short: "Motiv" },
   { key: "sleep_quality", label: "Sleep quality", short: "Sleep" },
