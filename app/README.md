@@ -17,7 +17,11 @@ In the app's data folder on the player's PC, as plain JSON files that the scorin
 | `checkins.json` | Every check-in: `{"format": 1, "checkins": [...]}`. Health data: never uploaded. |
 | `settings.json` | Settings such as the theme: `{"format": 1, "settings": [{"id": ..., "value": ...}]}`. |
 
-Screens reach this data through `src/data/` (for check-ins, `src/data/checkins.ts`); the program side is `src-tauri/src/store.rs`.
+Every save first keeps the previous file as `<name>.backup.json`, and a file the app can't read is never overwritten.
+
+**Protecting saved history.** `fixtures/` holds a made-up sample of every format the app has saved. Tests load them through the real code: `npm test` here, and `cargo test` in `src-tauri/store-core/`. Both run in seconds without building the app. When the saved format changes, add a new sample; never edit an old one.
+
+Screens reach this data through `src/data/` (for check-ins, `src/data/checkins.ts`); the program side is `src-tauri/store-core/` (reading and writing) and `src-tauri/src/store.rs` (where the files live).
 
 ## Safety choices
 

@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "checkins": [
+    {
+      "id": "2026-11-25",
+      "date": "2026-11-25",
+      "time": "06:14",
+      "at": "2026-11-25T11:15:18.242Z",
+      "scores": {
+        "tap_finger": 4, "tap_wrist": 3, "tap_arm": 4, "tap_shoulder": 3,
+        "aim_wrist": 3, "aim_arm": 3,
+        "general_feeling": 6, "fatigue": 4, "focus": 6, "motivation": 6, "sleep_quality": 4, "caffeine": 5
+      },
+      "sensations": { "tap": [], "aim": [] },
+      "notes": "",
+      "updated_at": "2026-11-25T11:15:18.242Z"
+    },
+    {
+      "id": "2026-11-25_2045",
+      "date": "2026-11-25",
+      "time": "20:45",
+      "at": "2026-11-26T01:46:23.550Z",
+      "scores": {
+        "tap_finger": 3, "tap_wrist": 3, "tap_arm": 3, "tap_shoulder": 3,
+        "aim_wrist": 3, "aim_arm": 3,
+        "general_feeling": 6, "fatigue": 0, "focus": 6, "motivation": 6, "sleep_quality": 4, "caffeine": 5
+      },
+      "sensations": { "tap": [], "aim": [] },
+      "notes": "second sitting",
+      "updated_at": "2026-11-26T01:46:23.550Z"
+    },
+    {
+      "id": "2026-11-28",
+      "date": "2026-11-28",
+      "time": "00:50",
+      "at": "2026-11-28T05:50:00.000Z",
+      "scores": {
+        "tap_finger": 3, "tap_wrist": 5, "tap_arm": 7, "tap_shoulder": 9,
+        "aim_finger": 6, "aim_wrist": 0, "aim_arm": 0, "aim_shoulder": 8,
+        "general_feeling": 5, "energy": 7, "focus": 5, "motivation": 5, "sleep_quality": 5, "caffeine": 5
+      },
+      "sensations": { "tap": ["tingling"], "aim": ["ache", "stiffness"] },
+      "notes": "made-up sample, not a real check-in",
+      "updated_at": "2026-11-28T05:50:00.000Z"
+    }
+  ]
+}

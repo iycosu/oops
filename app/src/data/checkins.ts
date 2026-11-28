@@ -67,16 +67,34 @@ export interface Checkin {
 
 const BROWSER_KEY = "oops.checkins";
 
+/**
+ * Bring check-ins saved by any earlier version into today's shape, oldest first.
+ *
+ * Nothing is dropped: fields this version doesn't know are kept as they are.
+ * - "fatigue" (10 = exhausted) from the first builds becomes "energy" (10 = fresh).
+ * - Body areas added later (aim fingers, aim shoulder) stay missing, shown blank.
+ */
+export function normaliseCheckins(raw: unknown[]): Checkin[] {
+  const list = raw.map((item) => {
+    const c = { ...(item as Record<string, unknown>) } as unknown as Checkin;
+    const scores = { ...((c.scores ?? {}) as Record<string, number>) };
+    if (scores.energy === undefined && typeof scores.fatigue === "number") {
+      scores.energy = 10 - scores.fatigue;
+    }
+    c.scores = scores as Record<ScoreKey, number>;
+    c.sensations = { tap: [...(c.sensations?.tap ?? [])], aim: [...(c.sensations?.aim ?? [])] };
+    c.time ??= "";
+    c.notes ??= "";
+    return c;
+  });
+  return list.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+}
+
 /** All check-ins, oldest first. */
 export async function loadCheckins(): Promise<Checkin[]> {
-  let list: Checkin[];
-  if (isTauri()) {
-    list = await invoke<Checkin[]>("checkins_load");
-  } else {
-    // Outside the desktop app (developing the screens in a browser).
-    list = JSON.parse(localStorage.getItem(BROWSER_KEY) ?? "[]");
-  }
-  return list.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  if (isTauri()) return normaliseCheckins(await invoke<unknown[]>("checkins_load"));
+  // Outside the desktop app (developing the screens in a browser).
+  return normaliseCheckins(JSON.parse(localStorage.getItem(BROWSER_KEY) ?? "[]"));
 }
 
 export async function saveCheckin(checkin: Checkin): Promise<void> {
