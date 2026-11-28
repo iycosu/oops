@@ -1,3 +1,3 @@
-from .reader import LazerData, snapshot, store_path
+from .reader import LayoutError, LazerData, snapshot, store_path
 
-__all__ = ["LazerData", "snapshot", "store_path"]
+__all__ = ["LayoutError", "LazerData", "snapshot", "store_path"]

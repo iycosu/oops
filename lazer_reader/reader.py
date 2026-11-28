@@ -34,10 +34,49 @@ def snapshot(osu_folder, dest_folder):
     return dest
 
 
+# The tables and columns the reader depends on. If an osu!lazer update renames
+# or removes one, check_layout() says so plainly instead of the reader failing
+# somewhere obscure or returning wrong data.
+EXPECTED_LAYOUT = {
+    "Score": ["User", "Ruleset", "Files", "Date", "OnlineID", "Rank", "Accuracy",
+              "MaxCombo", "Mods", "Statistics", "BeatmapHash", "BeatmapInfo"],
+    "RealmUser": ["OnlineID"],
+    "Ruleset": ["ShortName"],
+    "RealmNamedFileUsage": ["Filename", "File"],
+    "File": ["Hash"],
+    "Beatmap": ["OnlineID", "DifficultyName", "Hash", "MD5Hash", "BPM", "Length",
+                "Metadata", "Difficulty"],
+    "BeatmapMetadata": ["Artist", "Title"],
+    "BeatmapDifficulty": ["ApproachRate", "CircleSize", "OverallDifficulty"],
+}
+
+
+class LayoutError(Exception):
+    """The database doesn't have the tables or columns the reader expects."""
+
+
 class LazerData:
-    def __init__(self, realm_copy_path):
+    def __init__(self, realm_copy_path, check=True):
         self.rf = RealmFile.open(realm_copy_path)
         self._t = {}
+        if check:
+            self.check_layout()
+
+    def check_layout(self):
+        """Raise LayoutError naming anything the reader needs that is missing."""
+        names = set(self.rf.table_names())
+        missing = []
+        for table, cols in EXPECTED_LAYOUT.items():
+            if "class_" + table not in names:
+                missing.append("table " + table)
+                continue
+            have = self._table(table).cols
+            missing += ["%s.%s" % (table, c) for c in cols if c not in have]
+        if missing:
+            raise LayoutError(
+                "This osu!lazer database has a layout the reader doesn't know "
+                "(missing: %s). osu!lazer may have been updated; oO!ps needs "
+                "an update before it can read this database." % ", ".join(missing))
 
     def _table(self, name):
         if name not in self._t:
