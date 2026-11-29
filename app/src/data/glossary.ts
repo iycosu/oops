@@ -1,0 +1,192 @@
+// The glossary: what the words and numbers on the screens mean, in plain terms.
+// One place for every definition, so a screen can stay short and link here.
+
+export interface Term {
+  /** used in links to the entry; never changes once given */
+  id: string;
+  name: string;
+  /** other words a search should find it by */
+  also?: string[];
+  /** one paragraph each */
+  text: string[];
+}
+
+export const TERMS: Term[] = [
+  {
+    id: "pp",
+    name: "pp",
+    also: ["performance points"],
+    text: [
+      "Performance points: osu!'s own number for how good a play was. A harder map, higher accuracy, fewer misses and a longer combo all raise it.",
+      "The pp shown here is worked out on your PC with the formula osu! publishes, from the map and the play's accuracy, combo, hit counts and mods. It is an estimate. In testing it matched osu!lazer's own pp to within 0.01 on all 438 plays tried, but only the number on the osu! website is official, and that one changes whenever osu! changes its formula. Settings shows which osu! release the app's copy follows.",
+      "A play shows a dash instead of pp when it was failed, when it used a mod the app's copy of the formula doesn't cover (Flashlight, Relax, Autopilot and the fun mods that change the map), or when the map's file is no longer on this PC. Plays brought over from osu!stable can be a little off. Maps that aren't ranked get a number here even though the website gives them none.",
+      "pp is not part of oO!ps levels and is never used to check them.",
+    ],
+  },
+  {
+    id: "oops-level",
+    name: "oO!ps level",
+    also: ["level", "skills"],
+    text: [
+      "The app's own measure of how good you are at each skill (aim, speed, timing, reading and more), built from what happened on every single note of your plays. It is still being finished; the Skills tab will show it once it is ready.",
+    ],
+  },
+  {
+    id: "ur",
+    name: "UR",
+    also: ["unstable rate", "timing"],
+    text: [
+      "Unstable rate: how consistent your timing was in a play. It is the spread (standard deviation) of how early or late your hits were, in milliseconds, times 10. Lower is steadier. It says nothing about whether you were early or late on average, only how much the hits varied.",
+      "The app measures it by judging the replay.",
+    ],
+  },
+  {
+    id: "judging",
+    name: "Judging",
+    also: ["judged"],
+    text: [
+      "Reading a replay note by note to see what happened on each one: how early or late the press was, where the cursor was, whether a slider was held to its end. UR, slider breaks and the Play inspector all come from it. It happens on this PC and nothing is sent anywhere.",
+    ],
+  },
+  {
+    id: "accuracy",
+    name: "Accuracy",
+    also: ["acc"],
+    text: [
+      "How close to perfect the hits were, as osu!lazer counted it: a 300 counts in full, a 100 as a third, a 50 as a sixth and a miss as nothing. In lazer, slider ends and slider ticks count towards it too.",
+    ],
+  },
+  {
+    id: "hits",
+    name: "300 / 100 / 50 / miss",
+    also: ["great", "ok", "meh", "hit windows", "hit window"],
+    text: [
+      "How many notes you hit with each result. A press close enough in time to the note is a 300 (blue), a bit further off a 100 (green), further still a 50 (orange), and outside that a miss (red).",
+      "How close is close enough depends on the map's OD: about 80 ms minus 6 for each point of OD either side for a 300, 140 minus 8 for a 100, and 200 minus 10 for a 50. The coloured bands under the Play inspector's key strip show these for the play, with Double Time or Half Time taken into account.",
+    ],
+  },
+  {
+    id: "grade",
+    name: "Grade",
+    also: ["rank", "SS", "S", "A", "B", "C", "D", "F"],
+    text: [
+      "The letter osu!lazer gave the play. SS is 100% accuracy; S is 95% or more with no misses; A is 90% or more; B 80%; C 70%; D below that. F is a failed play.",
+    ],
+  },
+  {
+    id: "combo",
+    name: "Combo",
+    also: ["max combo"],
+    text: ["The longest run of hits in a row without a miss or a slider break in the play."],
+  },
+  {
+    id: "slider-break",
+    name: "Slider break",
+    also: ["sliderbreak"],
+    text: [
+      "Losing your combo on a slider without it counting as a miss: missing the slider's start, or letting go or drifting off so a tick or repeat is missed. The accuracy barely moves but the combo starts again.",
+    ],
+  },
+  {
+    id: "slider-end",
+    name: "Slider end dropped, slider tick missed",
+    also: ["slider tail", "tails", "ticks"],
+    text: [
+      "A slider end is dropped when you weren't holding the slider at its last moment; it costs a little accuracy but not the combo. A slider tick is one of the small dots along a slider; missing one breaks the combo.",
+    ],
+  },
+  {
+    id: "notelock",
+    name: "Notelock",
+    text: [
+      "A press that the game ignored because an earlier note hadn't been hit or missed yet. It usually shows up as a miss on a note you did press.",
+    ],
+  },
+  {
+    id: "extra-press",
+    name: "Extra press",
+    text: ["A key press that hit nothing: no note was there to take it."],
+  },
+  {
+    id: "mods",
+    name: "Mods",
+    also: ["HD", "HR", "DT", "NC", "HT", "DC", "EZ", "NF", "DA", "CL", "FL"],
+    text: [
+      "Changes to how a map plays, chosen before starting. The common ones: HD Hidden (notes fade out), HR Hard Rock (smaller circles, stricter timing, map flipped), DT Double Time and NC Nightcore (faster), HT Half Time and DC Daycore (slower), EZ Easy, NF No Fail, FL Flashlight, DA Difficulty Adjust (the map's settings set by hand), CL Classic (osu!stable's rules).",
+    ],
+  },
+  {
+    id: "bpm-length",
+    name: "BPM and length",
+    text: [
+      "The map's main tempo in beats per minute, and how long it lasts from first note to last. Both are shown as played: a Double Time play shows the faster tempo and the shorter length.",
+    ],
+  },
+  {
+    id: "map-settings",
+    name: "AR, CS, OD",
+    also: ["approach rate", "circle size", "overall difficulty"],
+    text: [
+      "A map's settings. AR (approach rate) is how early a note appears before it must be hit; higher is later. CS (circle size) is how small the circles are; higher is smaller. OD (overall difficulty) is how strict the timing is; higher is stricter.",
+    ],
+  },
+  {
+    id: "session",
+    name: "Session",
+    text: [
+      "A run of plays with no gap of two hours or more between them. Current session shows the one in progress, which is the latest one if its last play was within the past two hours.",
+    ],
+  },
+  {
+    id: "check-in",
+    name: "Check-in",
+    text: [
+      "A minute of scoring how your hands, arms and the rest of you feel before playing: body areas from 0 (nothing) to 10 (worst), general questions from 0 to 10 with 5 as ordinary. It stays on this PC and is never uploaded.",
+    ],
+  },
+  {
+    id: "map-status",
+    name: "Map status",
+    also: ["ranked", "loved", "graveyard", "qualified", "pending"],
+    text: [
+      "Where a map stands on the osu! website, as osu!lazer last knew it: Ranked and Approved maps give official pp there, Loved, Qualified, Pending and Graveyard maps don't. The Plays list marks the maps that aren't ranked.",
+    ],
+  },
+  {
+    id: "not-counted",
+    name: "Not counted",
+    also: ["off the boards"],
+    text: [
+      "A play that is kept and shown but will stay out of levels and boards, for instance one made while signed out or under another name, so that every counted play is known to be yours.",
+    ],
+  },
+];
+
+/** The entries a search finds: every word of the search must be in the name, the other names, or the text. */
+export function searchTerms(search: string): Term[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return TERMS;
+  return TERMS.filter((t) => {
+    const hay = [t.name, ...(t.also ?? []), ...t.text].join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/** Open the Glossary at an entry (the app's main script listens for this). */
+export function openTerm(id: string) {
+  document.dispatchEvent(new CustomEvent("oops:glossary", { detail: id }));
+}
+
+/** A word on a screen that opens its glossary entry when clicked. */
+export function termLink(id: string, text: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "term";
+  b.textContent = text;
+  b.title = "What this means (opens the Glossary)";
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openTerm(id);
+  });
+  return b;
+}

@@ -4,7 +4,7 @@
 // saves it, so nothing here changes during a map.
 
 import { BODY_AREAS, Checkin, areasAtThreshold, bodyBand, latestCheckin, loadCheckins, today } from "../data/checkins";
-import { Play, Session, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
+import { Play, Session, grade, hits, mapName, modList, ppText, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -149,6 +149,7 @@ function playsTable(list: Play[]): HTMLElement {
       el("td", {}, [grade(p)]),
       el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
       el("td", { class: "n" }, [el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
+      el("td", { class: "n" }, [ppText(p)]),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     ]);
     const open = () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: p }));
@@ -165,7 +166,7 @@ function playsTable(list: Play[]): HTMLElement {
           "tr",
           {},
           // number columns are right-aligned, heading and values alike
-          (["Time", "Map", "Mods", "Grade", "Accuracy", "Misses", "UR"] as const).map((h) => el("th", { class: ["Time", "Accuracy", "Misses", "UR"].includes(h) ? "n" : "" }, [h])),
+          (["Time", "Map", "Mods", "Grade", "Accuracy", "Misses", "pp", "UR"] as const).map((h) => el("th", { class: ["Time", "Accuracy", "Misses", "pp", "UR"].includes(h) ? "n" : "" }, [h])),
         ),
       ]),
       el("tbody", {}, rows),

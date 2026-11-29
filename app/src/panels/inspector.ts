@@ -4,7 +4,7 @@
 // Inspector (a timeline along the map, the playfield around one note, every
 // value of that note), filled with what happened in this play.
 
-import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList, storedStats } from "../data/plays";
+import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList, ppText, storedStats } from "../data/plays";
 import { css, fit, zoom } from "../draw";
 import { allPlays } from "./sessions";
 
@@ -551,6 +551,7 @@ function summary(): HTMLElement {
       "300 / 100 / 50 / miss",
       [el("span", { class: "h300" }, [String(lazer.great)]), " / ", el("span", { class: "h100" }, [String(lazer.ok)]), " / ", el("span", { class: "h50" }, [String(lazer.meh)]), " / ", el("span", { class: "sb-miss" }, [String(lazer.miss)])],
     ],
+    ["pp", [typeof p.pp === "number" ? p.pp.toFixed(1) : "—"]],
     ["UR", [num("unstable_rate")?.toFixed(1) ?? "—"]],
     ["Average timing", [num("offset_ms") === null ? "—" : `${Math.abs(num("offset_ms")!).toFixed(1)} ms ${num("offset_ms")! > 0 ? "late" : "early"}`]],
     ["Hits that were early", [num("share_early") === null ? "—" : `${Math.round(num("share_early")! * 100)}%`]],
@@ -665,6 +666,7 @@ function mapView(): Node[] {
       el("td", {}, [grade(x)]),
       el("td", { class: "n" }, [x.accuracy === null ? "" : `${(x.accuracy * 100).toFixed(2)}%`]),
       el("td", { class: "n" }, [el("span", { class: hits(x).miss ? "sb-miss" : "" }, [String(hits(x).miss)])]),
+      el("td", { class: "n" }, [ppText(x)]),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     ]);
     const open = () => inspect(x); // opens on This play, for the play that was clicked
@@ -702,7 +704,7 @@ function mapView(): Node[] {
           el("h2", {}, [`Your plays of this map (${same.length})`]),
           el("div", { class: "pi-scroll tall" }, [
             el("table", { class: "pi-table pi-plays" }, [
-              el("thead", {}, [el("tr", {}, ["Date", "Mods", "Grade", "Acc", "Miss", "UR"].map((h) => el("th", {}, [h])))]),
+              el("thead", {}, [el("tr", {}, ["Date", "Mods", "Grade", "Acc", "Miss", "pp", "UR"].map((h) => el("th", {}, [h])))]),
               el("tbody", {}, rows),
             ]),
           ]),

@@ -229,6 +229,31 @@ async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<V
     serde_json::to_value(step).map_err(|e| e.to_string())
 }
 
+/// How many of the chosen player's plays have no pp yet.
+#[tauri::command]
+async fn pp_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
+    oops_core_runner::pp_waiting(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// Work out pp for a few more of the chosen player's plays and store it.
+/// Called repeatedly by the screens, like `judge_step`.
+#[tauri::command]
+async fn pp_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let step = oops_core_runner::pp_step(
+        &scoring_core(&app)?,
+        &open_db(&app)?,
+        user_id,
+        &[&archive, &osu],
+        &data.join("work"),
+        limit.clamp(1, 200),
+        now(),
+    )?;
+    serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -251,6 +276,8 @@ pub fn run() {
             play_inspect,
             judge_waiting,
             judge_step,
+            pp_waiting,
+            pp_step,
             plays_sync,
             plays_list,
             plays_keep_files,

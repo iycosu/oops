@@ -43,6 +43,37 @@ export interface Play {
   map_status: number | null;
   /** the scoring core's play header as JSON text, once the play has been judged */
   stats: string | null;
+  /** pp by osu!'s published formula, worked out on this PC; null while not worked out, or when the play has none */
+  pp: number | null;
+  /** why the play has no pp: failed, mod, map, map_gone, score; null while not worked out or when it has a number */
+  pp_why: string | null;
+}
+
+/** Why a play has no pp, in words. */
+export const NO_PP_REASONS: Record<string, string> = {
+  failed: "Failed plays get no pp",
+  mod: "This play used a mod the app's pp calculation doesn't cover",
+  map: "The app couldn't read this map's file",
+  map_gone: "The map's file is no longer on this PC",
+  score: "The play's numbers are incomplete",
+};
+
+/** A play's pp as shown: a whole number like the game shows, a dash when it has none, nothing while waiting. */
+export function ppText(play: Play): string {
+  if (typeof play.pp === "number") return String(Math.round(play.pp));
+  return play.pp_why ? "—" : "";
+}
+
+/** How many of the player's plays have no pp yet. */
+export async function ppWaiting(player: Player): Promise<number> {
+  if (isTauri()) return invoke("pp_waiting", { userId: player.user_id });
+  return 0;
+}
+
+/** Work out pp for a few more of the player's plays. Call until `remaining` is 0. */
+export async function ppStep(player: Player, limit: number): Promise<{ done_now: number; remaining: number }> {
+  if (isTauri()) return invoke("pp_step", { userId: player.user_id, limit });
+  return { done_now: 0, remaining: 0 };
 }
 
 export interface SyncSummary {
@@ -401,9 +432,9 @@ export function statsPhrases(s: PlayStats): string[] {
 }
 
 /** Is the scoring core inside this install there and answering? */
-export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null }> {
+export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null; pp_lazer_version?: string | null }> {
   if (isTauri()) return invoke("core_check");
-  return { format_version: 1, cli_version: 1, python: "demo", numpy: "demo" };
+  return { format_version: 1, cli_version: 1, python: "demo", numpy: "demo", pp_lazer_version: "demo" };
 }
 
 // Outside the desktop app (developing the screens in a browser): made-up plays.
@@ -432,6 +463,8 @@ function demoPlays(): Play[] {
       off_boards: i === 5 ? "signed_out" : null, in_lazer: i !== 9, archived: 1,
       map_hash: `map${m[1]}`, beatmap_id: 100 + maps.indexOf(m), artist: m[0], title: m[1], difficulty_name: m[2],
       bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1, map_status: i % 11 === 3 ? 4 : 1,
+      pp: fail || i === 4 ? null : Math.round((120 + m[3] * 0.9 - miss * 9 - ok * 0.6 + (dt ? 80 : 0)) * 100) / 100,
+      pp_why: fail ? "failed" : i === 4 ? "mod" : null,
       stats: i % 7 === 6 ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: 80 + Math.floor(rnd() * 900) / 10, offset_ms: Math.floor(rnd() * 120 - 60) / 10, share_early: 0.5, slider_breaks: miss % 3, tails_dropped: miss, ticks_missed: 0, notelocks: 0, extra_presses: 3, press_dist_mean_radii: 0.4 }),
     });
     t -= i % 14 === 13 ? 9 * 3600 : 240 + Math.floor(rnd() * 300);

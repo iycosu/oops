@@ -48,9 +48,12 @@ jobs:
           python -m pip install --disable-pip-version-check pyinstaller==6.22.3 numpy==2.5.3
           python -m PyInstaller --noconfirm --clean --onedir --console --name oops-core \
             --distpath app/src-tauri/core-dist --workpath build/pyinstaller --specpath build/pyinstaller \
-            --paths core core/cli.py
+            --paths core --collect-submodules lazerpp core/cli.py
           app/src-tauri/core-dist/oops-core/oops-core.exe version | tee core-version.txt
           grep -q '"numpy":"2.5.3"' core-version.txt
+          grep -q '"pp_lazer_version":"20' core-version.txt
+          # the pp calculation is a translation of osu!'s MIT-licensed code; its notice travels with the program
+          cp core/lazerpp/NOTICE.md app/src-tauri/core-dist/oops-core/LAZERPP-NOTICE.md
           du -sh app/src-tauri/core-dist/oops-core
       - name: Build the app and its installer
         run: npx tauri build

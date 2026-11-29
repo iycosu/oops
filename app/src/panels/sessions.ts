@@ -21,12 +21,17 @@ import {
   speed,
   storedStats,
   syncPlays,
+  NO_PP_REASONS,
+  ppStep,
+  ppText,
+  ppWaiting,
 } from "../data/plays";
 import { beatmapInGame, openLink } from "../data/links";
+import { termLink } from "../data/glossary";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
-type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "ur" | "bpm" | "length";
+type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "pp" | "ur" | "bpm" | "length";
 
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
@@ -34,6 +39,7 @@ const KEEP_PAUSE_MS = 150; // rest between steps, to stay light on the disk
 const WATCH_MS = 20_000; // how often to ask whether osu!lazer saved anything new
 const JUDGE_BATCH = 15; // plays judged per step (a second or two of one processor core)
 const JUDGE_PAUSE_MS = 250; // rest between steps
+const PP_BATCH = 40; // plays whose pp is worked out per step
 const JUDGE_WITHOUT_ASKING = 40; // up to this many waiting plays are judged without asking first
 
 let root: HTMLElement;
@@ -52,6 +58,8 @@ let watching = false;
 let chosen: string | null = null; // the play last opened in the inspector
 let judgeRun = 0; // bumped to stop an older judging loop
 let judging = false;
+let ppRun = 0; // bumped to stop an older pp loop
+let ppBusy: Promise<void> = Promise.resolve(); // the pp step in flight, so judging can wait for it
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -107,6 +115,7 @@ const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: "acc", label: "Accuracy", numeric: true },
   { key: "combo", label: "Combo", numeric: true },
   { key: "miss", label: "300 / 100 / 50 / miss", numeric: true },
+  { key: "pp", label: "pp", numeric: true },
   { key: "ur", label: "UR", numeric: true },
   { key: "bpm", label: "BPM", numeric: true },
   { key: "length", label: "Length", numeric: true },
@@ -121,6 +130,7 @@ function sortValue(p: Play, key: SortKey): number | string {
     case "acc": return p.accuracy ?? -1;
     case "combo": return p.max_combo ?? -1;
     case "miss": return hits(p).miss;
+    case "pp": return p.pp ?? -1;
     case "ur": return storedStats(p)?.unstable_rate ?? -1;
     case "bpm": return bpm(p) ?? -1;
     case "length": return mapLength(p) ?? -1;
@@ -181,6 +191,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
     el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
     el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
+    el("td", { class: "n", title: p.pp_why ? (NO_PP_REASONS[p.pp_why] ?? "") : "" }, [ppText(p)]),
     el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     el("td", { class: "n" }, [lengthText(p)]),
@@ -336,8 +347,12 @@ async function offerJudging(player: Player) {
     judgeBar(`Plays can't be judged on this install: ${err}`);
     return;
   }
-  if (waiting === 0) return judgeBar("");
+  if (waiting === 0) {
+    judgeBar("");
+    return startPp(player);
+  }
   if (waiting <= JUDGE_WITHOUT_ASKING) return void judgeAll(player, waiting);
+  startPp(player); // pp doesn't need the judging, so it goes ahead while the player decides
   const minutes = Math.max(1, Math.round((waiting * 0.15) / 60));
   judgeBar(
     `${num(waiting)} plays haven't been judged yet (UR, slider breaks and more). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
@@ -345,9 +360,50 @@ async function offerJudging(player: Player) {
   );
 }
 
+/**
+ * Work out pp for the plays that have none yet, quietly, a few at a time.
+ * It takes a fraction of a second per map, so nobody is asked first. It never
+ * runs at the same moment as judging: judging stops it and starts it again after.
+ */
+function startPp(player: Player) {
+  const run = ++ppRun;
+  const line = q("#sb-pp");
+  ppBusy = ppBusy.then(async () => {
+    try {
+      let remaining = await ppWaiting(player);
+      const total = remaining;
+      let sinceShown = 0;
+      while (remaining > 0 && run === ppRun) {
+        if (total > PP_BATCH) {
+          line.hidden = false;
+          line.textContent = `Working out pp: ${num(total - remaining)} of ${num(total)}…`;
+        }
+        const step = await ppStep(player, PP_BATCH);
+        if (step.done_now === 0 && step.remaining >= remaining) break; // nothing moved; don't spin
+        sinceShown += step.done_now;
+        remaining = step.remaining;
+        if ((sinceShown >= 400 || remaining === 0) && currentPlayer()?.user_id === player.user_id) {
+          sinceShown = 0;
+          plays = await listPlays(player); // let the numbers appear as they come
+          announce();
+          regroup();
+          paint();
+        }
+        await new Promise((r) => setTimeout(r, JUDGE_PAUSE_MS));
+      }
+    } catch {
+      // pp is an extra: the column stays empty, and Settings says whether the core works
+    }
+    if (run === ppRun) line.hidden = true;
+  });
+}
+
 async function judgeAll(player: Player, waiting: number) {
   const run = ++judgeRun;
   judging = true;
+  ppRun++; // pp makes way for judging
+  await ppBusy;
+  if (run !== judgeRun) return;
   const total = waiting;
   let remaining = waiting;
   let sinceShown = 0;
@@ -355,6 +411,7 @@ async function judgeAll(player: Player, waiting: number) {
     judgeRun++;
     judging = false;
     judgeBar(`Paused with ${num(remaining)} plays still to judge.`, { label: "Carry on", act: () => judgeAll(player, remaining) });
+    startPp(player);
   };
   try {
     while (remaining > 0 && run === judgeRun) {
@@ -376,6 +433,7 @@ async function judgeAll(player: Player, waiting: number) {
     if (run === judgeRun) {
       judging = false;
       judgeBar(`Judging stopped: ${err}`, { label: "Try again", act: () => judgeAll(player, remaining) });
+      startPp(player);
     }
     return;
   }
@@ -397,7 +455,7 @@ function summarise() {
 
 /** Changes when the list of plays, or what is known about them, changes. */
 function fingerprint(list: Play[]): string {
-  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}${p.stats ? 1 : 0}`).join(",");
+  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}${p.stats ? 1 : 0}${p.pp ?? p.pp_why ?? ""}`).join(",");
 }
 
 /** Regroup the plays, keeping the same session open if it still exists. */
@@ -516,19 +574,24 @@ export function initSessions(panel: HTMLElement) {
   statusLine.setAttribute("role", "status");
   const judgeLine = el("div", { class: "sb-judge", id: "sb-judge", hidden: true });
   judgeLine.setAttribute("role", "status");
+  const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
+  ppLine.setAttribute("role", "status");
   root.replaceChildren(
     el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, searchBox, refresh]),
     statusLine,
     judgeLine,
+    ppLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. UR comes from judging each replay; BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector.",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector. What the columns mean: ",
+      termLink("pp", "pp"), ", ", termLink("ur", "UR"), ", ", termLink("hits", "300 / 100 / 50 / miss"), ", ", termLink("grade", "grade"), ", ", termLink("bpm-length", "BPM and length"), ", ", termLink("session", "session"), ".",
     ]),
   );
   sortDown = true; // the list of all plays starts newest first
   paint();
   document.addEventListener("oops:player-changed", () => {
     judgeRun++; // judging belongs to the player it was started for
+    ppRun++;
     judging = false;
     judgeBar("");
     chosen = null;
