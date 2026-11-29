@@ -6,7 +6,7 @@ Built with [Tauri](https://tauri.app). The screens are a web page (`index.html`,
 
 ## Status
 
-**Check-in** and **Settings** (theme, player) work; the other four tabs are placeholders. On first run the app asks which player you are, from the players found in your osu!lazer data.
+**Check-in**, **Sessions** (every play, by session or as one list) and **Settings** (theme, player) work; the other three tabs are placeholders. On first run the app asks which player you are, from the players found in your osu!lazer data.
 
 ## Where the app keeps its data
 
@@ -15,6 +15,9 @@ In the app's data folder on the player's PC, as plain JSON files that the scorin
 | File | What |
 |---|---|
 | `checkins.json` | Every check-in: `{"format": 1, "checkins": [...]}`. Health data: never uploaded. |
+| `oops.db` | The app's database: every play of the chosen player the app has ever seen in osu!lazer, and each map's details. Plays are never removed by a sync. Code and tests in `src-tauri/db/`. |
+| `archive/files/` | The app's own copy of each play's replay and beatmap file, laid out like lazer's store (`x/xx/<hash>`), so plays survive being deleted from lazer and can be re-scored. |
+| `lazer/client.realm.copy` | The latest copy of lazer's database, which the reader works on. |
 | `settings.json` | Settings such as the theme: `{"format": 1, "settings": [{"id": ..., "value": ...}]}`. |
 
 Every save first keeps the previous file as `<name>.backup.json`, and a file the app can't read is never overwritten.

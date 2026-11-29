@@ -2,6 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
 import { initSettings } from "./panels/settings";
+import { initSessions } from "./panels/sessions";
 import { initPlayer, playerLabel } from "./panels/player";
 import { applyRememberedTheme } from "./data/settings";
 
@@ -43,6 +44,8 @@ window.addEventListener("DOMContentLoaded", () => {
   showVersion();
   const checkin = document.querySelector<HTMLElement>("#checkin");
   if (checkin) initCheckin(checkin);
+  const sessionsPanel = document.querySelector<HTMLElement>("#sessions");
+  if (sessionsPanel) initSessions(sessionsPanel); // loads plays once the player is known
   const settings = document.querySelector<HTMLElement>("#settings");
   if (settings) initSettings(settings);
   openFirstScreen();

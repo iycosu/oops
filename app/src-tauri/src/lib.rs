@@ -55,6 +55,73 @@ fn lazer_players(app: tauri::AppHandle) -> Result<Value, String> {
     }))
 }
 
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn open_db(app: &tauri::AppHandle) -> Result<oops_db::Connection, String> {
+    oops_db::open(&store::data_dir(app)?.join("oops.db"))
+}
+
+/// Bring the app's own record of the chosen player's plays up to date with
+/// osu!lazer. Plays are added and refreshed, never removed.
+///
+/// Plays lazer saved while signed out (under its own ID, with the same name)
+/// are brought in too, marked as not counting toward boards and levels.
+#[tauri::command]
+fn plays_sync(
+    app: tauri::AppHandle,
+    user_id: i64,
+    username: Option<String>,
+) -> Result<Value, String> {
+    use oops_lazer_reader as lazer_data;
+    const SIGNED_OUT_ID: i64 = 1;
+    let osu = lazer::osu_folder(&app)?;
+    let copy = lazer_data::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
+    let mut conn = open_db(&app)?;
+    let at = now();
+    let scores = lazer_data::scores(&copy, user_id, None)?;
+    let mut new = oops_db::sync_plays(&mut conn, user_id, user_id, &scores, None, at)?;
+    if user_id != SIGNED_OUT_ID && username.is_some() {
+        let same_name = lazer_data::users(&copy)?
+            .iter()
+            .any(|u| u.user_id == SIGNED_OUT_ID && u.username == username);
+        if same_name {
+            let signed_out = lazer_data::scores(&copy, SIGNED_OUT_ID, None)?;
+            new += oops_db::sync_plays(
+                &mut conn,
+                user_id,
+                SIGNED_OUT_ID,
+                &signed_out,
+                Some(oops_db::SIGNED_OUT),
+                at,
+            )?;
+        }
+    }
+    serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string())
+}
+
+/// Every play the app has for the chosen player, newest first.
+#[tauri::command]
+fn plays_list(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    serde_json::to_value(oops_db::plays(&open_db(&app)?, user_id)?).map_err(|e| e.to_string())
+}
+
+/// Copy the replay and beatmap files of a few more plays into the app's own
+/// store, so they survive being deleted from osu!lazer. The screens call
+/// this repeatedly until nothing remains. Only reads from the osu! folder.
+#[tauri::command]
+fn plays_keep_files(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Value, String> {
+    let osu = lazer::osu_folder(&app)?;
+    let archive = store::data_dir(&app)?.join("archive");
+    let mut conn = open_db(&app)?;
+    let step = oops_db::archive_step(&mut conn, user_id, &osu, &archive, limit.clamp(1, 500))?;
+    serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -70,6 +137,9 @@ pub fn run() {
             settings_load,
             settings_save,
             lazer_players,
+            plays_sync,
+            plays_list,
+            plays_keep_files,
             data_folder
         ])
         .run(tauri::generate_context!())

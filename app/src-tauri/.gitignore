@@ -11,3 +11,5 @@
 /store-core/Cargo.lock
 /lazer-reader/target/
 /lazer-reader/Cargo.lock
+/db/target/
+/db/Cargo.lock
