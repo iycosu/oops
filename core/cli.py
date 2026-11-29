@@ -4,6 +4,7 @@
     oops-core judge --replay <file> --map <file> [--notes]
     oops-core judge-many --list <file>
     oops-core inspect --replay <file> --map <file>
+    oops-core pp-many --list <file>
 
 It prints one line of JSON and exits. `{"ok": true, ...}` on success;
 `{"ok": false, "error": "..."}` with exit code 1 when the command itself
@@ -52,6 +53,62 @@ def numpy_check():
         return None
 
 
+def lazer_mods(mods):
+    """lazer's stored mods ([{"acronym": "DT", "settings": {...}}], or that as text) as {acronym: settings}."""
+    if isinstance(mods, str):
+        mods = json.loads(mods or "[]")
+    if isinstance(mods, dict):
+        return mods
+    return {m["acronym"]: (m.get("settings") or {}) for m in (mods or []) if isinstance(m, dict) and m.get("acronym")}
+
+
+def pp_many(items):
+    """pp for each play, by osu!'s published formula (core/lazerpp). A map is worked out once per mod combination.
+
+    Each answer is {"id", "pp"} or {"id", "pp": None, "why": a short code}:
+    mod (a mod the translation doesn't cover), map (the beatmap couldn't be read), score (the score's numbers are unusable).
+    """
+    import lazerpp
+
+    cache = {}
+    results = []
+    for item in items:
+        out = {"id": item.get("id"), "pp": None}
+        try:
+            mods = lazer_mods(item.get("mods"))
+            stats = item.get("statistics") or {}
+            if isinstance(stats, str):
+                stats = json.loads(stats or "{}")
+            # only the mods that change the map decide which calculation can be shared
+            key = (item["map"], json.dumps({k: v for k, v in sorted(mods.items()) if k in ("EZ", "HR", "HD", "DT", "NC", "HT", "DC", "DA")}, sort_keys=True))
+            if key not in cache:
+                try:
+                    text = Path(item["map"]).read_bytes().decode("utf-8-sig", errors="replace")
+                    cache[key] = lazerpp.map_attributes(text, mods)
+                except Exception as e:  # noqa: BLE001
+                    cache[key] = e
+            if isinstance(cache[key], Exception):
+                out["why"] = "map"
+            else:
+                attrs, playable = cache[key]
+                score = dict(accuracy=float(item["accuracy"]), max_combo=int(item["max_combo"]),
+                             great=int(stats.get("great", 0)), ok=int(stats.get("ok", 0)), meh=int(stats.get("meh", 0)), miss=int(stats.get("miss", 0)),
+                             slider_tail_hit=int(stats.get("slider_tail_hit", 0)), large_tick_miss=int(stats.get("large_tick_miss", 0)),
+                             mods=mods, classic="CL" in mods and mods["CL"].get("no_slider_head_accuracy", True) is not False)
+                got = lazerpp.score_pp(attrs, playable, score)
+                if got is None:
+                    out["why"] = "mod"
+                elif not math.isfinite(got["pp"]):
+                    out["why"] = "score"
+                else:
+                    out["pp"] = round(got["pp"], 3)
+                    out["stars"] = round(attrs["star_rating"], 3)
+        except Exception:  # noqa: BLE001 - one bad play must not stop the rest
+            out["why"] = "score"
+        results.append(out)
+    return {"lazer_version": lazerpp.LAZER_VERSION, "results": results}
+
+
 def run(argv):
     parser = argparse.ArgumentParser(prog="oops-core")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -65,12 +122,20 @@ def run(argv):
     i = sub.add_parser("inspect", help="everything the Play inspector shows for one play")
     i.add_argument("--replay", required=True)
     i.add_argument("--map", required=True)
+    pp = sub.add_parser("pp-many", help="pp for several plays in one go, by osu!'s published formula")
+    pp.add_argument("--list", required=True, help='a JSON file: [{"id", "map": <file>, "mods": [...], "accuracy", "max_combo", "statistics": {...}}, ...]')
     args = parser.parse_args(argv)
 
     import judge
 
     if args.command == "version":
-        return {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0], "numpy": numpy_check()}
+        import lazerpp
+
+        return {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0], "numpy": numpy_check(),
+                "pp_lazer_version": lazerpp.LAZER_VERSION}
+
+    if args.command == "pp-many":
+        return {"ok": True, **pp_many(json.loads(Path(args.list).read_text(encoding="utf-8")))}
 
     if args.command == "judge-many":
         results = []

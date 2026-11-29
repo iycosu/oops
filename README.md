@@ -35,3 +35,5 @@ Only osu!standard is covered.
 ## Licence
 
 No licence has been chosen yet. Until one is added, all rights are reserved.
+
+One part is different: `core/lazerpp/` is a translation of osu!'s pp calculation, which ppy Pty Ltd publishes under the MIT licence. Their copyright notice and licence are in `core/lazerpp/NOTICE.md` and apply to that folder.

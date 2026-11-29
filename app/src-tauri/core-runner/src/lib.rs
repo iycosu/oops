@@ -126,6 +126,88 @@ fn quiet(cmd: &mut Command, background: bool) {
 #[cfg(not(windows))]
 fn quiet(_cmd: &mut Command, _background: bool) {}
 
+/// The osu! release the core's pp formula follows, asked from the core itself.
+pub fn pp_version(core: &Core) -> Result<String, String> {
+    core.version()?
+        .get("pp_lazer_version")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or("this scoring core has no pp calculation".to_string())
+}
+
+/// How many of the player's plays still wait for pp.
+pub fn pp_waiting(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<i64, String> {
+    oops_db::pp_remaining(conn, owner_id, &pp_version(core)?)
+}
+
+/// Work out pp for up to `limit` of the player's plays that have none yet,
+/// newest first, and store it. One run of the core at the lowest priority;
+/// call again until `remaining` is 0.
+///
+/// pp comes from the score as osu!lazer saved it (accuracy, combo, hit
+/// counts, mods) and the beatmap file; the replay isn't needed. A play that
+/// can't have a number is stored with the reason, so it isn't tried again:
+/// `failed` (lazer gives failed plays no pp), `map_gone`, `map`, `mod`, `score`.
+pub fn pp_step(
+    core: &Core,
+    conn: &oops_db::Connection,
+    owner_id: i64,
+    folders: &[&Path],
+    work_folder: &Path,
+    limit: i64,
+    now: i64,
+) -> Result<JudgeProgress, String> {
+    let version = pp_version(core)?;
+    let waiting = oops_db::to_pp(conn, owner_id, &version, limit)?;
+    let find = |hash: &str| {
+        let rel = oops_lazer_reader::store_path(hash);
+        folders.iter().map(|f| f.join(&rel)).find(|p| p.is_file())
+    };
+    let none = |hash: &str, why: &str| oops_db::save_pp(conn, hash, &version, None, Some(why), None, now);
+    let mut list = Vec::new();
+    for p in &waiting {
+        if p.rank == Some(-1) {
+            none(&p.replay_hash, "failed")?;
+            continue;
+        }
+        let Some(map) = p.map_hash.as_deref().and_then(find) else {
+            none(&p.replay_hash, "map_gone")?;
+            continue;
+        };
+        let (Some(accuracy), Some(max_combo)) = (p.accuracy, p.max_combo) else {
+            none(&p.replay_hash, "score")?;
+            continue;
+        };
+        list.push(serde_json::json!({
+            "id": p.replay_hash, "map": map, "mods": p.mods.as_deref().unwrap_or("[]"),
+            "accuracy": accuracy, "max_combo": max_combo, "statistics": p.statistics.as_deref().unwrap_or("{}"),
+        }));
+    }
+    if !list.is_empty() {
+        std::fs::create_dir_all(work_folder)
+            .map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+        let list_file = work_folder.join("pp-list.json");
+        std::fs::write(&list_file, Value::Array(list).to_string())
+            .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
+        let answer = core
+            .in_background()
+            .run(&["pp-many".into(), "--list".into(), list_file.clone().into()]);
+        let _ = std::fs::remove_file(&list_file);
+        let answer = answer?;
+        for item in answer["results"].as_array().into_iter().flatten() {
+            let Some(id) = item["id"].as_str() else { continue };
+            match item["pp"].as_f64() {
+                Some(pp) => oops_db::save_pp(conn, id, &version, Some(pp), None, item["stars"].as_f64(), now)?,
+                None => none(id, item["why"].as_str().unwrap_or("score"))?,
+            }
+        }
+    }
+    Ok(JudgeProgress {
+        done_now: waiting.len() as i64,
+        remaining: oops_db::pp_remaining(conn, owner_id, &version)?,
+    })
+}
+
 /// How far the judging of a player's plays has got.
 #[derive(Debug, serde::Serialize, PartialEq)]
 pub struct JudgeProgress {
@@ -300,6 +382,21 @@ mod tests {
         assert_eq!(judged + gone, list.len());
         assert!(stats.iter().filter(|s| s["judged"] == true).all(|s| s["unstable_rate"].as_f64().unwrap() > 20.0));
         assert!(!dir.join("judge-list.json").exists(), "the work file is cleaned up");
+        // pp for the same plays: a number for those whose map is in the test data, a reason for the rest
+        let mut left = pp_waiting(&core, &conn, 4049894).unwrap();
+        assert_eq!(left, total);
+        while left > 0 {
+            let p = pp_step(&core, &conn, 4049894, &[&data], &dir, 25, 4).unwrap();
+            assert!(p.done_now > 0 && p.remaining < left);
+            left = p.remaining;
+        }
+        let list = oops_db::plays(&conn, 4049894).unwrap();
+        let with_pp = list.iter().filter(|p| p.pp.is_some()).count();
+        assert!(with_pp >= 5, "plays on the test maps have pp: {with_pp}");
+        assert!(list.iter().all(|p| p.pp.is_some() != p.pp_why.is_some()), "each play has a number or a reason, never both");
+        assert!(list.iter().filter_map(|p| p.pp).all(|pp| pp > 1.0 && pp < 1000.0));
+        assert!(list.iter().any(|p| p.pp_why.as_deref() == Some("map_gone")));
+        assert!(!dir.join("pp-list.json").exists());
         // the judged plays tell the app which maps (with which mods) the model must score
         let maps = oops_db::maps_to_score(&conn, 4049894, "fit-v13", 1, -1).unwrap();
         assert!(maps.len() >= 5 && maps.len() <= judged, "{} maps for {judged} judged plays", maps.len());

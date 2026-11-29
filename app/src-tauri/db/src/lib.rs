@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -171,6 +171,24 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                PRIMARY KEY (owner_id, model, board)
              );
              PRAGMA user_version = 4;
+             COMMIT;",
+        )?;
+    }
+    if version < 5 {
+        // pp for each play, worked out on this PC by osu!'s published formula.
+        // `lazer_version` is the osu! release the formula follows, so plays
+        // are worked out again when the app's copy of the formula is updated.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE pp (
+               replay_hash    TEXT PRIMARY KEY REFERENCES plays(replay_hash),
+               lazer_version  TEXT NOT NULL,
+               pp             REAL,               -- NULL when there is no number for this play
+               why            TEXT,               -- then why: failed, mod, map, map_gone, score
+               stars          REAL,               -- the map's star rating with the play's mods
+               at             INTEGER NOT NULL
+             );
+             PRAGMA user_version = 5;
              COMMIT;",
         )?;
     }
@@ -342,6 +360,10 @@ pub struct PlayRow {
     pub map_status: Option<i64>,
     /// the scoring core's play header (JSON), once the play has been judged
     pub stats: Option<String>,
+    /// pp by osu!'s published formula, once worked out; None also when there is no number for the play
+    pub pp: Option<f64>,
+    /// why there is no pp: failed, mod, map, map_gone, score. None while not worked out yet, or when there is a number.
+    pub pp_why: Option<String>,
 }
 
 /// Every play of the chosen player, newest first.
@@ -351,9 +373,10 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
             "SELECT p.replay_hash, p.user_id, p.online_id, p.date, p.rank, p.accuracy, p.max_combo, p.mods,
                     p.statistics, p.off_boards, p.in_lazer, p.archived, p.map_hash,
                     m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.ar, m.cs, m.od,
-                    m.archived, m.status, j.header
+                    m.archived, m.status, j.header, pp.pp, pp.why
              FROM plays p LEFT JOIN maps m ON m.map_hash = p.map_hash
                           LEFT JOIN judged j ON j.replay_hash = p.replay_hash
+                          LEFT JOIN pp ON pp.replay_hash = p.replay_hash
              WHERE p.owner_id = ?1
              ORDER BY p.date DESC, p.replay_hash",
         )
@@ -386,6 +409,8 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
                 map_archived: r.get(22)?,
                 map_status: r.get(23)?,
                 stats: r.get(24)?,
+                pp: r.get(25)?,
+                pp_why: r.get(26)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -453,6 +478,79 @@ pub fn save_judged(
          ON CONFLICT(replay_hash) DO UPDATE SET
            core_format = excluded.core_format, judged = excluded.judged, header = excluded.header, at = excluded.at",
         params![replay_hash, core_format, judged as i64, header_json, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+// ---- pp ---------------------------------------------------------------------------
+
+/// What working out a play's pp needs from the app's record of it.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PpInput {
+    pub replay_hash: String,
+    pub map_hash: Option<String>,
+    pub rank: Option<i64>,
+    pub accuracy: Option<f64>,
+    pub max_combo: Option<i64>,
+    /// lazer's own JSON
+    pub mods: Option<String>,
+    /// lazer's own JSON
+    pub statistics: Option<String>,
+}
+
+/// The player's plays with no pp from this version of the formula yet, newest first.
+pub fn to_pp(conn: &Connection, owner_id: i64, lazer_version: &str, limit: i64) -> Result<Vec<PpInput>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.replay_hash, p.map_hash, p.rank, p.accuracy, p.max_combo, p.mods, p.statistics
+             FROM plays p LEFT JOIN pp ON pp.replay_hash = p.replay_hash AND pp.lazer_version = ?2
+             WHERE p.owner_id = ?1 AND pp.replay_hash IS NULL
+             ORDER BY p.date DESC, p.replay_hash LIMIT ?3",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, lazer_version, limit], |r| {
+            Ok(PpInput {
+                replay_hash: r.get(0)?,
+                map_hash: r.get(1)?,
+                rank: r.get(2)?,
+                accuracy: r.get(3)?,
+                max_combo: r.get(4)?,
+                mods: r.get(5)?,
+                statistics: r.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// How many of the player's plays still wait for pp.
+pub fn pp_remaining(conn: &Connection, owner_id: i64, lazer_version: &str) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT count(*) FROM plays p LEFT JOIN pp ON pp.replay_hash = p.replay_hash AND pp.lazer_version = ?2
+         WHERE p.owner_id = ?1 AND pp.replay_hash IS NULL",
+        params![owner_id, lazer_version],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Store a play's pp, or why it has none. A newer result replaces an older one.
+pub fn save_pp(
+    conn: &Connection,
+    replay_hash: &str,
+    lazer_version: &str,
+    pp: Option<f64>,
+    why: Option<&str>,
+    stars: Option<f64>,
+    now: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO pp (replay_hash, lazer_version, pp, why, stars, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(replay_hash) DO UPDATE SET
+           lazer_version = excluded.lazer_version, pp = excluded.pp, why = excluded.why, stars = excluded.stars, at = excluded.at",
+        params![replay_hash, lazer_version, pp, why, stars, now],
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
@@ -943,6 +1041,16 @@ mod tests {
         save_judged(&conn, "bbbb", 1, true, r#"{"unstable_rate":90.5}"#, 7).unwrap();
         assert_eq!(judge_remaining(&conn, 5, 1).unwrap(), 1);
         assert_eq!(plays(&conn, 5).unwrap()[0].stats.as_deref(), Some(r#"{"unstable_rate":90.5}"#));
+        // pp: both wait; a number or a reason takes a play off the list; a newer formula starts again
+        assert_eq!(pp_remaining(&conn, 5, "2026.1117.0").unwrap(), 2);
+        assert_eq!(to_pp(&conn, 5, "2026.1117.0", 10).unwrap()[0].replay_hash, "bbbb");
+        save_pp(&conn, "bbbb", "2026.1117.0", Some(123.456), None, Some(5.5), 7).unwrap();
+        save_pp(&conn, "aaaa", "2026.1117.0", None, Some("failed"), None, 7).unwrap();
+        assert_eq!(pp_remaining(&conn, 5, "2026.1117.0").unwrap(), 0);
+        let with_pp = plays(&conn, 5).unwrap();
+        assert_eq!((with_pp[0].pp, with_pp[0].pp_why.clone()), (Some(123.456), None));
+        assert_eq!((with_pp[1].pp, with_pp[1].pp_why.as_deref()), (None, Some("failed")));
+        assert_eq!(pp_remaining(&conn, 5, "2027.101.0").unwrap(), 2);
         // a core with a newer output format judges everything again
         assert_eq!(judge_remaining(&conn, 5, 2).unwrap(), 2);
         save_judged(&conn, "bbbb", 2, false, "{}", 8).unwrap();
