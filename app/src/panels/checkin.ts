@@ -34,8 +34,9 @@ const WHY_CHECK_IN =
 let all: Checkin[] = [];
 let draft: Checkin;
 let isNew = true;
-// General scores of a new check-in that haven't been set yet. They sit at 5
-// only as a starting point, so the check-in can't be saved until each is set.
+// Body areas of a new check-in that haven't been answered yet. Each one has
+// to be set, even if the answer is 0, so every area gets a moment's thought.
+// General scores don't need an answer: 5 is an accepted baseline.
 let unset = new Set<ScoreKey>();
 let root: HTMLElement;
 let loadFailed = false; // history couldn't be read, so nothing may be saved over it
@@ -68,14 +69,8 @@ function blank(date: string, time: string): Checkin {
   for (const a of BODY_AREAS) scores[a.key] = BODY_START;
   for (const g of GENERAL) scores[g.key] = GENERAL_START;
   const earlier = ofDay(date)[0];
-  unset = new Set(GENERAL.map((g) => g.key as ScoreKey));
-  if (earlier) {
-    for (const k of CARRY_OVER) {
-      if (typeof earlier.scores[k] !== "number") continue;
-      scores[k] = earlier.scores[k];
-      unset.delete(k); // already answered today
-    }
-  }
+  unset = new Set(BODY_AREAS.map((a) => a.key as ScoreKey));
+  if (earlier) for (const k of CARRY_OVER) scores[k] = earlier.scores[k] ?? scores[k];
   return { id: "", date, time, at: "", scores, sensations: { tap: [], aim: [] }, notes: "", updated_at: "" };
 }
 
@@ -145,7 +140,7 @@ function build() {
       el("div", {}, [
         el("h1", {}, ["Check-in"]),
         el("p", { class: "hint" }, [
-          "Fill it in each time you sit down to play. The first one of the day also covers how yesterday's play left you. All scores 0–10. Set every General score to save.",
+          "Fill it in each time you sit down to play. The first one of the day also covers how yesterday's play left you. All scores 0–10. Answer every Body slider to save, even if the answer is 0: click it where it sits.",
         ]),
       ]),
       el("div", { class: "ci-pick" }, [
@@ -242,7 +237,7 @@ function paintScores() {
     const waiting = unset.has(key);
     row.querySelector("output")!.textContent = waiting ? "–" : String(v);
     row.classList.toggle("unset", waiting);
-    const band = BODY_AREAS.some((a) => a.key === key) ? bodyBand(v) : waiting ? null : generalBand(v);
+    const band = waiting ? null : BODY_AREAS.some((a) => a.key === key) ? bodyBand(v) : generalBand(v);
     if (band) row.dataset.band = band;
     else delete row.dataset.band;
     if (key === "caffeine") row.classList.toggle("ci-buzz", !waiting && v === 10);
@@ -250,11 +245,12 @@ function paintScores() {
   paintSaveButton();
 }
 
-/** Save stays greyed out until every general score of a new check-in is set. */
+/** Save stays greyed out until every body area of a new check-in is answered. */
 function paintSaveButton() {
-  const left = GENERAL.filter((g) => unset.has(g.key));
+  const left = BODY_AREAS.filter((a) => unset.has(a.key));
   q<HTMLButtonElement>("#ci-save").disabled = left.length > 0 || loadFailed;
-  q("#ci-todo").textContent = left.length ? `Still to set: ${left.map((g) => g.label).join(", ")}` : "";
+  const names = left.map((a) => `${a.group === "tap" ? "tap" : "aim"} ${a.label.toLowerCase()}`);
+  q("#ci-todo").textContent = left.length ? `Still to answer: ${names.join(", ")}` : "";
 }
 
 function paintSensations() {

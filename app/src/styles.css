@@ -841,7 +841,7 @@ td.none {
   color: var(--hit-50);
 }
 
-/* a general score that hasn't been set yet */
+/* a body area that hasn't been answered yet */
 .ci-row.unset .ci-value {
   color: var(--muted);
 }
