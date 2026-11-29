@@ -4,7 +4,9 @@
 // Inspector (a timeline along the map, the playfield around one note, every
 // value of that note), filled with what happened in this play.
 
-import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList } from "../data/plays";
+import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList, storedStats } from "../data/plays";
+import { currentTextSize } from "../data/settings";
+import { allPlays } from "./sessions";
 
 let root: HTMLElement;
 let play: Play | null = null;
@@ -15,6 +17,7 @@ let mistakes: number[] = []; // positions in `targets`
 let sel = 0;
 let span = 3;
 let loading = 0;
+let sub: "play" | "map" = "play"; // which of the inspector's two views is showing
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -29,7 +32,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+const maybe = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const pad = (n: number) => String(n).padStart(2, "0");
 const rate = () => data?.map?.rate ?? 1;
@@ -77,8 +80,16 @@ function mistakeText(n: InspectNote): string {
 
 // ---- drawing helpers ---------------------------------------------------------
 
+/** The app's text size as a factor (1.4 at 140%). The whole window is scaled by it. */
+const zoom = () => currentTextSize() / 100;
+
+/**
+ * Size a canvas for drawing. Drawing is done in the page's own units; the
+ * canvas holds enough pixels for the screen and the text size, so it stays
+ * sharp when the window is zoomed.
+ */
 function fit(canvas: HTMLCanvasElement, height: number): { g: CanvasRenderingContext2D; W: number; H: number } {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = (window.devicePixelRatio || 1) * zoom();
   const W = canvas.clientWidth || 600;
   canvas.style.height = `${height}px`;
   canvas.width = Math.round(W * dpr);
@@ -129,7 +140,8 @@ function windows(): [number, number, number] {
 // ---- the timeline along the whole map -----------------------------------------
 
 function drawTimeline() {
-  const canvas = q<HTMLCanvasElement>("#pi-tl");
+  const canvas = maybe<HTMLCanvasElement>("#pi-tl");
+  if (!canvas) return;
   const rows = ["Result", "Early / late", "Sliders"];
   const rh = 26;
   const lw = 92;
@@ -194,8 +206,10 @@ function drawTimeline() {
     g.fillText(`${Math.floor(s / 60000)}:${pad(Math.floor(s / 1000) % 60)}`, X(t), rows.length * rh + 4);
   }
   canvas.onclick = (e) => {
+    // the click is measured as a share of the canvas, so it is right at any text size
     const b = canvas.getBoundingClientRect();
-    const t = t0 + ((e.clientX - b.left - lw) / (W - lw - 4)) * (t1 - t0);
+    const x = ((e.clientX - b.left) / b.width) * W;
+    const t = t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0);
     let best = 0;
     targets.forEach((o, i) => {
       if (Math.abs(o.t - t) < Math.abs(targets[best].t - t)) best = i;
@@ -208,10 +222,16 @@ function drawTimeline() {
 
 const KEY_VAR = { 1: "--hit-300", 2: "--accent" } as const;
 
-function drawPlayfield() {
-  const canvas = q<HTMLCanvasElement>("#pi-pf");
+function drawPlayfield(id: string, withCursor: boolean) {
+  const canvas = maybe<HTMLCanvasElement>(id);
+  if (!canvas) return;
   const M = 48; // room around the playfield, in osu! pixels: the cursor leaves it
-  const Wc = canvas.clientWidth || 600;
+  // As wide as its column, but never taller than about 60% of the window, so
+  // the whole playfield stays on screen at any text size.
+  const column = canvas.parentElement?.clientWidth || 600;
+  const room = (window.innerHeight / zoom()) * 0.6;
+  const Wc = Math.max(240, Math.min(column, (room * (512 + 2 * M)) / (384 + 2 * M)));
+  canvas.style.width = `${Wc}px`;
   const sc = Wc / (512 + 2 * M);
   const { g } = fit(canvas, Math.round((384 + 2 * M) * sc));
   if (!targets.length || !data?.map) return;
@@ -291,33 +311,54 @@ function drawPlayfield() {
     g.globalAlpha = 1;
   }
 
-  // the cursor, from the note before to a little after this one
+  if (!withCursor) return;
+
+  // The cursor: where it WAS (solid, fading into the past), where it IS at the
+  // note's exact time (the target mark), and where it WILL BE (dashed).
   const r = rate();
   const from = (sel > 0 ? Math.min(targets[sel - 1].t, o.t - 300 * r) : o.t - 400 * r) - 40 * r;
   const to = Math.max(o.end, o.t) + 160 * r;
-  const frames = data.frames.filter((f) => f[0] >= from && f[0] <= to);
-  g.lineWidth = 2;
+  const at = cursorAt(o.t);
+  const before = data.frames.filter((f) => f[0] >= from && f[0] < o.t).map((f) => [f[0], f[1], f[2]] as [number, number, number]);
+  const after = data.frames.filter((f) => f[0] > o.t && f[0] <= to).map((f) => [f[0], f[1], f[2]] as [number, number, number]);
+  if (at) {
+    before.push([o.t, at[0], at[1]]);
+    after.unshift([o.t, at[0], at[1]]);
+  }
   g.lineCap = "round";
-  for (let i = 1; i < frames.length; i++) {
-    const [ta, xa, ya] = frames[i - 1];
-    const [, xb, yb] = frames[i];
-    g.globalAlpha = 0.25 + 0.75 * ((ta - from) / (to - from || 1));
-    g.strokeStyle = ta < o.t ? css("--text") : css("--muted");
+  g.lineJoin = "round";
+  // was
+  g.strokeStyle = css("--cursor-past");
+  g.lineWidth = 2.5;
+  for (let i = 1; i < before.length; i++) {
+    g.globalAlpha = 0.3 + 0.7 * ((before[i][0] - from) / (o.t - from || 1));
     g.beginPath();
-    g.moveTo(X(xa), Y(ya));
-    g.lineTo(X(xb), Y(yb));
+    g.moveTo(X(before[i - 1][1]), Y(before[i - 1][2]));
+    g.lineTo(X(before[i][1]), Y(before[i][2]));
     g.stroke();
   }
   g.globalAlpha = 1;
-
-  // where the cursor was at the exact time of the note
-  const at = cursorAt(o.t);
-  if (at) {
-    g.strokeStyle = css("--text");
-    g.lineWidth = 1.5;
+  // will be
+  if (after.length > 1) {
+    g.strokeStyle = css("--cursor-next");
+    g.lineWidth = 2;
+    g.setLineDash([2, 5]);
     g.beginPath();
-    g.arc(X(at[0]), Y(at[1]), 5, 0, 7);
+    after.forEach(([, x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
     g.stroke();
+    g.setLineDash([]);
+    // an arrowhead where the stretch shown ends
+    const [, x1, y1] = after[after.length - 1];
+    const back = after.slice().reverse().find(([, x, y]) => Math.hypot(x - x1, y - y1) > 4);
+    if (back) {
+      const a = Math.atan2(Y(y1) - Y(back[2]), X(x1) - X(back[1]));
+      g.fillStyle = css("--cursor-next");
+      g.beginPath();
+      g.moveTo(X(x1), Y(y1));
+      g.lineTo(X(x1) - 9 * Math.cos(a - 0.45), Y(y1) - 9 * Math.sin(a - 0.45));
+      g.lineTo(X(x1) - 9 * Math.cos(a + 0.45), Y(y1) - 9 * Math.sin(a + 0.45));
+      g.fill();
+    }
   }
 
   // every key press in that stretch; the one judged for this note stands out
@@ -342,12 +383,33 @@ function drawPlayfield() {
       g.setLineDash([]);
     }
   }
+
+  // is: a target mark at the cursor's place at the note's exact time, drawn last so nothing hides it
+  if (at) {
+    const [cx, cy] = [X(at[0]), Y(at[1])];
+    for (const [colour, width] of [[css("--bg"), 5], [css("--cursor-now"), 2.2]] as [string, number][]) {
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      g.beginPath();
+      g.arc(cx, cy, 8, 0, 7);
+      g.moveTo(cx - 14, cy);
+      g.lineTo(cx - 4, cy);
+      g.moveTo(cx + 4, cy);
+      g.lineTo(cx + 14, cy);
+      g.moveTo(cx, cy - 14);
+      g.lineTo(cx, cy - 4);
+      g.moveTo(cx, cy + 4);
+      g.lineTo(cx, cy + 14);
+      g.stroke();
+    }
+  }
 }
 
 // ---- the keys around the selected note -----------------------------------------
 
 function drawKeys() {
-  const canvas = q<HTMLCanvasElement>("#pi-keys");
+  const canvas = maybe<HTMLCanvasElement>("#pi-keys");
+  if (!canvas) return;
   const rows = ["Notes", "Key 1", "Key 2"];
   const rh = 24;
   const lw = 60;
@@ -456,17 +518,21 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
 function drawNotePanel() {
   const o = targets[sel];
   const n = noteOf.get(o.i);
-  q("#pi-note-head").textContent = `Note ${sel + 1} of ${targets.length} · ${o.kind} · ${clockAt(o.t)}`;
-  q("#pi-note").replaceChildren(rowsTable(noteRows(o, n)));
+  const head = maybe("#pi-note-head");
+  if (head) head.textContent = `Note ${sel + 1} of ${targets.length} · ${o.kind} · ${clockAt(o.t)}`;
+  maybe("#pi-note")?.replaceChildren(rowsTable(noteRows(o, n)));
   const facts = data!.facts.find((f) => f.note_idx === o.i) ?? {};
-  q("#pi-facts").replaceChildren(rowsTable(Object.entries(facts).map(([k, v]) => [k, fmt(v)] as [string, string])));
+  maybe("#pi-facts")?.replaceChildren(rowsTable(Object.entries(facts).map(([k, v]) => [k, fmt(v)] as [string, string])));
   root.querySelectorAll<HTMLElement>("#pi-mistakes tr").forEach((tr) => tr.classList.toggle("current", Number(tr.dataset.at) === sel));
+  const slider = maybe<HTMLInputElement>("#pi-seek");
+  if (slider) slider.value = String(sel);
 }
 
 function drawAll() {
   if (!data || !targets.length) return;
   drawTimeline();
-  drawPlayfield();
+  drawPlayfield("#pi-pf", true);
+  drawPlayfield("#pi-map-pf", false);
   drawKeys();
   drawNotePanel();
 }
@@ -511,27 +577,30 @@ function summary(): HTMLElement {
   return el("div", { class: "pi-cards" }, cards.map(([k, v]) => el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [k]), el("strong", {}, v)])));
 }
 
-function build() {
-  const p = play!;
-  const when = new Date(p.date * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-  const mods = modList(p).join(" ");
-  const head = el("div", { class: "pi-head" }, [el("h1", {}, ["Play inspector"]), el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), ` · ${when}${mods ? ` · ${mods}` : ""}`])]);
-  if (!data!.header.judged || !targets.length) {
-    const why = (data!.header.reasons ?? []).join(", ") || "no reason given";
-    root.replaceChildren(head, el("p", { class: "empty" }, [`This play can't be judged note by note (${why}).${data!.header.error ? ` ${data!.header.error}` : ""}`]));
-    return;
-  }
-  const button = (label: string, act: () => void) => {
-    const b = el("button", { type: "button", class: "set-button", textContent: label });
-    b.addEventListener("click", act);
-    return b;
-  };
-  const spanBox = el("input", { type: "number", min: "1", max: "12", value: String(span), id: "pi-span" });
-  spanBox.setAttribute("aria-label", "How many notes to show either side");
-  spanBox.addEventListener("change", () => {
-    span = Math.max(1, Math.min(12, Number(spanBox.value) || 3));
+function button(label: string, act: () => void): HTMLButtonElement {
+  const b = el("button", { type: "button", class: "set-button", textContent: label });
+  b.addEventListener("click", act);
+  return b;
+}
+
+function spanInput(): HTMLElement {
+  const box = el("input", { type: "number", min: "1", max: "12", value: String(span) });
+  box.className = "pi-span";
+  box.setAttribute("aria-label", "How many notes to show either side");
+  box.addEventListener("change", () => {
+    span = Math.max(1, Math.min(12, Number(box.value) || 3));
     drawAll();
   });
+  return el("label", { class: "hint" }, ["Show ± ", box, " notes"]);
+}
+
+/** A coloured sample for the playfield's key. */
+function sample(cls: string, text: string): HTMLElement {
+  return el("span", { class: "pi-key" }, [el("i", { class: cls }), text]);
+}
+
+/** This play: what happened, note by note. */
+function playView(): Node[] {
   const list = el("table", { class: "pi-table", id: "pi-mistakes" }, [
     el("tbody", {}, mistakes.map((m) => {
       const o = targets[m];
@@ -544,8 +613,7 @@ function build() {
       return tr;
     })),
   ]);
-  root.replaceChildren(
-    head,
+  return [
     summary(),
     el("section", { class: "ci-sub" }, [
       el("h2", {}, ["The whole play"]),
@@ -562,36 +630,131 @@ function build() {
           button("← Note", () => select(sel - 1)),
           button("Note →", () => select(sel + 1)),
           button("Mistake →", () => stepMistake(1)),
-          el("label", { class: "hint" }, ["Show ± ", spanBox, " notes"]),
+          spanInput(),
         ]),
       ]),
       el("div", { class: "pi-grid" }, [
-        el("div", {}, [
+        el("div", { class: "pi-main" }, [
           el("canvas", { id: "pi-pf" }),
+          el("p", { class: "pi-keyline" }, [
+            sample("was", "where the cursor was"),
+            sample("now", "where it is at the note's exact time"),
+            sample("next", "where it goes next"),
+            sample("k1", "key 1 press"),
+            sample("k2", "key 2 press"),
+          ]),
           el("p", { class: "hint" }, [
-            "The orange-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The line is the cursor's path up to and just past the note, and the small ring on it is where the cursor was at the note's exact time. Dots are key presses (blue key 1, orange key 2); the larger dot joined to the note is the press that was judged for it.",
+            "The orange-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The larger press dot joined to the note is the press that was judged for it.",
           ]),
           el("canvas", { id: "pi-keys" }),
           el("p", { class: "hint" }, [
             "Keys held around the selected note, in real milliseconds from it. The shaded bands are its 300, 100 and 50 windows.",
           ]),
         ]),
-        el("div", {}, [
+        el("div", { class: "pi-side" }, [
           el("h2", {}, ["What happened on this note"]),
           el("div", { id: "pi-note" }),
           el("h2", {}, [`Mistakes (${mistakes.length})`]),
           el("div", { class: "pi-scroll" }, [list]),
-          el("details", {}, [el("summary", { class: "hint" }, ["Every map-side value of this note"]), el("div", { id: "pi-facts" })]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes."]),
     ]),
-  );
+  ];
+}
+
+/** Map analysis: the map itself, and every play of it. */
+function mapView(): Node[] {
+  const p = play!;
+  const same = allPlays().filter((x) => x.map_hash && x.map_hash === p.map_hash);
+  if (!same.some((x) => x.replay_hash === p.replay_hash)) same.unshift(p);
+  const rows = same.map((x) => {
+    const st = storedStats(x);
+    const tr = el("tr", { tabIndex: 0, class: x.replay_hash === p.replay_hash ? "current" : "" }, [
+      el("td", {}, [new Date(x.date * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })]),
+      el("td", {}, [modList(x).join(" ")]),
+      el("td", {}, [grade(x)]),
+      el("td", { class: "n" }, [x.accuracy === null ? "" : `${(x.accuracy * 100).toFixed(2)}%`]),
+      el("td", { class: "n" }, [el("span", { class: hits(x).miss ? "sb-miss" : "" }, [String(hits(x).miss)])]),
+      el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
+    ]);
+    const open = () => inspect(x, true);
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") open();
+    });
+    return tr;
+  });
+  const seek = el("input", { type: "range", id: "pi-seek", min: "0", max: String(targets.length - 1), value: String(sel) });
+  seek.setAttribute("aria-label", "Move along the map");
+  seek.addEventListener("input", () => select(Number(seek.value)));
+  return [
+    el("div", { class: "pi-grid" }, [
+      el("div", { class: "pi-main" }, [
+        el("section", { class: "ci-sub" }, [
+          el("h2", {}, ["Note difficulty"]),
+          el("p", { class: "empty" }, [
+            "Not available yet. When the model's skill code is in the app, this will show how hard each note of the map is for each skill, and the result the model expects on each note at your level.",
+          ]),
+        ]),
+        el("section", { class: "ci-sub" }, [
+          el("div", { class: "pi-nav" }, [
+            el("strong", { id: "pi-note-head" }),
+            el("span", { class: "pi-buttons" }, [button("← Note", () => select(sel - 1)), button("Note →", () => select(sel + 1)), spanInput()]),
+          ]),
+          seek,
+          el("canvas", { id: "pi-map-pf" }),
+          el("p", { class: "hint" }, ["The map as played with this play's mods. The orange-ringed note is the selected one."]),
+          el("details", {}, [el("summary", { class: "hint" }, ["Every map-side value of this note"]), el("div", { id: "pi-facts" })]),
+        ]),
+      ]),
+      el("div", { class: "pi-side" }, [
+        el("section", { class: "ci-sub" }, [
+          el("h2", {}, [`Your plays of this map (${same.length})`]),
+          el("div", { class: "pi-scroll tall" }, [
+            el("table", { class: "pi-table pi-plays" }, [
+              el("thead", {}, [el("tr", {}, ["Date", "Mods", "Grade", "Acc", "Miss", "UR"].map((h) => el("th", {}, [h])))]),
+              el("tbody", {}, rows),
+            ]),
+          ]),
+          el("p", { class: "hint" }, ["Every mod combination of this map is listed. Click a play to open it."]),
+        ]),
+      ]),
+    ]),
+  ];
+}
+
+function build() {
+  const p = play!;
+  const when = new Date(p.date * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  const mods = modList(p).join(" ");
+  const tabs = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "This play" }), el("button", { type: "button", textContent: "Map analysis" })]);
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "What the inspector shows");
+  (["play", "map"] as const).forEach((v, i) => {
+    const b = tabs.children[i] as HTMLButtonElement;
+    b.setAttribute("aria-pressed", String(sub === v));
+    b.addEventListener("click", () => {
+      sub = v;
+      build();
+    });
+  });
+  const head = el("div", { class: "pi-head" }, [
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Play inspector"]), tabs]),
+    el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), ` · ${when}${mods ? ` · ${mods}` : ""}`]),
+  ]);
+  if (!data!.header.judged || !targets.length) {
+    const why = (data!.header.reasons ?? []).join(", ") || "no reason given";
+    root.replaceChildren(head, el("p", { class: "empty" }, [`This play can't be judged note by note (${why}).${data!.header.error ? ` ${data!.header.error}` : ""}`]));
+    return;
+  }
+  root.replaceChildren(head, ...(sub === "play" ? playView() : mapView()));
   drawAll();
 }
 
-/** Open a play in the inspector. */
-export async function inspect(p: Play) {
+/** Open a play in the inspector. From the Plays tab it opens on "This play". */
+export async function inspect(p: Play, keepView = false) {
+  if (!keepView) sub = "play";
   const run = ++loading;
   play = p;
   data = null;
