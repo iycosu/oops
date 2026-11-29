@@ -10,10 +10,17 @@ pub const DISCORD: &str = "https://discord.gg/STrZucbvQg";
 /// Pages on the osu! website (beatmaps, players).
 const OSU_SITE: &str = "https://osu.ppy.sh/";
 
+/// A beatmap opened straight in the game: `osu://b/<beatmap id>`.
+/// Windows hands these to osu! itself, not to the browser.
+const OSU_GAME_BEATMAP: &str = "osu://b/";
+
 /// Is this an address the app may open?
 pub fn allowed(url: &str) -> bool {
     if url == DISCORD {
         return true;
+    }
+    if let Some(id) = url.strip_prefix(OSU_GAME_BEATMAP) {
+        return !id.is_empty() && id.len() <= 12 && id.chars().all(|c| c.is_ascii_digit());
     }
     match url.strip_prefix(OSU_SITE) {
         // Plain page paths only: no "..", no query strings, nothing odd.
@@ -29,7 +36,8 @@ pub fn allowed(url: &str) -> bool {
     }
 }
 
-/// Open an allowed address in the default browser.
+/// Open an allowed address: web addresses in the default browser, `osu://`
+/// ones in the game.
 pub fn open(url: &str) -> Result<(), String> {
     if !allowed(url) {
         return Err(format!("oO!ps does not open this address: {url}"));
@@ -68,6 +76,7 @@ mod tests {
         assert!(allowed("https://osu.ppy.sh/b/129891"));
         assert!(allowed("https://osu.ppy.sh/beatmapsets/39804#osu/129891"));
         assert!(allowed("https://osu.ppy.sh/users/4049894"));
+        assert!(allowed("osu://b/129891"));
     }
 
     #[test]
@@ -87,6 +96,13 @@ mod tests {
             "file:///C:/Windows/System32/calc.exe",
             "C:\\Windows\\System32\\calc.exe",
             "javascript:alert(1)",
+            "osu://b/",
+            "osu://b/12a",
+            "osu://b/1/../x",
+            "osu://b/1234567890123",
+            "osu://edit/00:00:000",
+            "osu://dl/1",
+            "osump://1",
         ] {
             assert!(!allowed(url), "{url} should be refused");
             assert!(open(url).is_err());

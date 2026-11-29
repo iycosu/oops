@@ -885,3 +885,27 @@ td.none {
   opacity: 0.5;
   cursor: default;
 }
+
+/* a play row can be chosen to see its judged numbers */
+.sb-row {
+  cursor: pointer;
+}
+
+.sb-row:hover td {
+  background: var(--hover);
+}
+
+.sb-row.chosen td {
+  background: var(--hover);
+  box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
+}
+
+.sb-stats {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+}

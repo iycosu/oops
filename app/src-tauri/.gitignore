@@ -13,3 +13,10 @@
 /lazer-reader/Cargo.lock
 /db/target/
 /db/Cargo.lock
+/links/target/
+/links/Cargo.lock
+/core-runner/target/
+/core-runner/Cargo.lock
+
+# The scoring core packed into a program; made by the build, not kept
+/core-dist/

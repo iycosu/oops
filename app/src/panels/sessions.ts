@@ -8,6 +8,7 @@ import {
   failed,
   grade,
   hits,
+  judgePlay,
   keepFiles,
   lazerStamp,
   listPlays,
@@ -16,9 +17,10 @@ import {
   modList,
   sessions,
   speed,
+  statsPhrases,
   syncPlays,
 } from "../data/plays";
-import { beatmapPage, openLink } from "../data/links";
+import { beatmapInGame, openLink } from "../data/links";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
@@ -42,6 +44,7 @@ let syncing = false;
 let keepRun = 0; // bumped to stop an older file-copying loop
 let seenStamp: string | null = null; // osu!lazer's database as of the last read
 let watching = false;
+let chosen: string | null = null; // the play whose judged numbers are showing
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -130,11 +133,14 @@ function hit(count: number, cls: string): HTMLElement {
 
 function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const h = hits(p);
-  const page = beatmapPage(p.title ? p.beatmap_id : null);
+  const page = beatmapInGame(p.title ? p.beatmap_id : null);
   const name = el("td", { class: "sb-map" });
   if (page) {
-    const link = el("button", { type: "button", class: "sb-link", textContent: mapName(p), title: "Open this map's page on the osu! website" });
-    link.addEventListener("click", () => openLink(page).catch((err) => status(String(err))));
+    const link = el("button", { type: "button", class: "sb-link", textContent: mapName(p), title: "Open this map in osu!" });
+    link.addEventListener("click", (e) => {
+      e.stopPropagation(); // the link opens the map; the rest of the row shows the play's numbers
+      openLink(page).catch((err) => status(String(err)));
+    });
     name.append(link);
   } else {
     name.append(mapName(p));
@@ -146,7 +152,18 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const g = el("td", { class: "sb-grade" }, [grade(p)]);
   if (failed(p)) g.classList.add("fail");
   const b = bpm(p);
-  return el("tr", {}, [
+  const row = el("tr", { class: p.replay_hash === chosen ? "sb-row chosen" : "sb-row", tabIndex: 0 });
+  const choose = () => {
+    chosen = p.replay_hash;
+    root.querySelectorAll(".sb-row.chosen").forEach((r) => r.classList.remove("chosen"));
+    row.classList.add("chosen");
+    showStats(p);
+  };
+  row.addEventListener("click", choose);
+  row.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target === row) choose();
+  });
+  row.append(...[
     el("td", { class: "n" }, [withDay ? `${day(p.date)} ${clock(p.date)}` : clock(p.date)]),
     name,
     el("td", {}, [modList(p).join(" ")]),
@@ -157,6 +174,23 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     el("td", { class: "n" }, [lengthText(p)]),
   ]);
+  return row;
+}
+
+/** Judge the chosen play and show its numbers under the heading. */
+async function showStats(p: Play) {
+  const box = q("#sb-stats");
+  const title = el("strong", {}, [mapName(p)]);
+  box.hidden = false;
+  box.replaceChildren(title, " Judging…");
+  try {
+    const stats = await judgePlay(p.replay_hash);
+    if (chosen !== p.replay_hash) return; // another play was clicked meanwhile
+    box.replaceChildren(title, el("span", {}, [` ${clock(p.date)} · ${statsPhrases(stats).join(" · ")}`]));
+  } catch (err) {
+    if (chosen !== p.replay_hash) return;
+    box.replaceChildren(title, el("span", {}, [` ${err}`]));
+  }
 }
 
 function table(list: Play[], withDay: boolean): HTMLElement {
@@ -389,12 +423,15 @@ export function initSessions(panel: HTMLElement) {
   refresh.addEventListener("click", refreshPlays);
   const statusLine = el("p", { class: "hint", id: "sb-status" });
   statusLine.setAttribute("role", "status");
+  const statsLine = el("p", { class: "sb-stats", id: "sb-stats", hidden: true });
+  statsLine.setAttribute("role", "status");
   root.replaceChildren(
     el("div", { class: "sb-head" }, [el("h1", {}, ["Sessions"]), seg, searchBox, refresh]),
     statusLine,
+    statsLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. BPM and length include DT and HT. Click a column heading to sort, or a map's name to open its page on the osu! website.",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to see its timing and slider numbers.",
     ]),
   );
   sortDown = false; // inside a session, plays read in the order they were made

@@ -14,6 +14,7 @@ import {
   stepTextSize,
 } from "../data/settings";
 import { DISCORD, openLink } from "../data/links";
+import { checkCore } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -164,7 +165,25 @@ export async function initSettings(panel: HTMLElement) {
   });
   talkBox.append(talkHead, talkNote, talk, talkStatus);
 
-  panel.replaceChildren(heading, playerBox, box, sizeBox, talkBox);
+  // This install
+  const aboutBox = document.createElement("section");
+  aboutBox.className = "ci-sub";
+  const aboutHead = document.createElement("h2");
+  aboutHead.textContent = "This install";
+  const coreLine = document.createElement("p");
+  coreLine.className = "hint";
+  coreLine.setAttribute("role", "status");
+  coreLine.textContent = "Scoring core: checking…";
+  aboutBox.append(aboutHead, coreLine);
+  checkCore()
+    .then((v) => {
+      coreLine.textContent = `Scoring core: working (output format ${v.format_version}). It judges plays on this PC; nothing is sent anywhere.`;
+    })
+    .catch((err) => {
+      coreLine.textContent = `Scoring core: not working. ${err}`;
+    });
+
+  panel.replaceChildren(heading, playerBox, box, sizeBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());

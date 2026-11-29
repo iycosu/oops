@@ -311,6 +311,18 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// The beatmap a play was made on: its file hash, if the app knows it.
+/// `None` when the app has no such play.
+pub fn play_map(conn: &Connection, replay_hash: &str) -> Result<Option<Option<String>>, String> {
+    conn.query_row(
+        "SELECT map_hash FROM plays WHERE replay_hash = ?1",
+        [replay_hash],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ArchiveProgress {
     /// plays handled by this call
@@ -470,6 +482,8 @@ mod tests {
         assert!(list[0].in_lazer);
         assert!(!list[1].in_lazer);
         assert_eq!(list[1].title.as_deref(), Some("Title"));
+        assert_eq!(play_map(&conn, "aaaa").unwrap(), Some(Some("m1".to_string())));
+        assert_eq!(play_map(&conn, "zzzz").unwrap(), None);
         // it comes back if lazer lists it again
         sync_plays(&mut conn, 5, 5, &both, None, 1003).unwrap();
         assert_eq!(summary(&conn, 5, 0).unwrap().gone_from_lazer, 0);

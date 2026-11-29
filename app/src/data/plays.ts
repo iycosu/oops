@@ -189,6 +189,82 @@ export async function keepFiles(player: Player, limit: number): Promise<{ done_n
   return { done_now: 0, remaining: 0 };
 }
 
+/** What judging one play by lazer's rules gives back (the scoring core's play header). */
+export interface PlayStats {
+  judged: boolean;
+  reasons: string[];
+  error?: string;
+  failed?: boolean;
+  notes?: number;
+  notes_reached?: number;
+  unstable_rate?: number | null;
+  /** average hit error in ms; above zero is late */
+  offset_ms?: number | null;
+  /** 0 to 1 */
+  share_early?: number | null;
+  slider_breaks?: number | null;
+  tails_dropped?: number | null;
+  ticks_missed?: number | null;
+  notelocks?: number | null;
+  extra_presses?: number | null;
+  press_dist_mean_radii?: number | null;
+}
+
+const judged = new Map<string, PlayStats>(); // kept for as long as the window is open
+
+/** Judge one play with the scoring core. Takes a fraction of a second. */
+export async function judgePlay(replayHash: string): Promise<PlayStats> {
+  const known = judged.get(replayHash);
+  if (known) return known;
+  let stats: PlayStats;
+  if (isTauri()) {
+    stats = (await invoke<{ header: PlayStats }>("play_judge", { replayHash })).header;
+  } else {
+    stats = {
+      judged: true, reasons: [], failed: false, notes: 611, notes_reached: 611, unstable_rate: 93.8, offset_ms: -2.4,
+      share_early: 0.56, slider_breaks: 2, tails_dropped: 5, ticks_missed: 0, notelocks: 1, extra_presses: 4, press_dist_mean_radii: 0.41,
+    };
+  }
+  judged.set(replayHash, stats);
+  return stats;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** A play's judged numbers as short phrases, in reading order. */
+export function statsPhrases(s: PlayStats): string[] {
+  if (!s.judged) {
+    const why: Record<string, string> = {
+      mode: "not an osu!standard play",
+      auto_mod: "played with Relax, Autopilot or Auto",
+      unreadable: "the replay or beatmap could not be read",
+    };
+    return [`Can't be judged: ${s.reasons.map((r) => why[r] ?? r).join(", ") || "no reason given"}`];
+  }
+  const out: string[] = [];
+  if (typeof s.unstable_rate === "number") out.push(`UR ${s.unstable_rate.toFixed(1)}`);
+  if (typeof s.offset_ms === "number") {
+    const ms = Math.abs(s.offset_ms).toFixed(1);
+    const side = s.offset_ms > 0.05 ? `${ms} ms late` : s.offset_ms < -0.05 ? `${ms} ms early` : "on time";
+    const early = typeof s.share_early === "number" ? ` (${Math.round(s.share_early * 100)}% of hits early)` : "";
+    out.push(`hits ${side} on average${early}`);
+  }
+  if (typeof s.slider_breaks === "number") out.push(count(s.slider_breaks, "slider break", "slider breaks"));
+  if (typeof s.tails_dropped === "number") out.push(count(s.tails_dropped, "slider end dropped", "slider ends dropped"));
+  if (typeof s.ticks_missed === "number") out.push(count(s.ticks_missed, "slider tick missed", "slider ticks missed"));
+  if (typeof s.notelocks === "number") out.push(count(s.notelocks, "notelock", "notelocks"));
+  if (typeof s.extra_presses === "number") out.push(count(s.extra_presses, "extra press", "extra presses"));
+  if (typeof s.press_dist_mean_radii === "number") out.push(`presses ${Math.round(s.press_dist_mean_radii * 100)}% of the way to the circle's edge on average`);
+  if (s.failed && typeof s.notes_reached === "number" && typeof s.notes === "number") out.push(`failed after ${s.notes_reached} of ${s.notes} notes`);
+  return out;
+}
+
+/** Is the scoring core inside this install there and answering? */
+export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string }> {
+  if (isTauri()) return invoke("core_check");
+  return { format_version: 1, cli_version: 1, python: "demo" };
+}
+
 // Outside the desktop app (developing the screens in a browser): made-up plays.
 function demoPlays(): Play[] {
   const maps = [

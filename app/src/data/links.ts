@@ -8,13 +8,16 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export const DISCORD = "https://discord.gg/STrZucbvQg";
 
-/** The osu! website page of a beatmap, or null if the map was never uploaded. */
-export function beatmapPage(beatmapId: number | null): string | null {
-  return beatmapId !== null && Number.isInteger(beatmapId) && beatmapId > 0 ? `https://osu.ppy.sh/b/${beatmapId}` : null;
+/**
+ * A link that opens a beatmap in osu! itself (not the website), or null if
+ * the map was never uploaded and so has no id to open it by.
+ */
+export function beatmapInGame(beatmapId: number | null): string | null {
+  return beatmapId !== null && Number.isInteger(beatmapId) && beatmapId > 0 ? `osu://b/${beatmapId}` : null;
 }
 
 /** Open an address in the player's browser. */
 export async function openLink(url: string): Promise<void> {
   if (isTauri()) await invoke("open_link", { url });
-  else window.open(url, "_blank", "noopener"); // a plain browser, when working on the screens
+  else window.open(url.replace("osu://b/", "https://osu.ppy.sh/b/"), "_blank", "noopener"); // a plain browser, when working on the screens
 }

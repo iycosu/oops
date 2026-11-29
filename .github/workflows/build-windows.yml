@@ -36,6 +36,19 @@ jobs:
         run: npm ci
       - name: Check saved history still loads (a few seconds)
         run: npm test
+      # The scoring core is Python. It is packed into a small program here so
+      # that players never need Python installed. PyInstaller's version is pinned.
+      - name: Pack the scoring core into a small program
+        shell: bash
+        working-directory: .
+        run: |
+          python --version
+          python -m pip install --disable-pip-version-check pyinstaller==6.22.3
+          python -m PyInstaller --noconfirm --clean --onedir --console --name oops-core \
+            --distpath app/src-tauri/core-dist --workpath build/pyinstaller --specpath build/pyinstaller \
+            --paths core core/cli.py
+          app/src-tauri/core-dist/oops-core/oops-core.exe version
+          du -sh app/src-tauri/core-dist/oops-core
       - name: Build the app and its installer
         run: npx tauri build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
