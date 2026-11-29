@@ -1,0 +1,10 @@
+[package]
+name = "oops-db"
+version = "0.1.0"
+description = "The oO!ps app's local database: every play of the chosen player, and copies of their replay and beatmap files. Kept separate from the window so it can be tested on its own."
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+oops-lazer-reader = { path = "../lazer-reader" }
+rusqlite = { version = "0.43.0", features = ["bundled"] }

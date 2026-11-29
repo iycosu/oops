@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>oO!ps</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <header class="top">
+      <div class="name">oO!ps</div>
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button role="tab" data-tab="session" aria-selected="false">Current session</button>
+        <button role="tab" data-tab="checkin" aria-selected="false">Check-in</button>
+        <button role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
+        <button role="tab" data-tab="skills" aria-selected="false">Skills</button>
+        <button role="tab" data-tab="training" aria-selected="false">Training</button>
+        <button role="tab" data-tab="settings" aria-selected="false" class="tab-end">Settings</button>
+      </nav>
+    </header>
+
+    <main>
+      <section role="tabpanel" data-panel="session" hidden>
+        <h1>Current session</h1>
+        <p class="empty">Not built yet. This will show the plays of the session in progress.</p>
+      </section>
+      <section role="tabpanel" data-panel="checkin" id="checkin" hidden></section>
+      <section role="tabpanel" data-panel="sessions" id="sessions" hidden></section>
+      <section role="tabpanel" data-panel="skills" hidden>
+        <h1>Skills</h1>
+        <p class="empty">Not built yet. This will show your level in each skill and how it is changing.</p>
+      </section>
+      <section role="tabpanel" data-panel="training" hidden>
+        <h1>Training</h1>
+        <p class="empty">Not built yet. This will suggest what to practise from the maps you have.</p>
+      </section>
+      <section role="tabpanel" data-panel="settings" id="settings" hidden></section>
+    </main>
+
+    <footer class="foot">
+      <span id="version">oO!ps</span>
+      <span>Experimental</span>
+      <span id="who" class="foot-end"></span>
+    </footer>
+  </body>
+</html>

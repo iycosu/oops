@@ -1,0 +1,347 @@
+// The Sessions tab: every play of the chosen player, by session or as one list.
+
+import type { Player } from "../data/player";
+import {
+  OFF_BOARDS_REASONS,
+  Play,
+  Session,
+  failed,
+  grade,
+  hits,
+  keepFiles,
+  listPlays,
+  mapName,
+  modList,
+  sessions,
+  speed,
+  syncPlays,
+} from "../data/plays";
+import { currentPlayer } from "./player";
+
+type View = "sessions" | "all";
+type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "bpm" | "length";
+
+const PAGE = 200; // rows shown at a time in the all-plays list
+const KEEP_BATCH = 50; // plays whose files are copied per step
+const KEEP_PAUSE_MS = 150; // rest between steps, to stay light on the disk
+
+let root: HTMLElement;
+let plays: Play[] = [];
+let grouped: Session[] = [];
+let view: View = "sessions";
+let picked = 0; // which session is open
+let sortKey: SortKey = "date";
+let sortDown = true;
+let search = "";
+let shown = PAGE;
+let syncing = false;
+let keepRun = 0; // bumped to stop an older file-copying loop
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {},
+  children: (Node | string)[] = [],
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  const { class: cls, ...rest } = props;
+  if (cls) node.className = cls;
+  Object.assign(node, rest);
+  node.append(...children);
+  return node;
+}
+
+const q = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel)!;
+const num = (n: number) => n.toLocaleString("en-US");
+const pad = (n: number) => String(n).padStart(2, "0");
+
+function day(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+}
+
+function clock(seconds: number): string {
+  const d = new Date(seconds * 1000);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function duration(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)} min`;
+}
+
+function mapLength(play: Play): number | null {
+  return play.length_ms === null ? null : play.length_ms / 1000 / speed(play);
+}
+
+function lengthText(play: Play): string {
+  const s = mapLength(play);
+  return s === null ? "" : `${Math.floor(s / 60)}:${pad(Math.round(s % 60))}`;
+}
+
+function bpm(play: Play): number | null {
+  return play.bpm === null ? null : play.bpm * speed(play);
+}
+
+// ---- the table -------------------------------------------------------------
+
+const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
+  { key: "date", label: "Time" },
+  { key: "map", label: "Map" },
+  { key: "mods", label: "Mods" },
+  { key: "grade", label: "Grade" },
+  { key: "acc", label: "Accuracy", numeric: true },
+  { key: "combo", label: "Combo", numeric: true },
+  { key: "miss", label: "300 / 100 / 50 / miss", numeric: true },
+  { key: "bpm", label: "BPM", numeric: true },
+  { key: "length", label: "Length", numeric: true },
+];
+
+function sortValue(p: Play, key: SortKey): number | string {
+  switch (key) {
+    case "date": return p.date;
+    case "map": return mapName(p).toLowerCase();
+    case "mods": return modList(p).join(" ");
+    case "grade": return p.rank ?? -2;
+    case "acc": return p.accuracy ?? -1;
+    case "combo": return p.max_combo ?? -1;
+    case "miss": return hits(p).miss;
+    case "bpm": return bpm(p) ?? -1;
+    case "length": return mapLength(p) ?? -1;
+  }
+}
+
+function sorted(list: Play[]): Play[] {
+  const dir = sortDown ? -1 : 1;
+  return [...list].sort((a, b) => {
+    const [x, y] = [sortValue(a, sortKey), sortValue(b, sortKey)];
+    return x < y ? -dir : x > y ? dir : b.date - a.date;
+  });
+}
+
+function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
+  const h = hits(p);
+  const name = el("td", { class: "sb-map" }, [mapName(p)]);
+  if (p.off_boards) name.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
+  if (!p.in_lazer) name.append(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
+  const g = el("td", { class: "sb-grade" }, [grade(p)]);
+  if (failed(p)) g.classList.add("fail");
+  const b = bpm(p);
+  return el("tr", {}, [
+    el("td", { class: "n" }, [withDay ? `${day(p.date)} ${clock(p.date)}` : clock(p.date)]),
+    name,
+    el("td", {}, [modList(p).join(" ")]),
+    g,
+    el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
+    el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
+    el("td", { class: "n" }, [`${h.great} / ${h.ok} / ${h.meh} / `, el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
+    el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
+    el("td", { class: "n" }, [lengthText(p)]),
+  ]);
+}
+
+function table(list: Play[], withDay: boolean): HTMLElement {
+  const head = el("tr");
+  for (const c of COLUMNS) {
+    const th = el("th", { class: c.numeric ? "n" : "" });
+    const b = el("button", { type: "button", class: "sb-sort", textContent: c.label });
+    if (c.key === sortKey) {
+      b.append(sortDown ? " ▾" : " ▴");
+      th.setAttribute("aria-sort", sortDown ? "descending" : "ascending");
+    }
+    b.addEventListener("click", () => {
+      if (sortKey === c.key) sortDown = !sortDown;
+      else [sortKey, sortDown] = [c.key, c.key !== "map" && c.key !== "mods"];
+      paint();
+    });
+    th.append(b);
+    head.append(th);
+  }
+  return el("div", { class: "ci-tablewrap" }, [
+    el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => playRow(p, withDay)))]),
+  ]);
+}
+
+// ---- the two views ---------------------------------------------------------
+
+function sessionSummary(s: Session): string {
+  const maps = new Set(s.plays.map((p) => p.map_hash ?? p.replay_hash)).size;
+  const fails = s.plays.filter(failed).length;
+  const parts = [`${num(s.plays.length)} ${s.plays.length === 1 ? "play" : "plays"}`, `${maps} ${maps === 1 ? "map" : "maps"}`];
+  if (fails) parts.push(`${fails} failed`);
+  return parts.join(" · ");
+}
+
+function sessionsView(): HTMLElement {
+  if (!grouped.length) return el("p", { class: "empty" }, ["No plays yet."]);
+  picked = Math.min(picked, grouped.length - 1);
+  const list = el("div", { class: "sb-list" });
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Sessions");
+  grouped.forEach((s, i) => {
+    const item = el("button", { type: "button", class: "sb-item" }, [
+      el("span", { class: "sb-day" }, [day(s.start)]),
+      el("span", { class: "sb-when" }, [`${clock(s.start)} to ${clock(s.end)} · ${duration(s.end - s.start)}`]),
+      el("span", { class: "sb-when" }, [sessionSummary(s)]),
+    ]);
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", String(i === picked));
+    item.addEventListener("click", () => {
+      picked = i;
+      paint();
+    });
+    list.append(item);
+  });
+  const s = grouped[picked];
+  const detail = el("div", { class: "sb-detail" }, [
+    el("p", { class: "sb-meta" }, [`${day(s.start)}, ${clock(s.start)} to ${clock(s.end)} · ${sessionSummary(s)}`]),
+    table(sorted(s.plays), false),
+  ]);
+  return el("div", { class: "sb-wrap" }, [list, detail]);
+}
+
+function allView(): HTMLElement {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length
+    ? plays.filter((p) => {
+        const text = `${mapName(p)} ${modList(p).join(" ")}`.toLowerCase();
+        return words.every((w) => text.includes(w));
+      })
+    : plays;
+  const list = sorted(found);
+  const out = el("div", {}, [
+    el("p", { class: "sb-meta" }, [words.length ? `${num(list.length)} of ${num(plays.length)} plays` : `${num(plays.length)} plays`]),
+    table(list.slice(0, shown), true),
+  ]);
+  if (list.length > shown) {
+    const more = el("button", { type: "button", class: "set-button", textContent: `Show ${Math.min(PAGE, list.length - shown)} more` });
+    more.addEventListener("click", () => {
+      shown += PAGE;
+      paint();
+    });
+    out.append(more);
+  }
+  return out;
+}
+
+function paint() {
+  root.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+  q("#sb-search").hidden = view !== "all";
+  q("#sb-body").replaceChildren(view === "sessions" ? sessionsView() : allView());
+}
+
+// ---- loading ---------------------------------------------------------------
+
+function status(text: string) {
+  q("#sb-status").textContent = text;
+}
+
+async function keepAllFiles(player: Player, waiting: number) {
+  const run = ++keepRun;
+  let remaining = waiting;
+  const total = waiting;
+  while (remaining > 0 && run === keepRun) {
+    status(`Keeping a copy of your replays and maps: ${num(total - remaining)} of ${num(total)} plays…`);
+    try {
+      remaining = (await keepFiles(player, KEEP_BATCH)).remaining;
+    } catch (err) {
+      status(`Copies of your replays could not all be kept: ${err}`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, KEEP_PAUSE_MS));
+  }
+  if (run === keepRun) {
+    plays = await listPlays(player);
+    grouped = sessions(plays);
+    paint();
+    summarise();
+  }
+}
+
+function summarise() {
+  const gone = plays.filter((p) => !p.in_lazer).length;
+  const parts = [`${num(plays.length)} plays in ${num(grouped.length)} sessions`];
+  if (gone) parts.push(`${num(gone)} deleted from osu!lazer and kept here`);
+  status(parts.join(" · "));
+}
+
+/** Read osu!lazer again and show what's there. */
+export async function refreshPlays() {
+  const player = currentPlayer();
+  if (!player) {
+    plays = [];
+    grouped = [];
+    paint();
+    status("Choose a player first.");
+    return;
+  }
+  if (syncing) return;
+  syncing = true;
+  keepRun++; // stop any file copying from before
+  const button = q<HTMLButtonElement>("#sb-refresh");
+  button.disabled = true;
+  status("Reading your osu!lazer plays…");
+  let waiting = 0;
+  try {
+    const result = await syncPlays(player);
+    waiting = result.to_archive;
+    plays = await listPlays(player);
+    grouped = sessions(plays);
+    paint();
+    summarise();
+    if (result.new) status(`${num(result.new)} new ${result.new === 1 ? "play" : "plays"} · ${q("#sb-status").textContent}`);
+  } catch (err) {
+    // osu!lazer couldn't be read: still show what the app already has
+    try {
+      plays = await listPlays(player);
+      grouped = sessions(plays);
+      paint();
+    } catch {
+      // nothing stored either
+    }
+    status(`osu!lazer could not be read, so this may be out of date: ${err}`);
+  } finally {
+    syncing = false;
+    button.disabled = false;
+  }
+  if (waiting > 0) keepAllFiles(player, waiting);
+}
+
+export function initSessions(panel: HTMLElement) {
+  root = panel;
+  const seg = el("div", { class: "ci-seg" }, [
+    el("button", { type: "button", textContent: "By session" }),
+    el("button", { type: "button", textContent: "All plays" }),
+  ]);
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "How plays are listed");
+  (["sessions", "all"] as View[]).forEach((v, i) => {
+    const b = seg.children[i] as HTMLButtonElement;
+    b.dataset.view = v;
+    b.addEventListener("click", () => {
+      view = v;
+      [sortKey, sortDown, shown] = ["date", v === "all", PAGE];
+      paint();
+    });
+  });
+  const searchBox = el("input", { type: "search", id: "sb-search", placeholder: "Search artist, title, difficulty or mod", hidden: true });
+  searchBox.setAttribute("aria-label", "Search plays");
+  searchBox.addEventListener("input", () => {
+    search = searchBox.value;
+    shown = PAGE;
+    paint();
+  });
+  const refresh = el("button", { type: "button", id: "sb-refresh", class: "set-button", textContent: "Refresh" });
+  refresh.addEventListener("click", refreshPlays);
+  const statusLine = el("p", { class: "hint", id: "sb-status" });
+  statusLine.setAttribute("role", "status");
+  root.replaceChildren(
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Sessions"]), seg, searchBox, refresh]),
+    statusLine,
+    el("div", { id: "sb-body" }),
+    el("p", { class: "hint" }, [
+      "A new session starts after two hours without a play. BPM and length include DT and HT. Click a column heading to sort.",
+    ]),
+  );
+  sortDown = false; // inside a session, plays read in the order they were made
+  paint();
+  document.addEventListener("oops:player-changed", () => refreshPlays());
+}

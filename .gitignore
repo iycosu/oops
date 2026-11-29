@@ -64,3 +64,5 @@ Thumbs.db
 # osu!lazer file store copies
 files/
 client.realm*
+# The app's own code for reading its data (code, not data)
+!app/src/data/
