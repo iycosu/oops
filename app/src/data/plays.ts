@@ -1,0 +1,188 @@
+// The chosen player's plays, from the app's own database.
+//
+// Every screen that shows plays goes through this file. The database is the
+// app's record: plays are added from osu!lazer and never removed, and the app
+// keeps its own copy of each play's replay and beatmap file.
+
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { Player } from "./player";
+
+export interface Play {
+  replay_hash: string;
+  user_id: number;
+  online_id: number | null;
+  /** seconds since 1970, UTC */
+  date: number;
+  /** lazer's grade number */
+  rank: number | null;
+  /** 0 to 1 */
+  accuracy: number | null;
+  max_combo: number | null;
+  /** lazer's own JSON */
+  mods: string | null;
+  /** lazer's own JSON (hit counts) */
+  statistics: string | null;
+  /** why the play stays off the boards and levels, or null if it counts */
+  off_boards: string | null;
+  /** still in osu!lazer's data at the last sync */
+  in_lazer: boolean;
+  /** 1 the app has its own copy of the replay, 0 not yet, -1 it was already gone */
+  archived: number;
+  map_hash: string | null;
+  beatmap_id: number | null;
+  artist: string | null;
+  title: string | null;
+  difficulty_name: string | null;
+  bpm: number | null;
+  length_ms: number | null;
+  ar: number | null;
+  cs: number | null;
+  od: number | null;
+  map_archived: number | null;
+}
+
+export interface SyncSummary {
+  total: number;
+  new: number;
+  gone_from_lazer: number;
+  to_archive: number;
+}
+
+/** A new session starts after this long without a play. */
+export const SESSION_GAP_SECONDS = 2 * 60 * 60;
+
+export const OFF_BOARDS_REASONS: Record<string, string> = {
+  signed_out: "Played while signed out",
+};
+
+const GRADES: Record<number, string> = { [-1]: "F", 0: "D", 1: "C", 2: "B", 3: "A", 4: "S", 5: "S+", 6: "SS", 7: "SS+" };
+
+/** lazer's grade as a letter. "+" marks the silver grades (Hidden or Flashlight). */
+export function grade(play: Play): string {
+  return play.rank === null ? "" : (GRADES[play.rank] ?? "");
+}
+
+export function failed(play: Play): boolean {
+  return play.rank === -1;
+}
+
+/** Mod acronyms, with a changed speed shown (e.g. "DT 1.3x"). */
+export function modList(play: Play): string[] {
+  try {
+    const mods = JSON.parse(play.mods || "[]") as { acronym: string; settings?: { speed_change?: number } }[];
+    return mods.map((m) => (m.settings?.speed_change ? `${m.acronym} ${m.settings.speed_change}x` : m.acronym));
+  } catch {
+    return [];
+  }
+}
+
+/** How fast the map was played: 1.5 for DT, 0.75 for HT, or the set speed. */
+export function speed(play: Play): number {
+  try {
+    const mods = JSON.parse(play.mods || "[]") as { acronym: string; settings?: { speed_change?: number } }[];
+    for (const m of mods) {
+      if (m.acronym === "DT" || m.acronym === "NC") return m.settings?.speed_change ?? 1.5;
+      if (m.acronym === "HT" || m.acronym === "DC") return m.settings?.speed_change ?? 0.75;
+    }
+  } catch {
+    // fall through
+  }
+  return 1;
+}
+
+export interface HitCounts {
+  great: number;
+  ok: number;
+  meh: number;
+  miss: number;
+}
+
+/** 300 / 100 / 50 / miss as lazer counted them. */
+export function hits(play: Play): HitCounts {
+  try {
+    const s = JSON.parse(play.statistics || "{}") as Record<string, number>;
+    return { great: s.great ?? 0, ok: s.ok ?? 0, meh: s.meh ?? 0, miss: s.miss ?? 0 };
+  } catch {
+    return { great: 0, ok: 0, meh: 0, miss: 0 };
+  }
+}
+
+export function mapName(play: Play): string {
+  if (!play.title) return "Map no longer in osu!lazer";
+  return `${play.artist ?? "?"} - ${play.title} [${play.difficulty_name ?? "?"}]`;
+}
+
+export interface Session {
+  /** plays in the order they were made */
+  plays: Play[];
+  start: number;
+  end: number;
+}
+
+/** Group plays into sessions, newest session first. Sessions are not stored. */
+export function sessions(plays: Play[]): Session[] {
+  const ordered = [...plays].sort((a, b) => a.date - b.date);
+  const out: Session[] = [];
+  for (const p of ordered) {
+    const last = out[out.length - 1];
+    if (last && p.date - last.end <= SESSION_GAP_SECONDS) {
+      last.plays.push(p);
+      last.end = p.date;
+    } else {
+      out.push({ plays: [p], start: p.date, end: p.date });
+    }
+  }
+  return out.reverse();
+}
+
+// ---- reading and syncing ---------------------------------------------------
+
+/** Bring the app's record up to date with osu!lazer. */
+export async function syncPlays(player: Player): Promise<SyncSummary> {
+  if (isTauri()) return invoke("plays_sync", { userId: player.user_id, username: player.username });
+  return { total: demoPlays().length, new: 0, gone_from_lazer: 1, to_archive: 0 };
+}
+
+/** Every play of the chosen player, newest first. */
+export async function listPlays(player: Player): Promise<Play[]> {
+  if (isTauri()) return invoke("plays_list", { userId: player.user_id });
+  return demoPlays();
+}
+
+/** Copy a few more plays' files into the app's own store. */
+export async function keepFiles(player: Player, limit: number): Promise<{ done_now: number; remaining: number }> {
+  if (isTauri()) return invoke("plays_keep_files", { userId: player.user_id, limit });
+  return { done_now: 0, remaining: 0 };
+}
+
+// Outside the desktop app (developing the screens in a browser): made-up plays.
+function demoPlays(): Play[] {
+  const maps = [
+    ["Example Artist", "First Song", "Insane", 180, 95000],
+    ["Another Band", "Second Track (Cut Ver.)", "Extra", 200, 62000],
+    ["Someone", "A Long One", "Marathon", 172, 410000],
+    ["Example Artist", "Fast Thing", "Another", 240, 121000],
+  ] as const;
+  const out: Play[] = [];
+  let t = Math.floor(Date.UTC(2026, 10, 27, 23, 0, 0) / 1000);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 60; i++) {
+    const m = maps[Math.floor(rnd() * maps.length)];
+    const miss = Math.floor(rnd() * 12);
+    const ok = Math.floor(rnd() * 60);
+    const dt = rnd() < 0.2;
+    const fail = rnd() < 0.08;
+    out.push({
+      replay_hash: `demo${i}`, user_id: i === 5 ? 1 : 1234567, online_id: i, date: t,
+      rank: fail ? -1 : miss === 0 ? 4 : 3, accuracy: 0.99 - miss * 0.004 - ok * 0.0008, max_combo: 900 - miss * 60,
+      mods: dt ? '[{"acronym":"DT"}]' : rnd() < 0.2 ? '[{"acronym":"HD"}]' : "[]",
+      statistics: JSON.stringify({ great: 600 - ok, ok, meh: Math.floor(rnd() * 4), miss }),
+      off_boards: i === 5 ? "signed_out" : null, in_lazer: i !== 9, archived: 1,
+      map_hash: `map${m[1]}`, beatmap_id: 100 + maps.indexOf(m), artist: m[0], title: m[1], difficulty_name: m[2],
+      bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1,
+    });
+    t -= i % 14 === 13 ? 9 * 3600 : 240 + Math.floor(rnd() * 300);
+  }
+  return out;
+}

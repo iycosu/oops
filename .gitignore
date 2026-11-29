@@ -60,3 +60,6 @@ target/
 .idea/
 .DS_Store
 Thumbs.db
+
+# The app's own code for reading its data (code, not data)
+!app/src/data/
