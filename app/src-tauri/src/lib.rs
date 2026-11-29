@@ -55,6 +55,20 @@ fn lazer_players(app: tauri::AppHandle) -> Result<Value, String> {
     }))
 }
 
+/// A fingerprint of lazer's database file, so the screens can tell cheaply
+/// whether anything changed since the last look. Reads a few bytes only.
+#[tauri::command]
+fn lazer_stamp(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(oops_lazer_reader::stamp(&lazer::osu_folder(&app)?))
+}
+
+/// Open a web address in the player's browser. Only the short list of
+/// addresses in `oops-links` is allowed (the Discord, the osu! website).
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    oops_links::open(&url)
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -137,6 +151,8 @@ pub fn run() {
             settings_load,
             settings_save,
             lazer_players,
+            lazer_stamp,
+            open_link,
             plays_sync,
             plays_list,
             plays_keep_files,

@@ -4,9 +4,29 @@ import { initCheckin } from "./panels/checkin";
 import { initSettings } from "./panels/settings";
 import { initSessions } from "./panels/sessions";
 import { initPlayer, playerLabel } from "./panels/player";
-import { applyRememberedTheme } from "./data/settings";
+import {
+  DEFAULT_TEXT_SIZE,
+  applyRememberedTextSize,
+  applyRememberedTheme,
+  currentTextSize,
+  saveTextSize,
+  stepTextSize,
+} from "./data/settings";
 
 applyRememberedTheme(); // before anything is drawn, so the window doesn't flash another theme
+applyRememberedTextSize();
+
+// Ctrl + and Ctrl - change the text size, Ctrl 0 puts it back.
+window.addEventListener("keydown", (e) => {
+  if (!e.ctrlKey || e.altKey) return;
+  let size: number | null = null;
+  if (e.key === "+" || e.key === "=") size = stepTextSize(currentTextSize(), 1);
+  else if (e.key === "-" || e.key === "_") size = stepTextSize(currentTextSize(), -1);
+  else if (e.key === "0") size = DEFAULT_TEXT_SIZE;
+  if (size === null) return;
+  e.preventDefault();
+  saveTextSize(size).catch(() => {}); // the size shows either way; Settings reports a failed save
+});
 
 function showTab(name: string) {
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((tab) => {

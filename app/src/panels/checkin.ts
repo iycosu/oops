@@ -10,6 +10,7 @@ import {
   SENSATIONS,
   ScoreKey,
   bodyBand,
+  generalBand,
   loadCheckins,
   saveCheckin,
 } from "../data/checkins";
@@ -33,7 +34,12 @@ const WHY_CHECK_IN =
 let all: Checkin[] = [];
 let draft: Checkin;
 let isNew = true;
+// Body areas of a new check-in that haven't been answered yet. Each one has
+// to be set, even if the answer is 0, so every area gets a moment's thought.
+// General scores don't need an answer: 5 is an accepted baseline.
+let unset = new Set<ScoreKey>();
 let root: HTMLElement;
+let loadFailed = false; // history couldn't be read, so nothing may be saved over it
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -63,7 +69,8 @@ function blank(date: string, time: string): Checkin {
   for (const a of BODY_AREAS) scores[a.key] = BODY_START;
   for (const g of GENERAL) scores[g.key] = GENERAL_START;
   const earlier = ofDay(date)[0];
-  if (earlier) for (const k of CARRY_OVER) scores[k] = earlier.scores[k];
+  unset = new Set(BODY_AREAS.map((a) => a.key as ScoreKey));
+  if (earlier) for (const k of CARRY_OVER) scores[k] = earlier.scores[k] ?? scores[k];
   return { id: "", date, time, at: "", scores, sensations: { tap: [], aim: [] }, notes: "", updated_at: "" };
 }
 
@@ -81,10 +88,17 @@ function slider(key: ScoreKey, label: string): HTMLElement {
   const value = el("output", { class: "ci-value" });
   const input = el("input", { type: "range", min: "0", max: "10", step: "1", id: `ci-${key}` });
   input.dataset.score = key;
-  input.addEventListener("input", () => {
+  const set = () => {
     draft.scores[key] = Number(input.value);
+    unset.delete(key);
     paintScores();
     touched();
+  };
+  input.addEventListener("input", set);
+  // Clicking the slider where it already sits, or pressing a key on it, also counts as an answer.
+  input.addEventListener("pointerup", set);
+  input.addEventListener("keyup", (e) => {
+    if (e.key !== "Tab" && e.key !== "Shift") set();
   });
   const text = el("label", { class: "ci-label", htmlFor: `ci-${key}` }, [label]);
   const row = el("div", { class: "ci-row" }, [text, input, value]);
@@ -126,7 +140,7 @@ function build() {
       el("div", {}, [
         el("h1", {}, ["Check-in"]),
         el("p", { class: "hint" }, [
-          "Fill it in each time you sit down to play. The first one of the day also covers how yesterday's play left you. All scores 0–10.",
+          "Fill it in each time you sit down to play. The first one of the day also covers how yesterday's play left you. All scores 0–10. Answer every Body slider to save, even if the answer is 0: click it where it sits.",
         ]),
       ]),
       el("div", { class: "ci-pick" }, [
@@ -165,6 +179,7 @@ function build() {
     ]),
     el("div", { class: "ci-savebar" }, [
       el("button", { type: "button", id: "ci-save", class: "ci-save", textContent: "Save check-in" }),
+      el("span", { class: "ci-status", id: "ci-todo" }),
       el("span", { class: "ci-status", id: "ci-status" }),
     ]),
     el("section", { class: "ci-sub" }, [
@@ -219,9 +234,23 @@ function paintScores() {
     const v = draft.scores[key];
     input.value = String(v);
     const row = input.closest<HTMLElement>(".ci-row")!;
-    row.querySelector("output")!.textContent = String(v);
-    if (BODY_AREAS.some((a) => a.key === key)) row.dataset.band = bodyBand(v);
+    const waiting = unset.has(key);
+    row.querySelector("output")!.textContent = waiting ? "–" : String(v);
+    row.classList.toggle("unset", waiting);
+    const band = waiting ? null : BODY_AREAS.some((a) => a.key === key) ? bodyBand(v) : generalBand(v);
+    if (band) row.dataset.band = band;
+    else delete row.dataset.band;
+    if (key === "caffeine") row.classList.toggle("ci-buzz", !waiting && v === 10);
   });
+  paintSaveButton();
+}
+
+/** Save stays greyed out until every body area of a new check-in is answered. */
+function paintSaveButton() {
+  const left = BODY_AREAS.filter((a) => unset.has(a.key));
+  q<HTMLButtonElement>("#ci-save").disabled = left.length > 0 || loadFailed;
+  const names = left.map((a) => `${a.group === "tap" ? "tap" : "aim"} ${a.label.toLowerCase()}`);
+  q("#ci-todo").textContent = left.length ? `Still to answer: ${names.join(", ")}` : "";
 }
 
 function paintSensations() {
@@ -251,7 +280,8 @@ function paintHistory() {
       const v = c.scores[col.key];
       const known = v !== undefined && v !== null;
       const td = el("td", { class: "n" }, [known ? String(v) : ""]);
-      if (known && col.body) td.dataset.band = bodyBand(v);
+      const band = !known ? null : col.body ? bodyBand(v) : generalBand(v);
+      if (band) td.dataset.band = band;
       tr.append(td);
     }
     tr.tabIndex = 0;
@@ -286,6 +316,7 @@ function touched() {
 
 function open(c: Checkin) {
   draft = copy(c);
+  unset = new Set();
   isNew = false;
   paint(`Saved ${c.date}${c.time ? " " + c.time : ""}.`);
 }
@@ -336,7 +367,7 @@ async function save() {
   } catch (err) {
     q("#ci-status").textContent = `Not saved: ${err}`;
   } finally {
-    button.disabled = false;
+    paintSaveButton();
   }
 }
 
@@ -348,7 +379,7 @@ export async function initCheckin(panel: HTMLElement) {
     all = await loadCheckins();
     openDefault();
   } catch (err) {
+    loadFailed = true;
     paint(`Check-ins could not be loaded: ${err}`);
-    q<HTMLButtonElement>("#ci-save").disabled = true;
   }
 }

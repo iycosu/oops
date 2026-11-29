@@ -97,6 +97,10 @@ pub struct Score {
     pub beatmap_id: Option<i64>,
     pub difficulty_name: Option<String>,
     pub map_md5: Option<String>,
+    /// The map's status on the osu! website as lazer last knew it, as lazer's
+    /// own number: -4 edited locally, -3 none, -2 graveyard, -1 WIP,
+    /// 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved.
+    pub map_status: Option<i64>,
     pub bpm: Option<f64>,
     pub length_ms: Option<f64>,
     pub artist: Option<String>,
@@ -139,6 +143,29 @@ pub fn snapshot(osu_folder: &Path, dest_folder: &Path) -> Result<PathBuf, String
     let dest = dest_folder.join("client.realm.copy");
     fs::copy(&src, &dest).map_err(|e| format!("can't copy the osu!lazer database: {e}"))?;
     Ok(dest)
+}
+
+/// A short fingerprint of lazer's database file, for noticing that it changed
+/// without reading it: its size, when it was last written, and its first few
+/// bytes (which lazer's database rewrites every time it saves something).
+///
+/// This is what lets the app check for new plays every few seconds at almost
+/// no cost. `None` if the file isn't there or can't be looked at right now.
+pub fn stamp(osu_folder: &Path) -> Option<String> {
+    use std::io::Read;
+    let path = osu_folder.join("client.realm");
+    let meta = fs::metadata(&path).ok()?;
+    let written = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut head = [0u8; 24];
+    let mut file = fs::File::open(&path).ok()?;
+    let got = file.read(&mut head).ok()?;
+    let hex: String = head[..got].iter().map(|b| format!("{b:02x}")).collect();
+    Some(format!("{}-{}-{}", meta.len(), written, hex))
 }
 
 /// The osu! folder lazer really uses: `default_folder`, unless lazer was told
@@ -368,6 +395,7 @@ pub fn scores(
                 beatmap_id: None,
                 difficulty_name: None,
                 map_md5: None,
+                map_status: None,
                 bpm: None,
                 length_ms: None,
                 artist: None,
@@ -388,6 +416,9 @@ pub fn scores(
                 s.beatmap_id = Some(t.beatmap.int(m, "OnlineID"));
                 s.difficulty_name = t.beatmap.str(m, "DifficultyName");
                 s.map_md5 = t.beatmap.str(m, "MD5Hash");
+                if t.beatmap.has("Status") {
+                    s.map_status = Some(t.beatmap.int(m, "Status"));
+                }
                 s.bpm = Some(t.beatmap.dbl(m, "BPM"));
                 s.length_ms = Some(t.beatmap.dbl(m, "Length"));
                 let meta_link = t.beatmap.int(m, "Metadata");
@@ -424,6 +455,23 @@ pub fn scores(
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn stamp_changes_when_the_database_file_does() {
+        let dir = std::env::temp_dir().join(format!("oops-stamp-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(stamp(&dir), None, "no database file, no stamp");
+        let file = dir.join("client.realm");
+        fs::write(&file, [1u8; 64]).unwrap();
+        let first = stamp(&dir).unwrap();
+        assert_eq!(stamp(&dir).unwrap(), first, "unchanged file, same stamp");
+        // Same size, different first bytes: what a save by lazer looks like.
+        let mut bytes = [1u8; 64];
+        bytes[23] = 2;
+        fs::write(&file, bytes).unwrap();
+        assert_ne!(stamp(&dir).unwrap(), first);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Fields compared with `expected-scores.json`, which the Python reader wrote.
     const FIELDS: &[&str] = &[
