@@ -2,7 +2,7 @@
 
 **Open osu! Performance Score.** An osu! ranking and training framework, based on skill modeling. Attempting to create a human difficulty scale.
 
-oO!ps is not affiliated with, endorsed by, or connected to ppy Pty Ltd or osu!. "osu!" is a trademark of its owner.
+oO!ps has no affiliation with ppy.
 
 ## Status
 
