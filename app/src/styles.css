@@ -909,3 +909,23 @@ td.none {
   border-left: 3px solid var(--accent);
   border-radius: 6px;
 }
+
+.sb-judge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: var(--alert-bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.sb-judge span {
+  flex: 1;
+}
+
+.sb-judge[hidden] {
+  display: none;
+}

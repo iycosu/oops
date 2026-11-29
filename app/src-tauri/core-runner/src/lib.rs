@@ -20,6 +20,9 @@ use serde_json::Value;
 pub struct Core {
     pub program: PathBuf,
     pub first_args: Vec<OsString>,
+    /// Run at the lowest priority, so it only uses processor time nothing
+    /// else wants. For judging many plays in the background.
+    pub background: bool,
 }
 
 impl Core {
@@ -27,6 +30,15 @@ impl Core {
         Core {
             program: program.into(),
             first_args: Vec::new(),
+            background: false,
+        }
+    }
+
+    /// The same core, run at the lowest priority.
+    pub fn in_background(&self) -> Self {
+        Core {
+            background: true,
+            ..self.clone()
         }
     }
 
@@ -44,7 +56,7 @@ impl Core {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        hide_window(&mut cmd);
+        quiet(&mut cmd, self.background);
         let out = cmd
             .output()
             .map_err(|e| format!("the scoring core could not be started: {e}"))?;
@@ -89,16 +101,114 @@ impl Core {
     }
 }
 
-/// On Windows, don't flash a console window each time the core runs.
+/// On Windows, don't flash a console window each time the core runs, and
+/// run background work at idle priority.
 #[cfg(windows)]
-fn hide_window(cmd: &mut Command) {
+fn quiet(cmd: &mut Command, background: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+    cmd.creation_flags(CREATE_NO_WINDOW | if background { IDLE_PRIORITY_CLASS } else { 0 });
 }
 
 #[cfg(not(windows))]
-fn hide_window(_cmd: &mut Command) {}
+fn quiet(_cmd: &mut Command, _background: bool) {}
+
+/// How far the judging of a player's plays has got.
+#[derive(Debug, serde::Serialize, PartialEq)]
+pub struct JudgeProgress {
+    /// plays handled by this call
+    pub done_now: i64,
+    /// plays still waiting
+    pub remaining: i64,
+}
+
+/// The core's output format, asked once from the core itself.
+pub fn core_format(core: &Core) -> Result<i64, String> {
+    core.version()?
+        .get("format_version")
+        .and_then(Value::as_i64)
+        .ok_or("the scoring core did not say which output format it uses".to_string())
+}
+
+/// How many of the player's plays still wait to be judged.
+pub fn judge_waiting(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<i64, String> {
+    oops_db::judge_remaining(conn, owner_id, core_format(core)?)
+}
+
+/// Judge up to `limit` of the player's plays that haven't been judged yet,
+/// newest first, and store each play's header. One run of the core, on one
+/// processor core, at the lowest priority.
+///
+/// Meant to be called again and again until `remaining` is 0, so the work
+/// can be paused at any point and picks up where it stopped.
+///
+/// A play whose files are gone is stored as "can't be judged" with the
+/// reason, so it isn't tried again every time.
+pub fn judge_step(
+    core: &Core,
+    conn: &oops_db::Connection,
+    owner_id: i64,
+    folders: &[&Path],
+    work_folder: &Path,
+    limit: i64,
+    now: i64,
+) -> Result<JudgeProgress, String> {
+    let format = core_format(core)?;
+    let waiting = oops_db::to_judge(conn, owner_id, format, limit)?;
+    let find = |hash: &str| {
+        let rel = oops_lazer_reader::store_path(hash);
+        folders.iter().map(|f| f.join(&rel)).find(|p| p.is_file())
+    };
+    let cant = |hash: &str, reason: &str| {
+        let header = serde_json::json!({ "judged": false, "reasons": [reason] }).to_string();
+        oops_db::save_judged(conn, hash, format, false, &header, now)
+    };
+    let mut list = Vec::new();
+    for (replay_hash, map_hash) in &waiting {
+        let Some(replay) = find(replay_hash) else {
+            cant(replay_hash, "replay_gone")?;
+            continue;
+        };
+        let Some(map) = map_hash.as_deref().and_then(find) else {
+            cant(replay_hash, "map_gone")?;
+            continue;
+        };
+        list.push(serde_json::json!({ "id": replay_hash, "replay": replay, "map": map }));
+    }
+    if !list.is_empty() {
+        std::fs::create_dir_all(work_folder)
+            .map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+        let list_file = work_folder.join("judge-list.json");
+        std::fs::write(&list_file, Value::Array(list).to_string())
+            .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
+        let answer = core
+            .in_background()
+            .run(&["judge-many".into(), "--list".into(), list_file.clone().into()]);
+        let _ = std::fs::remove_file(&list_file);
+        let answer = answer?;
+        for item in answer["results"].as_array().into_iter().flatten() {
+            let Some(id) = item["id"].as_str() else { continue };
+            match item.get("header") {
+                Some(header) => {
+                    let ok = header["judged"].as_bool() == Some(true);
+                    oops_db::save_judged(conn, id, format, ok, &header.to_string(), now)?;
+                }
+                None => {
+                    let header = serde_json::json!({
+                        "judged": false, "reasons": ["unreadable"],
+                        "error": item["error"].as_str().unwrap_or(""),
+                    });
+                    oops_db::save_judged(conn, id, format, false, &header.to_string(), now)?;
+                }
+            }
+        }
+    }
+    Ok(JudgeProgress {
+        done_now: waiting.len() as i64,
+        remaining: oops_db::judge_remaining(conn, owner_id, format)?,
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -110,6 +220,7 @@ mod tests {
         Core {
             program: "python3".into(),
             first_args: vec![cli.into()],
+            background: false,
         }
     }
 
@@ -133,6 +244,52 @@ mod tests {
             .version()
             .unwrap_err();
         assert!(err.contains("missing from this install"), "{err}");
+    }
+
+    #[test]
+    fn a_players_plays_are_judged_in_steps_and_stored() {
+        let Some(data) = std::env::var_os("OOPS_TEST_DATA").map(PathBuf::from) else {
+            return eprintln!("skipped: OOPS_TEST_DATA is not set");
+        };
+        let dir = std::env::temp_dir().join(format!("oops-judge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = oops_db::open(&dir.join("oops.db")).unwrap();
+        let scores = oops_lazer_reader::scores(&data.join("client.realm"), 4049894, None).unwrap();
+        // keep the test short: the newest 40 plays plus every play the test data has files for
+        let picks: Value =
+            serde_json::from_str(&std::fs::read_to_string(data.join("picks.json")).unwrap()).unwrap();
+        let picked: Vec<&str> = picks.as_array().unwrap().iter().map(|p| p["replay_hash"].as_str().unwrap()).collect();
+        let n = scores.len();
+        let some: Vec<_> = scores
+            .into_iter()
+            .enumerate()
+            .filter(|(i, s)| *i + 40 >= n || picked.contains(&s.replay_hash.as_str()))
+            .map(|(_, s)| s)
+            .collect();
+        oops_db::sync_plays(&mut conn, 4049894, 4049894, &some, None, 1).unwrap();
+        let total = some.len() as i64;
+        let core = core();
+        assert_eq!(judge_waiting(&core, &conn, 4049894).unwrap(), total);
+        let mut left = total;
+        let mut steps = 0;
+        while left > 0 {
+            let p = judge_step(&core, &conn, 4049894, &[&data], &dir, 15, 2).unwrap();
+            assert!(p.done_now > 0 && p.remaining < left);
+            left = p.remaining;
+            steps += 1;
+        }
+        assert!(steps >= 3);
+        let list = oops_db::plays(&conn, 4049894).unwrap();
+        let stats: Vec<Value> = list.iter().map(|p| serde_json::from_str(p.stats.as_deref().unwrap()).unwrap()).collect();
+        let judged = stats.iter().filter(|s| s["judged"] == true).count();
+        let gone = stats.iter().filter(|s| s["reasons"][0] == "replay_gone" || s["reasons"][0] == "map_gone").count();
+        assert!(judged >= 5, "the plays with files in the test data are judged: {judged}");
+        assert_eq!(judged + gone, list.len());
+        assert!(stats.iter().filter(|s| s["judged"] == true).all(|s| s["unstable_rate"].as_f64().unwrap() > 20.0));
+        assert!(!dir.join("judge-list.json").exists(), "the work file is cleaned up");
+        // nothing is judged twice
+        assert_eq!(judge_step(&core, &conn, 4049894, &[&data], &dir, 15, 3).unwrap(), JudgeProgress { done_now: 0, remaining: 0 });
     }
 
     #[test]

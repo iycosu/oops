@@ -9,6 +9,8 @@ import {
   grade,
   hits,
   judgePlay,
+  judgeStep,
+  judgeWaiting,
   keepFiles,
   lazerStamp,
   listPlays,
@@ -18,18 +20,22 @@ import {
   sessions,
   speed,
   statsPhrases,
+  storedStats,
   syncPlays,
 } from "../data/plays";
 import { beatmapInGame, openLink } from "../data/links";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
-type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "bpm" | "length";
+type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "ur" | "offset" | "bpm" | "length";
 
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
 const KEEP_PAUSE_MS = 150; // rest between steps, to stay light on the disk
 const WATCH_MS = 20_000; // how often to ask whether osu!lazer saved anything new
+const JUDGE_BATCH = 15; // plays judged per step (a second or two of one processor core)
+const JUDGE_PAUSE_MS = 250; // rest between steps
+const JUDGE_WITHOUT_ASKING = 40; // up to this many waiting plays are judged without asking first
 
 let root: HTMLElement;
 let plays: Play[] = [];
@@ -45,6 +51,8 @@ let keepRun = 0; // bumped to stop an older file-copying loop
 let seenStamp: string | null = null; // osu!lazer's database as of the last read
 let watching = false;
 let chosen: string | null = null; // the play whose judged numbers are showing
+let judgeRun = 0; // bumped to stop an older judging loop
+let judging = false;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -100,6 +108,8 @@ const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: "acc", label: "Accuracy", numeric: true },
   { key: "combo", label: "Combo", numeric: true },
   { key: "miss", label: "300 / 100 / 50 / miss", numeric: true },
+  { key: "ur", label: "UR", numeric: true },
+  { key: "offset", label: "Early / late", numeric: true },
   { key: "bpm", label: "BPM", numeric: true },
   { key: "length", label: "Length", numeric: true },
 ];
@@ -113,6 +123,8 @@ function sortValue(p: Play, key: SortKey): number | string {
     case "acc": return p.accuracy ?? -1;
     case "combo": return p.max_combo ?? -1;
     case "miss": return hits(p).miss;
+    case "ur": return storedStats(p)?.unstable_rate ?? -1;
+    case "offset": return storedStats(p)?.offset_ms ?? -999;
     case "bpm": return bpm(p) ?? -1;
     case "length": return mapLength(p) ?? -1;
   }
@@ -124,6 +136,13 @@ function sorted(list: Play[]): Play[] {
     const [x, y] = [sortValue(a, sortKey), sortValue(b, sortKey)];
     return x < y ? -dir : x > y ? dir : b.date - a.date;
   });
+}
+
+/** Average hit error as "2.4 late" / "3.0 early" (ms). */
+function offsetText(ms: number | null | undefined): string {
+  if (typeof ms !== "number") return "";
+  if (Math.abs(ms) < 0.05) return "0.0";
+  return `${Math.abs(ms).toFixed(1)} ${ms > 0 ? "late" : "early"}`;
 }
 
 /** One hit count in its colour: 300 blue, 100 green, 50 orange, miss red. A zero stays plain. */
@@ -152,6 +171,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const g = el("td", { class: "sb-grade" }, [grade(p)]);
   if (failed(p)) g.classList.add("fail");
   const b = bpm(p);
+  const st = storedStats(p);
   const row = el("tr", { class: p.replay_hash === chosen ? "sb-row chosen" : "sb-row", tabIndex: 0 });
   const choose = () => {
     chosen = p.replay_hash;
@@ -171,6 +191,8 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
     el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
     el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
+    el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
+    el("td", { class: "n" }, [offsetText(st?.offset_ms)]),
     el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     el("td", { class: "n" }, [lengthText(p)]),
   ]);
@@ -184,7 +206,7 @@ async function showStats(p: Play) {
   box.hidden = false;
   box.replaceChildren(title, " Judging…");
   try {
-    const stats = await judgePlay(p.replay_hash);
+    const stats = storedStats(p) ?? (await judgePlay(p.replay_hash));
     if (chosen !== p.replay_hash) return; // another play was clicked meanwhile
     box.replaceChildren(title, el("span", {}, [` ${clock(p.date)} · ${statsPhrases(stats).join(" · ")}`]));
   } catch (err) {
@@ -308,7 +330,85 @@ async function keepAllFiles(player: Player, waiting: number) {
     regroup();
     paint();
     summarise();
+    offerJudging(player);
   }
+}
+
+// ---- judging plays in the background ----------------------------------------
+
+/** The bar that asks before a lot of plays are judged, and shows progress. */
+function judgeBar(text: string, button?: { label: string; act: () => void }) {
+  const bar = q("#sb-judge");
+  bar.hidden = !text;
+  bar.replaceChildren(el("span", {}, [text]));
+  if (button) {
+    const b = el("button", { type: "button", class: "set-button", textContent: button.label });
+    b.addEventListener("click", button.act);
+    bar.append(b);
+  }
+}
+
+/**
+ * See whether plays wait to be judged. A few (new plays, usually) are judged
+ * straight away; a lot (the first run) only after the player says so.
+ */
+async function offerJudging(player: Player) {
+  if (judging) return;
+  let waiting = 0;
+  try {
+    waiting = await judgeWaiting(player);
+  } catch (err) {
+    judgeBar(`Plays can't be judged on this install: ${err}`);
+    return;
+  }
+  if (waiting === 0) return judgeBar("");
+  if (waiting <= JUDGE_WITHOUT_ASKING) return void judgeAll(player, waiting);
+  const minutes = Math.max(1, Math.round((waiting * 0.15) / 60));
+  judgeBar(
+    `${num(waiting)} plays haven't been judged yet (UR, early / late, slider breaks). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
+    { label: "Judge them now", act: () => judgeAll(player, waiting) },
+  );
+}
+
+async function judgeAll(player: Player, waiting: number) {
+  const run = ++judgeRun;
+  judging = true;
+  const total = waiting;
+  let remaining = waiting;
+  let sinceShown = 0;
+  const pause = () => {
+    judgeRun++;
+    judging = false;
+    judgeBar(`Paused with ${num(remaining)} plays still to judge.`, { label: "Carry on", act: () => judgeAll(player, remaining) });
+  };
+  try {
+    while (remaining > 0 && run === judgeRun) {
+      if (total > JUDGE_WITHOUT_ASKING) judgeBar(`Judging your plays: ${num(total - remaining)} of ${num(total)}…`, { label: "Pause", act: pause });
+      const step = await judgeStep(player, JUDGE_BATCH);
+      if (step.done_now === 0 && step.remaining >= remaining) break; // nothing moved; don't spin
+      sinceShown += step.done_now;
+      remaining = step.remaining;
+      if (sinceShown >= 150 && run === judgeRun) {
+        sinceShown = 0;
+        plays = await listPlays(player); // let the numbers appear as they come
+        regroup();
+        paint();
+      }
+      await new Promise((r) => setTimeout(r, JUDGE_PAUSE_MS));
+    }
+  } catch (err) {
+    if (run === judgeRun) {
+      judging = false;
+      judgeBar(`Judging stopped: ${err}`, { label: "Try again", act: () => judgeAll(player, remaining) });
+    }
+    return;
+  }
+  if (run !== judgeRun) return; // paused, or another run took over
+  judging = false;
+  judgeBar("");
+  plays = await listPlays(player);
+  regroup();
+  paint();
 }
 
 function summarise() {
@@ -320,7 +420,7 @@ function summarise() {
 
 /** Changes when the list of plays, or what is known about them, changes. */
 function fingerprint(list: Play[]): string {
-  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}`).join(",");
+  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}${p.stats ? 1 : 0}`).join(",");
 }
 
 /** Regroup the plays, keeping the same session open if it still exists. */
@@ -393,6 +493,7 @@ export async function refreshPlays() {
     button.disabled = false;
   }
   if (waiting > 0) keepAllFiles(player, waiting);
+  else offerJudging(player);
 }
 
 export function initSessions(panel: HTMLElement) {
@@ -423,19 +524,29 @@ export function initSessions(panel: HTMLElement) {
   refresh.addEventListener("click", refreshPlays);
   const statusLine = el("p", { class: "hint", id: "sb-status" });
   statusLine.setAttribute("role", "status");
+  const judgeLine = el("div", { class: "sb-judge", id: "sb-judge", hidden: true });
+  judgeLine.setAttribute("role", "status");
   const statsLine = el("p", { class: "sb-stats", id: "sb-stats", hidden: true });
   statsLine.setAttribute("role", "status");
   root.replaceChildren(
     el("div", { class: "sb-head" }, [el("h1", {}, ["Sessions"]), seg, searchBox, refresh]),
     statusLine,
+    judgeLine,
     statsLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to see its timing and slider numbers.",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. UR and early / late (in ms) come from judging each replay; BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to see its timing and slider numbers.",
     ]),
   );
   sortDown = false; // inside a session, plays read in the order they were made
   paint();
-  document.addEventListener("oops:player-changed", () => refreshPlays());
+  document.addEventListener("oops:player-changed", () => {
+    judgeRun++; // judging belongs to the player it was started for
+    judging = false;
+    judgeBar("");
+    chosen = null;
+    q("#sb-stats").hidden = true;
+    refreshPlays();
+  });
   watchLazer();
 }

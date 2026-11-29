@@ -41,6 +41,8 @@ export interface Play {
   map_archived: number | null;
   /** the map's status on the osu! website as lazer last knew it (lazer's own number) */
   map_status: number | null;
+  /** the scoring core's play header as JSON text, once the play has been judged */
+  stats: string | null;
 }
 
 export interface SyncSummary {
@@ -211,6 +213,34 @@ export interface PlayStats {
 }
 
 const judged = new Map<string, PlayStats>(); // kept for as long as the window is open
+const parsed = new WeakMap<Play, PlayStats | null>();
+
+/** A play's stored judged numbers, or null if it hasn't been judged yet. */
+export function storedStats(play: Play): PlayStats | null {
+  if (!play.stats) return null;
+  if (!parsed.has(play)) {
+    let value: PlayStats | null = null;
+    try {
+      value = JSON.parse(play.stats) as PlayStats;
+    } catch {
+      value = null;
+    }
+    parsed.set(play, value);
+  }
+  return parsed.get(play) ?? null;
+}
+
+/** How many of the player's plays haven't been judged yet. */
+export async function judgeWaiting(player: Player): Promise<number> {
+  if (isTauri()) return invoke("judge_waiting", { userId: player.user_id });
+  return 0;
+}
+
+/** Judge a few more plays and store the results. */
+export async function judgeStep(player: Player, limit: number): Promise<{ done_now: number; remaining: number }> {
+  if (isTauri()) return invoke("judge_step", { userId: player.user_id, limit });
+  return { done_now: 0, remaining: 0 };
+}
 
 /** Judge one play with the scoring core. Takes a fraction of a second. */
 export async function judgePlay(replayHash: string): Promise<PlayStats> {
@@ -235,6 +265,8 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export function statsPhrases(s: PlayStats): string[] {
   if (!s.judged) {
     const why: Record<string, string> = {
+      replay_gone: "the replay file is no longer on this PC",
+      map_gone: "the beatmap file is no longer on this PC",
       mode: "not an osu!standard play",
       auto_mod: "played with Relax, Autopilot or Auto",
       unreadable: "the replay or beatmap could not be read",
@@ -291,6 +323,7 @@ function demoPlays(): Play[] {
       off_boards: i === 5 ? "signed_out" : null, in_lazer: i !== 9, archived: 1,
       map_hash: `map${m[1]}`, beatmap_id: 100 + maps.indexOf(m), artist: m[0], title: m[1], difficulty_name: m[2],
       bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1, map_status: i % 11 === 3 ? 4 : 1,
+      stats: i % 7 === 6 ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: 80 + Math.floor(rnd() * 900) / 10, offset_ms: Math.floor(rnd() * 120 - 60) / 10, share_early: 0.5, slider_breaks: miss % 3, tails_dropped: miss, ticks_missed: 0, notelocks: 0, extra_presses: 3, press_dist_mean_radii: 0.4 }),
     });
     t -= i % 14 === 13 ? 9 * 3600 : 240 + Math.floor(rnd() * 300);
   }

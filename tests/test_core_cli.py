@@ -58,3 +58,19 @@ def test_real_plays_are_judged():
         for k in ("300", "100", "50", "miss"):
             assert abs(h[f"judged_{k}"] - h[f"counts_{k}"]) <= max(2, h["notes"] // 200), (p["label"], k)
         assert 20 < h["unstable_rate"] < 400
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_many_plays_in_one_go(tmp_path):
+    data = Path(DATA)
+    picks = [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()][:3]
+    items = [{"id": p["replay_hash"], "replay": str(data / p["replay_file"]), "map": str(data / p["map_file"])} for p in picks]
+    items.insert(1, {"id": "gone", "replay": str(tmp_path / "nope"), "map": str(tmp_path / "nope")})
+    (tmp_path / "list.json").write_text(json.dumps(items), encoding="utf-8")
+    code, out = call("judge-many", "--list", str(tmp_path / "list.json"))
+    assert code == 0 and out["ok"]
+    assert [r["id"] for r in out["results"]] == [i["id"] for i in items]
+    assert "error" in out["results"][1] and "header" not in out["results"][1]  # one bad play doesn't stop the rest
+    for r in out["results"][:1] + out["results"][2:]:
+        assert r["header"]["judged"] is True and r["header"]["replay_sha256"] == r["id"]
+        assert "notes" not in r

@@ -2278,6 +2278,9 @@ dependencies = [
 name = "oops-core-runner"
 version = "0.1.0"
 dependencies = [
+ "oops-db",
+ "oops-lazer-reader",
+ "serde",
  "serde_json",
 ]
 

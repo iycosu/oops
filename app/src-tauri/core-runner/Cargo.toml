@@ -6,3 +6,6 @@ edition = "2024"
 
 [dependencies]
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+oops-db = { path = "../db" }
+oops-lazer-reader = { path = "../lazer-reader" }
