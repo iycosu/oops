@@ -1287,3 +1287,36 @@ td.none {
 .pi-nav h2 {
   margin: 0;
 }
+
+/* ---- play inspector: playback controls under the playfield ---- */
+
+.pi-transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0 4px;
+}
+
+.pi-transport #pi-play {
+  min-width: 110px;
+  font-weight: 600;
+}
+
+.pi-side .ci-seg {
+  margin-bottom: 8px;
+}
+
+/* the zoom read-outs keep one width, so the buttons beside them never move as the text changes */
+#pi-tl-zoom,
+#pi-keys-zoom {
+  display: inline-block;
+  width: 78px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+#pi-keys-zoom {
+  width: 34px;
+}
