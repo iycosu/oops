@@ -12,6 +12,7 @@ import {
   lazerStamp,
   listPlays,
   mapName,
+  mapStatusTag,
   modList,
   sessions,
   speed,
@@ -138,6 +139,8 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   } else {
     name.append(mapName(p));
   }
+  const statusTag = mapStatusTag(p);
+  if (statusTag) name.append(el("span", { class: "sb-tag" }, [`${statusTag} map`]));
   if (p.off_boards) name.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
   if (!p.in_lazer) name.append(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
   const g = el("td", { class: "sb-grade" }, [grade(p)]);
