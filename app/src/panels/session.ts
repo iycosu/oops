@@ -1,0 +1,276 @@
+// The Current session tab: the session in progress, or the last one.
+//
+// It only ever shows finished plays: the app learns of a play when osu!lazer
+// saves it, so nothing here changes during a map.
+
+import { BODY_AREAS, Checkin, areasAtThreshold, bodyBand, latestCheckin, loadCheckins, today } from "../data/checkins";
+import { Play, Session, SessionSummary, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
+import { css, fit } from "../draw";
+import { currentPlayer } from "./player";
+import { allPlays } from "./sessions";
+
+const USUAL_DAYS = 30; // "your usual" is the average of the last 30 days before the session
+
+let root: HTMLElement;
+let checkins: Checkin[] = [];
+let shown: Session | null = null;
+let usual: SessionSummary | null = null;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {},
+  children: (Node | string)[] = [],
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  const { class: cls, ...rest } = props;
+  if (cls) node.className = cls;
+  Object.assign(node, rest);
+  node.append(...children);
+  return node;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const clock = (t: number) => {
+  const d = new Date(t * 1000);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/** A length of time in words: "1 h 20 min", "35 min", "under a minute". */
+export function duration(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+function card(label: string, value: (Node | string)[], note = ""): HTMLElement {
+  return el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [label]), el("strong", {}, value), ...(note ? [el("span", { class: "cs-note" }, [note])] : [])]);
+}
+
+/** "better than usual" style note for a number where lower (or higher) is better. */
+function against(value: number | null, usualValue: number | null, digits: number, unit = ""): string {
+  if (value === null || usualValue === null) return "";
+  return `your ${USUAL_DAYS}-day average: ${usualValue.toFixed(digits)}${unit}`;
+}
+
+// ---- the charts ---------------------------------------------------------------
+
+/** One line across the session's plays, with a dashed line at the usual value. */
+function drawLine(id: string, values: (number | null)[], usualValue: number | null, format: (v: number) => string, colour: string) {
+  const canvas = root.querySelector<HTMLCanvasElement>(id);
+  if (!canvas) return;
+  const { g, W, H } = fit(canvas, 150);
+  const have = values.filter((v): v is number => v !== null);
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "middle";
+  if (have.length < 1) {
+    g.fillStyle = css("--muted");
+    g.fillText("No numbers yet.", 8, H / 2);
+    return;
+  }
+  const all = usualValue === null ? have : [...have, usualValue];
+  let lo = Math.min(...all);
+  let hi = Math.max(...all);
+  if (hi - lo < 1e-9) {
+    lo -= 1;
+    hi += 1;
+  }
+  const room = (hi - lo) * 0.12;
+  lo -= room;
+  hi += room;
+  const left = 56;
+  const X = (i: number) => left + (values.length === 1 ? 0.5 : i / (values.length - 1)) * (W - left - 12);
+  const Y = (v: number) => 10 + (1 - (v - lo) / (hi - lo)) * (H - 30);
+  // frame and scale
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  g.strokeRect(left, 10, W - left - 12, H - 30);
+  g.fillStyle = css("--muted");
+  g.textAlign = "right";
+  g.fillText(format(hi - room), left - 6, Y(hi - room));
+  g.fillText(format(lo + room), left - 6, Y(lo + room));
+  g.textAlign = "left";
+  // the usual value
+  if (usualValue !== null) {
+    g.strokeStyle = css("--muted");
+    g.setLineDash([4, 4]);
+    g.beginPath();
+    g.moveTo(left, Y(usualValue));
+    g.lineTo(W - 12, Y(usualValue));
+    g.stroke();
+    g.setLineDash([]);
+  }
+  // the session
+  g.strokeStyle = colour;
+  g.lineWidth = 2;
+  g.lineJoin = "round";
+  g.beginPath();
+  let started = false;
+  values.forEach((v, i) => {
+    if (v === null) return;
+    if (started) g.lineTo(X(i), Y(v));
+    else g.moveTo(X(i), Y(v));
+    started = true;
+  });
+  g.stroke();
+  g.fillStyle = colour;
+  values.forEach((v, i) => {
+    if (v === null) return;
+    g.beginPath();
+    g.arc(X(i), Y(v), 3, 0, 7);
+    g.fill();
+  });
+  g.fillStyle = css("--muted");
+  g.textBaseline = "top";
+  g.fillText("first play", left, H - 16);
+  g.textAlign = "right";
+  g.fillText("latest", W - 12, H - 16);
+  g.textAlign = "left";
+}
+
+function drawCharts() {
+  if (!shown || root.hidden) return;
+  const order = shown.plays; // oldest first
+  drawLine("#cs-ur", order.map((p) => storedStats(p)?.unstable_rate ?? null), usual?.ur ?? null, (v) => v.toFixed(0), css("--hit-300"));
+  drawLine("#cs-acc", order.map((p) => (typeof p.accuracy === "number" ? p.accuracy * 100 : null)), usual?.accuracy === null || !usual ? null : usual.accuracy * 100, (v) => `${v.toFixed(1)}%`, css("--hit-100"));
+}
+
+// ---- the screen ----------------------------------------------------------------
+
+/** Today's check-in in one box, with a warning when a body area is at 7 or above. */
+function checkinBox(): HTMLElement {
+  const latest = latestCheckin(checkins);
+  if (!latest || latest.date !== today()) {
+    return el("section", { class: "ci-sub" }, [el("h2", {}, ["Today's check-in"]), el("p", { class: "hint" }, ["No check-in yet today. The Check-in tab takes about a minute."])]);
+  }
+  const worst = [...BODY_AREAS].sort((a, b) => (latest.scores[b.key] ?? 0) - (latest.scores[a.key] ?? 0))[0];
+  const worstScore = latest.scores[worst.key] ?? 0;
+  const high = areasAtThreshold(latest);
+  const children: (Node | string)[] = [el("h2", {}, ["Today's check-in"])];
+  if (high.length) {
+    children.push(el("p", { class: "cs-warn" }, [`At 7 or above today: ${high.join(", ")}. Keep this session light, and stop if it gets worse.`]));
+  }
+  const line = el("p", { class: "hint" }, ["Highest body score: "]);
+  const score = el("strong", { class: "cs-band" }, [`${worst.group === "tap" ? "tapping" : "aiming"} ${worst.label.toLowerCase()} ${worstScore}`]);
+  score.dataset.band = bodyBand(worstScore);
+  line.append(score, worstScore === 0 ? " (nothing reported)." : ".");
+  children.push(line);
+  return el("section", { class: "ci-sub" }, children);
+}
+
+function playsTable(list: Play[]): HTMLElement {
+  const rows = [...list].reverse().map((p) => {
+    const h = hits(p);
+    const st = storedStats(p);
+    const tr = el("tr", { class: "sb-row", tabIndex: 0 }, [
+      el("td", { class: "n" }, [clock(p.date)]),
+      el("td", { class: "sb-map" }, [mapName(p)]),
+      el("td", {}, [modList(p).join(" ")]),
+      el("td", {}, [grade(p)]),
+      el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
+      el("td", { class: "n" }, [el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
+      el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
+    ]);
+    const open = () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: p }));
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") open();
+    });
+    return tr;
+  });
+  return el("div", { class: "ci-tablewrap" }, [
+    el("table", { class: "sb-table" }, [
+      el("thead", {}, [el("tr", {}, ["Time", "Map", "Mods", "Grade", "Accuracy", "Misses", "UR"].map((h) => el("th", {}, [h])))]),
+      el("tbody", {}, rows),
+    ]),
+  ]);
+}
+
+function paint() {
+  const player = currentPlayer();
+  const head = el("h1", {}, ["Current session"]);
+  if (!player) {
+    shown = null;
+    root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
+    return;
+  }
+  const plays = allPlays();
+  const grouped = sessions(plays);
+  const latest = grouped[0];
+  if (!latest) {
+    shown = null;
+    root.replaceChildren(head, checkinBox(), el("p", { class: "empty" }, ["No plays yet. Finish a map in osu!lazer and it will show up here within about 20 seconds."]));
+    return;
+  }
+  const now = Date.now() / 1000;
+  const live = sessionInProgress(latest, now);
+  shown = latest;
+  const s = summarise(latest.plays);
+  // "your usual": the plays of the 30 days before this session began
+  const before = plays.filter((p) => p.date < latest.start && p.date >= latest.start - USUAL_DAYS * 86400);
+  usual = before.length >= 5 ? summarise(before) : null;
+
+  const day = new Date(latest.start * 1000).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+  const sinceLast = Math.max(0, now - latest.end);
+  const title = live
+    ? `In progress since ${clock(latest.start)}. Last play ${sinceLast < 90 ? "just now" : `${duration(sinceLast)} ago`}.`
+    : `No session in progress. Your last one was ${day}, ${clock(latest.start)} to ${clock(latest.end)}.`;
+
+  const cards = el("div", { class: "pi-cards" }, [
+    card("Plays", [String(s.plays)], s.failed ? `${s.passed} passed, ${s.failed} failed` : "all passed"),
+    card("Session length", [duration(s.span)], "first play to latest"),
+    card("Average accuracy", [s.accuracy === null ? "—" : `${(s.accuracy * 100).toFixed(2)}%`], against(s.accuracy === null ? null : s.accuracy * 100, usual?.accuracy === null || !usual ? null : usual.accuracy * 100, 2, "%")),
+    card("Average UR", [s.ur === null ? "—" : s.ur.toFixed(1)], against(s.ur, usual?.ur ?? null, 1)),
+    card("Misses", [el("span", { class: s.misses ? "sb-miss" : "" }, [String(s.misses)])]),
+    card("Slider breaks", [String(s.slider_breaks)]),
+    card("Slider ends dropped", [String(s.tails_dropped)]),
+    card("Notelocks", [String(s.notelocks)]),
+    card("Extra presses", [String(s.extra_presses)]),
+  ]);
+
+  root.replaceChildren(
+    head,
+    el("p", { class: "pi-title" }, [title]),
+    checkinBox(),
+    cards,
+    el("p", { class: "hint" }, [
+      s.judged < s.plays ? `Slider breaks, notelocks and UR cover the ${s.judged} of ${s.plays} plays judged so far. ` : "",
+      usual ? "" : `"Your ${USUAL_DAYS}-day average" appears once there are at least five plays in the ${USUAL_DAYS} days before the session.`,
+    ]),
+    el("section", { class: "ci-sub" }, [
+      el("h2", {}, ["UR across the session"]),
+      el("canvas", { id: "cs-ur" }),
+      el("h2", {}, ["Accuracy across the session"]),
+      el("canvas", { id: "cs-acc" }),
+      el("p", { class: "hint" }, [`One dot per play, in the order played. The dashed line is your ${USUAL_DAYS}-day average before this session. Lower UR is steadier timing.`]),
+    ]),
+    el("section", { class: "ci-sub" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first. Click a play to open it in the Play inspector."])]),
+  );
+  drawCharts();
+}
+
+async function refreshCheckins() {
+  try {
+    checkins = await loadCheckins();
+  } catch {
+    checkins = []; // the Check-in tab explains a file that won't load
+  }
+  paint();
+}
+
+export function initSession(panel: HTMLElement) {
+  root = panel;
+  paint();
+  refreshCheckins();
+  document.addEventListener("oops:plays-updated", paint);
+  document.addEventListener("oops:player-changed", paint);
+  document.addEventListener("oops:checkin-saved", refreshCheckins);
+  document.addEventListener("oops:text-size", drawCharts);
+  document.addEventListener("oops:tab-shown", () => {
+    if (!root.hidden) paint(); // also brings "last play … ago" up to date
+  });
+  window.addEventListener("resize", drawCharts);
+  setInterval(() => {
+    if (!root.hidden) paint(); // keeps "last play … ago" and "in progress" honest
+  }, 60_000);
+}

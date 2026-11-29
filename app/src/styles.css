@@ -1176,3 +1176,40 @@ td.none {
 .pi-plays td.n {
   white-space: nowrap;
 }
+
+/* ---- Current session ---- */
+.cs-note {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cs-warn {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  background: var(--alert-bg);
+  border-left: 3px solid var(--band-red);
+  border-radius: 6px;
+}
+
+.cs-band[data-band="green"] {
+  color: var(--band-green);
+}
+
+.cs-band[data-band="yellow"] {
+  color: var(--band-yellow);
+}
+
+.cs-band[data-band="orange"] {
+  color: var(--band-orange);
+}
+
+.cs-band[data-band="red"] {
+  color: var(--band-red);
+}
+
+#session canvas {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+}

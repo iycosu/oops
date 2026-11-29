@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { bodyBand, generalBand } from "../src/data/checkins";
 import { TEXT_SIZES, nearestTextSize, stepTextSize } from "../src/data/settings";
-import { mapStatus, mapStatusTag, statsPhrases, type Play } from "../src/data/plays";
+import { mapStatus, mapStatusTag, sessionInProgress, sessions, statsPhrases, summarise, type Play } from "../src/data/plays";
+import { duration } from "../src/panels/session";
 
 describe("check-in colours", () => {
   it("body: 0-4 green, 5-6 yellow, 7-8 orange, 9-10 red", () => {
@@ -53,5 +54,34 @@ describe("a play's judged numbers", () => {
   it("says why a play can't be judged", () => {
     expect(statsPhrases({ judged: false, reasons: ["auto_mod"] })[0]).toContain("Relax");
     expect(statsPhrases({ judged: false, reasons: ["something_new"] })[0]).toContain("something_new");
+  });
+});
+
+
+describe("the current session", () => {
+  const play = (date: number, rank: number, accuracy: number, miss: number, ur: number | null) =>
+    ({ date, rank, accuracy, statistics: JSON.stringify({ miss }), stats: ur === null ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: ur, slider_breaks: 1, notelocks: 2 }) }) as unknown as Play;
+  const hour = 3600;
+  const list = [play(0, 5, 0.9, 3, 100), play(hour, -1, 0.8, 10, null), play(1.5 * hour, 6, 1.0, 0, 80), play(10 * hour, 5, 0.95, 1, 90)];
+
+  it("is the latest group of plays no more than two hours apart, while its last play is recent", () => {
+    const grouped = sessions(list);
+    expect(grouped.map((s) => s.plays.length)).toEqual([1, 3]);
+    expect(sessionInProgress(grouped[0], 10 * hour + 60)).toBe(true);
+    expect(sessionInProgress(grouped[0], 12 * hour + 60)).toBe(false);
+    expect(sessionInProgress(undefined, 0)).toBe(false);
+  });
+
+  it("adds up a session from what is stored for each play", () => {
+    const s = summarise(list.slice(0, 3));
+    expect([s.plays, s.passed, s.failed, s.misses, s.span]).toEqual([3, 2, 1, 13, 1.5 * hour]);
+    expect(s.accuracy).toBeCloseTo(0.9);
+    expect(s.ur).toBe(90); // only the two judged plays
+    expect([s.judged, s.slider_breaks, s.notelocks]).toEqual([2, 2, 4]);
+    expect(summarise([]).ur).toBeNull();
+  });
+
+  it("says a length of time in words", () => {
+    expect([duration(20), duration(35 * 60), duration(80 * 60)]).toEqual(["under a minute", "35 min", "1 h 20 min"]);
   });
 });
