@@ -354,9 +354,9 @@ export function statsPhrases(s: PlayStats): string[] {
 }
 
 /** Is the scoring core inside this install there and answering? */
-export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string }> {
+export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null }> {
   if (isTauri()) return invoke("core_check");
-  return { format_version: 1, cli_version: 1, python: "demo" };
+  return { format_version: 1, cli_version: 1, python: "demo", numpy: "demo" };
 }
 
 // Outside the desktop app (developing the screens in a browser): made-up plays.

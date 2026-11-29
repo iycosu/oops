@@ -430,16 +430,24 @@ function drawKeys() {
   });
   // the selected note's hit windows: 50, 100, 300 from the outside in
   const [w300, w100, w50] = windows();
-  [
-    [w50, "--hit-50"],
-    [w100, "--hit-100"],
-    [w300, "--hit-300"],
-  ].forEach(([w, colour]) => {
-    g.globalAlpha = 0.22;
-    g.fillStyle = css(colour as string);
-    g.fillRect(X(o.t - (w as number)), 0, X(o.t + (w as number)) - X(o.t - (w as number)), rows.length * rh);
-  });
+  // Each band is its own colour and they don't overlap: blue where a press
+  // scores 300, green 100, orange 50. A red line ends the range on each side:
+  // a press beyond it is a miss.
+  const H = rows.length * rh;
+  const band = (from: number, to: number, colour: string) => {
+    g.fillStyle = css(colour);
+    g.fillRect(X(o.t + from), 0, X(o.t + to) - X(o.t + from), H);
+  };
+  g.globalAlpha = 0.3;
+  band(-w300, w300, "--hit-300");
+  band(-w100, -w300, "--hit-100");
+  band(w300, w100, "--hit-100");
+  band(-w50, -w100, "--hit-50");
+  band(w100, w50, "--hit-50");
   g.globalAlpha = 1;
+  g.fillStyle = css("--band-red");
+  g.fillRect(X(o.t - w50) - 2, 0, 2, H);
+  g.fillRect(X(o.t + w50), 0, 2, H);
   // notes: a line at the note's time, a bar for a slider's length
   for (let i = Math.max(0, sel - span - 2); i <= Math.min(targets.length - 1, sel + span + 2); i++) {
     const t = targets[i];
@@ -648,7 +656,7 @@ function playView(): Node[] {
           ]),
           el("canvas", { id: "pi-keys" }),
           el("p", { class: "hint" }, [
-            "Keys held around the selected note, in real milliseconds from it. The shaded bands are its 300, 100 and 50 windows.",
+            "Keys held around the selected note, in real milliseconds from it. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss.",
           ]),
         ]),
         el("div", { class: "pi-side" }, [

@@ -21,6 +21,7 @@ def call(*args):
 def test_version():
     code, out = call("version")
     assert code == 0 and out["ok"] and out["format_version"] >= 1
+    assert out["numpy"] not in (None, "broken")  # the model's scoring will need it
 
 
 def test_a_missing_file_is_one_readable_error():

@@ -37,17 +37,20 @@ jobs:
       - name: Check saved history still loads (a few seconds)
         run: npm test
       # The scoring core is Python. It is packed into a small program here so
-      # that players never need Python installed. PyInstaller's version is pinned.
+      # that players never need Python installed. It carries numpy, which the model's
+      # scoring needs. Both versions are pinned, and the build stops if the
+      # packed program can't use numpy.
       - name: Pack the scoring core into a small program
         shell: bash
         working-directory: .
         run: |
           python --version
-          python -m pip install --disable-pip-version-check pyinstaller==6.22.3
+          python -m pip install --disable-pip-version-check pyinstaller==6.22.3 numpy==2.5.3
           python -m PyInstaller --noconfirm --clean --onedir --console --name oops-core \
             --distpath app/src-tauri/core-dist --workpath build/pyinstaller --specpath build/pyinstaller \
             --paths core core/cli.py
-          app/src-tauri/core-dist/oops-core/oops-core.exe version
+          app/src-tauri/core-dist/oops-core/oops-core.exe version | tee core-version.txt
+          grep -q '"numpy":"2.5.3"' core-version.txt
           du -sh app/src-tauri/core-dist/oops-core
       - name: Build the app and its installer
         run: npx tauri build
