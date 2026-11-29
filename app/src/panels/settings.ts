@@ -177,7 +177,8 @@ export async function initSettings(panel: HTMLElement) {
   aboutBox.append(aboutHead, coreLine);
   checkCore()
     .then((v) => {
-      coreLine.textContent = `Scoring core: working (output format ${v.format_version}). It judges plays on this PC; nothing is sent anywhere.`;
+      const maths = v.numpy && v.numpy !== "broken" ? `maths library ${v.numpy} working` : "maths library NOT working (tell the developer)";
+      coreLine.textContent = `Scoring core: working (output format ${v.format_version}; ${maths}). It judges plays on this PC; nothing is sent anywhere.`;
     })
     .catch((err) => {
       coreLine.textContent = `Scoring core: not working. ${err}`;

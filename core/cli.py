@@ -35,6 +35,23 @@ def clean(value):
     return value
 
 
+def numpy_check():
+    """The numpy version, after a small sum that proves it really works here; None if it isn't there.
+
+    Judging needs only the standard library. The model's scoring needs numpy,
+    so the packed program carries it and says here whether it runs.
+    """
+    try:
+        import numpy
+
+        a = numpy.arange(12, dtype=numpy.float64).reshape(3, 4)
+        if abs(float((a @ a.T).sum()) - 1134.0) > 1e-9 or abs(float(numpy.exp(numpy.log(a + 1)).sum()) - 78.0) > 1e-9:
+            return "broken"
+        return numpy.__version__
+    except Exception:  # noqa: BLE001 - missing or unusable; the caller reports it
+        return None
+
+
 def run(argv):
     parser = argparse.ArgumentParser(prog="oops-core")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -53,7 +70,7 @@ def run(argv):
     import judge
 
     if args.command == "version":
-        return {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0]}
+        return {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0], "numpy": numpy_check()}
 
     if args.command == "judge-many":
         results = []
