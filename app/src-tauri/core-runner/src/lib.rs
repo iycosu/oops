@@ -300,6 +300,10 @@ mod tests {
         assert_eq!(judged + gone, list.len());
         assert!(stats.iter().filter(|s| s["judged"] == true).all(|s| s["unstable_rate"].as_f64().unwrap() > 20.0));
         assert!(!dir.join("judge-list.json").exists(), "the work file is cleaned up");
+        // the judged plays tell the app which maps (with which mods) the model must score
+        let maps = oops_db::maps_to_score(&conn, 4049894, "fit-v13", 1, -1).unwrap();
+        assert!(maps.len() >= 5 && maps.len() <= judged, "{} maps for {judged} judged plays", maps.len());
+        assert!(maps.iter().any(|m| m.mods == "HDDT") && maps.iter().any(|m| m.mods == "NM"));
         // nothing is judged twice
         assert_eq!(judge_step(&core, &conn, 4049894, &[&data], &dir, 15, 3).unwrap(), JudgeProgress { done_now: 0, remaining: 0 });
     }
