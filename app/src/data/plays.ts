@@ -39,6 +39,8 @@ export interface Play {
   cs: number | null;
   od: number | null;
   map_archived: number | null;
+  /** the map's status on the osu! website as lazer last knew it (lazer's own number) */
+  map_status: number | null;
 }
 
 export interface SyncSummary {
@@ -50,6 +52,28 @@ export interface SyncSummary {
 
 /** A new session starts after this long without a play. */
 export const SESSION_GAP_SECONDS = 2 * 60 * 60;
+
+const MAP_STATUS: Record<number, string> = {
+  [-4]: "Edited locally",
+  [-3]: "Not submitted",
+  [-2]: "Graveyard",
+  [-1]: "WIP",
+  0: "Pending",
+  1: "Ranked",
+  2: "Approved",
+  3: "Qualified",
+  4: "Loved",
+};
+
+/** The map's status in words, or null when it isn't known. */
+export function mapStatus(play: Play): string | null {
+  return play.map_status === null || play.map_status === undefined ? null : (MAP_STATUS[play.map_status] ?? null);
+}
+
+/** Ranked and approved maps are the ordinary case and need no label. */
+export function mapStatusTag(play: Play): string | null {
+  return play.map_status === 1 || play.map_status === 2 ? null : mapStatus(play);
+}
 
 export const OFF_BOARDS_REASONS: Record<string, string> = {
   signed_out: "Played while signed out",
@@ -143,6 +167,16 @@ export async function syncPlays(player: Player): Promise<SyncSummary> {
   return { total: demoPlays().length, new: 0, gone_from_lazer: 1, to_archive: 0 };
 }
 
+/**
+ * A fingerprint of osu!lazer's database file. It changes whenever lazer saves
+ * anything, so comparing two of them says whether it's worth reading again.
+ * Costs almost nothing to ask for. Null when the file can't be looked at.
+ */
+export async function lazerStamp(): Promise<string | null> {
+  if (isTauri()) return invoke("lazer_stamp");
+  return "demo";
+}
+
 /** Every play of the chosen player, newest first. */
 export async function listPlays(player: Player): Promise<Play[]> {
   if (isTauri()) return invoke("plays_list", { userId: player.user_id });
@@ -180,7 +214,7 @@ function demoPlays(): Play[] {
       statistics: JSON.stringify({ great: 600 - ok, ok, meh: Math.floor(rnd() * 4), miss }),
       off_boards: i === 5 ? "signed_out" : null, in_lazer: i !== 9, archived: 1,
       map_hash: `map${m[1]}`, beatmap_id: 100 + maps.indexOf(m), artist: m[0], title: m[1], difficulty_name: m[2],
-      bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1,
+      bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1, map_status: i % 11 === 3 ? 4 : 1,
     });
     t -= i % 14 === 13 ? 9 * 3600 : 240 + Math.floor(rnd() * 300);
   }

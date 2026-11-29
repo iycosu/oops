@@ -1,6 +1,19 @@
 // The settings panel. For now: the theme.
 
-import { THEMES, ThemeId, loadTheme, saveTheme, showTheme } from "../data/settings";
+import {
+  DEFAULT_TEXT_SIZE,
+  THEMES,
+  ThemeId,
+  currentTextSize,
+  loadTextSize,
+  loadTheme,
+  saveTextSize,
+  saveTheme,
+  showTextSize,
+  showTheme,
+  stepTextSize,
+} from "../data/settings";
+import { DISCORD, openLink } from "../data/links";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -80,7 +93,84 @@ export async function initSettings(panel: HTMLElement) {
   showPlayer();
   playerBox.append(playerHead, playerNow, playerNote, change);
 
-  panel.replaceChildren(heading, playerBox, box);
+  // Text size
+  const sizeBox = document.createElement("section");
+  sizeBox.className = "ci-sub";
+  const sizeHead = document.createElement("h2");
+  sizeHead.textContent = "Text size";
+  const sizeRow = document.createElement("div");
+  sizeRow.className = "set-size";
+  const sizeNow = document.createElement("output");
+  sizeNow.className = "set-size-now";
+  const sizeStatus = document.createElement("p");
+  sizeStatus.className = "hint";
+  sizeStatus.setAttribute("role", "status");
+  const sizeButton = (text: string, label: string, next: () => number) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "set-button";
+    b.textContent = text;
+    b.setAttribute("aria-label", label);
+    b.addEventListener("click", async () => {
+      try {
+        await saveTextSize(next());
+        sizeStatus.textContent = "";
+      } catch (err) {
+        sizeStatus.textContent = `The size is showing but could not be saved: ${err}`;
+      }
+    });
+    return b;
+  };
+  const smaller = sizeButton("A−", "Smaller text", () => stepTextSize(currentTextSize(), -1));
+  const bigger = sizeButton("A+", "Bigger text", () => stepTextSize(currentTextSize(), 1));
+  const standard = sizeButton("Standard size", "Standard text size", () => DEFAULT_TEXT_SIZE);
+  const showSize = () => {
+    const s = currentTextSize();
+    sizeNow.textContent = `${s}%`;
+    smaller.disabled = stepTextSize(s, -1) === s;
+    bigger.disabled = stepTextSize(s, 1) === s;
+    standard.disabled = s === DEFAULT_TEXT_SIZE;
+  };
+  document.addEventListener("oops:text-size", showSize);
+  showSize();
+  sizeRow.append(smaller, sizeNow, bigger, standard);
+  const sizeNote = document.createElement("p");
+  sizeNote.className = "hint";
+  sizeNote.textContent = "Also from the keyboard, on any screen: Ctrl + bigger, Ctrl - smaller, Ctrl 0 standard.";
+  sizeBox.append(sizeHead, sizeRow, sizeNote, sizeStatus);
+
+  // Community
+  const talkBox = document.createElement("section");
+  talkBox.className = "ci-sub";
+  const talkHead = document.createElement("h2");
+  talkHead.textContent = "Testers' Discord";
+  const talkNote = document.createElement("p");
+  talkNote.className = "hint";
+  talkNote.textContent = "Questions, problems and new versions are posted in the oO!ps Discord. The button opens it in your browser.";
+  const talkStatus = document.createElement("p");
+  talkStatus.className = "hint";
+  talkStatus.setAttribute("role", "status");
+  const talk = document.createElement("button");
+  talk.type = "button";
+  talk.className = "set-button";
+  talk.textContent = "Open the oO!ps Discord";
+  talk.addEventListener("click", async () => {
+    try {
+      await openLink(DISCORD);
+      talkStatus.textContent = "";
+    } catch (err) {
+      talkStatus.textContent = `${err}. The address is ${DISCORD}`;
+    }
+  });
+  talkBox.append(talkHead, talkNote, talk, talkStatus);
+
+  panel.replaceChildren(heading, playerBox, box, sizeBox, talkBox);
+
+  try {
+    showTextSize(await loadTextSize());
+  } catch {
+    // the remembered size stays; the theme's message below covers a settings file that won't load
+  }
 
   try {
     const saved = await loadTheme();

@@ -68,6 +68,61 @@ export function applyRememberedTheme() {
   document.documentElement.dataset.theme = isTheme(hint) ? hint : DEFAULT_THEME;
 }
 
+// ---- text size ---------------------------------------------------------------
+
+/** Text sizes, as a percentage of the standard size. Ctrl + and Ctrl - step through them. */
+export const TEXT_SIZES = [80, 90, 100, 110, 125, 140, 160, 180] as const;
+export const DEFAULT_TEXT_SIZE = 100;
+const TEXT_HINT = "oops.textSize";
+
+/** The allowed size closest to `value`. */
+export function nearestTextSize(value: unknown): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? value : DEFAULT_TEXT_SIZE;
+  return TEXT_SIZES.reduce((best, s) => (Math.abs(s - n) < Math.abs(best - n) ? s : best), DEFAULT_TEXT_SIZE);
+}
+
+/** One size bigger (+1) or smaller (-1), stopping at the ends. */
+export function stepTextSize(current: number, direction: 1 | -1): number {
+  const i = TEXT_SIZES.indexOf(nearestTextSize(current) as (typeof TEXT_SIZES)[number]);
+  return TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, Math.max(0, i + direction))];
+}
+
+export function currentTextSize(): number {
+  return nearestTextSize(Number(document.documentElement.dataset.textSize ?? DEFAULT_TEXT_SIZE));
+}
+
+/** Show everything at this size. The whole window scales, so layouts keep their proportions. */
+export function showTextSize(size: number) {
+  const s = nearestTextSize(size);
+  document.documentElement.dataset.textSize = String(s);
+  document.documentElement.style.setProperty("zoom", String(s / 100));
+  try {
+    localStorage.setItem(TEXT_HINT, String(s));
+  } catch {
+    // only a convenience, as with the theme
+  }
+  document.dispatchEvent(new CustomEvent("oops:text-size", { detail: s }));
+}
+
+export function applyRememberedTextSize() {
+  let hint: string | null = null;
+  try {
+    hint = localStorage.getItem(TEXT_HINT);
+  } catch {
+    hint = null;
+  }
+  showTextSize(hint === null ? DEFAULT_TEXT_SIZE : Number(hint));
+}
+
+export async function loadTextSize(): Promise<number> {
+  return nearestTextSize(await getSetting<unknown>("text_size", DEFAULT_TEXT_SIZE));
+}
+
+export async function saveTextSize(size: number): Promise<void> {
+  showTextSize(size);
+  await setSetting("text_size", nearestTextSize(size));
+}
+
 /** The saved theme (the record in settings.json). */
 export async function loadTheme(): Promise<ThemeId> {
   const saved = await getSetting<unknown>("theme", DEFAULT_THEME);
