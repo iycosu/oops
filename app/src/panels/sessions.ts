@@ -424,6 +424,11 @@ function watchLazer() {
   }, WATCH_MS);
 }
 
+/** Every play the app has for the chosen player, newest first (as last read). */
+export function allPlays(): Play[] {
+  return plays;
+}
+
 /** Read osu!lazer again and show what's there. */
 export async function refreshPlays() {
   const player = currentPlayer();
