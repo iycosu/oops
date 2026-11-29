@@ -18,6 +18,11 @@ let sel = 0;
 let span = 3;
 let loading = 0;
 let sub: "play" | "map" = "play"; // which of the inspector's two views is showing
+let tlZoom = 1; // how far the whole-play strip is zoomed in: 1 shows the whole play
+let tlStart = 0; // the map time at the strip's left edge when zoomed
+let keyZoom = 1; // how far the key strip is zoomed in around the selected note
+const TL_ZOOM_MAX = 64;
+const KEY_ZOOM_MAX = 16;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -119,18 +124,61 @@ function windows(): [number, number, number] {
 
 // ---- the timeline along the whole map -----------------------------------------
 
+/** The play from its first note to the end of its last, in the map's own ms. */
+function playSpan(): [number, number] {
+  const t0 = targets[0].t;
+  return [t0, Math.max(targets[targets.length - 1].end, t0 + 1)];
+}
+
+/** The part of the play the whole-play strip shows: all of it, or a window when zoomed in. */
+function tlView(): [number, number] {
+  const [m0, m1] = playSpan();
+  if (tlZoom <= 1) return [m0, m1];
+  const len = (m1 - m0) / tlZoom;
+  tlStart = Math.max(m0, Math.min(m1 - len, tlStart));
+  return [tlStart, tlStart + len];
+}
+
+/** Zoom the strip by a factor, keeping the map time `at` at the same share of its width. */
+function zoomTimeline(factor: number, at?: number, share = 0.5) {
+  if (!targets.length) return;
+  const [m0, m1] = playSpan();
+  const next = Math.max(1, Math.min(TL_ZOOM_MAX, tlZoom * factor));
+  if (next === tlZoom) return;
+  tlZoom = next;
+  tlStart = (at ?? targets[sel].t) - share * ((m1 - m0) / tlZoom);
+  drawTimeline();
+}
+
+/** Move the zoomed strip by a share of what it shows. */
+function panTimeline(share: number) {
+  const [t0, t1] = tlView();
+  tlStart = t0 + share * (t1 - t0);
+  drawTimeline();
+}
+
+/** When zoomed in, keep the selected note in sight. */
+function followSelection() {
+  if (tlZoom <= 1 || !targets.length) return;
+  const [t0, t1] = tlView();
+  const t = targets[sel].t;
+  const edge = (t1 - t0) * 0.04;
+  if (t < t0 + edge || t > t1 - edge) tlStart = t - (t1 - t0) / 2;
+}
+
 function drawTimeline() {
   const canvas = maybe<HTMLCanvasElement>("#pi-tl");
   if (!canvas) return;
   const rows = ["Result", "Early / late", "Sliders"];
   const rh = 26;
   const lw = 92;
-  const { g, W } = fit(canvas, rows.length * rh + 20);
+  const { g, W } = fit(canvas, rows.length * rh + (tlZoom > 1 ? 30 : 20));
   if (!targets.length) return;
-  const t0 = targets[0].t;
-  const t1 = Math.max(targets[targets.length - 1].end, t0 + 1);
+  const [m0, m1] = playSpan();
+  const [t0, t1] = tlView(); // the part of the play the strip shows
   const X = (t: number) => lw + ((t - t0) / (t1 - t0)) * (W - lw - 4);
-  const cell = Math.max(1.5, (W - lw) / targets.length);
+  const inView = targets.filter((o) => o.end >= t0 && o.t <= t1).length;
+  const cell = Math.max(1.5, Math.min(14, (W - lw) / Math.max(1, inView)));
   const [, w100] = windows(); // the Early / late row is full height at the edge of the 100 window
   g.font = "12px sans-serif";
   g.textBaseline = "middle";
@@ -145,9 +193,13 @@ function drawTimeline() {
   g.moveTo(lw, rh + rh / 2);
   g.lineTo(W - 4, rh + rh / 2);
   g.stroke();
+  g.save();
+  g.beginPath();
+  g.rect(lw, 0, W - lw - 4, rows.length * rh);
+  g.clip(); // when zoomed in, nothing spills over the row names
   for (const o of targets) {
     const n = noteOf.get(o.i);
-    if (!n || !n.reached) continue;
+    if (!n || !n.reached || o.t < t0 - 2000 || o.t > t1 + 2000) continue;
     const x = X(o.t);
     // row 1: the result
     g.globalAlpha = n.judgement === 300 ? 0.35 : 1;
@@ -174,17 +226,41 @@ function drawTimeline() {
   g.moveTo(sx, 0);
   g.lineTo(sx, rows.length * rh);
   g.stroke();
+  g.restore();
   // time axis, in real time
   g.fillStyle = css("--muted");
   g.font = "11px ui-monospace, monospace";
   g.textBaseline = "top";
   const real = (t1 - t0) / rate();
-  const step = real > 240_000 ? 60_000 : real > 90_000 ? 30_000 : 15_000;
-  for (let s = 0; s * rate() <= t1; s += step) {
-    const t = s * rate();
-    if (t < t0) continue;
-    g.fillText(`${Math.floor(s / 60000)}:${pad(Math.floor(s / 1000) % 60)}`, X(t), rows.length * rh + 4);
+  const step = real > 240_000 ? 60_000 : real > 90_000 ? 30_000 : real > 40_000 ? 15_000 : real > 15_000 ? 5_000 : real > 6_000 ? 2_000 : 1_000;
+  for (let s = Math.ceil(t0 / rate() / step) * step; s * rate() <= t1; s += step) {
+    if (s < 0) continue;
+    g.fillText(`${Math.floor(s / 60000)}:${pad(Math.floor(s / 1000) % 60)}`, X(s * rate()), rows.length * rh + 4);
   }
+  // when zoomed in: a thin bar showing which part of the play this is
+  if (tlZoom > 1) {
+    const y = rows.length * rh + 20;
+    const full = W - lw - 4;
+    g.fillStyle = css("--hover");
+    g.fillRect(lw, y, full, 5);
+    g.fillStyle = css("--accent");
+    g.fillRect(lw + ((t0 - m0) / (m1 - m0)) * full, y, Math.max(3, ((t1 - t0) / (m1 - m0)) * full), 5);
+  }
+  const label = maybe("#pi-tl-zoom");
+  if (label) label.textContent = tlZoom > 1 ? `×${tlZoom}` : "whole play";
+  canvas.onwheel = (e) => {
+    // Shift + wheel zooms around the pointer; a sideways scroll moves along the play
+    const b = canvas.getBoundingClientRect();
+    const share = Math.max(0, Math.min(1, (((e.clientX - b.left) / b.width) * W - lw) / (W - lw - 4)));
+    if (e.shiftKey) {
+      e.preventDefault();
+      zoomTimeline((e.deltaY || e.deltaX) < 0 ? 2 : 0.5, t0 + share * (t1 - t0), share);
+    } else if (tlZoom > 1 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      e.preventDefault();
+      tlStart = t0 + (e.deltaX / (W - lw)) * (t1 - t0);
+      drawTimeline();
+    }
+  };
   canvas.onclick = (e) => {
     // the click is measured as a share of the canvas, so it is right at any text size
     const b = canvas.getBoundingClientRect();
@@ -397,9 +473,17 @@ function drawKeys() {
   if (!targets.length) return;
   const o = targets[sel];
   const r = rate();
-  const from = targets[Math.max(0, sel - span)].t - 150 * r;
-  const to = Math.max(...targets.slice(sel, Math.min(targets.length, sel + span + 1)).map((t) => t.end)) + 150 * r;
+  // the ± notes window, narrowed around the selected note when zoomed in
+  const from = o.t - (o.t - (targets[Math.max(0, sel - span)].t - 150 * r)) / keyZoom;
+  const to = o.t + (Math.max(...targets.slice(sel, Math.min(targets.length, sel + span + 1)).map((t) => t.end)) + 150 * r - o.t) / keyZoom;
   const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
+  const label = maybe("#pi-keys-zoom");
+  if (label) label.textContent = `×${keyZoom}`;
+  canvas.onwheel = (e) => {
+    if (!e.shiftKey) return;
+    e.preventDefault();
+    zoomKeys((e.deltaY || e.deltaX) < 0 ? 2 : 0.5);
+  };
   g.font = "12px sans-serif";
   g.textBaseline = "middle";
   rows.forEach((name, i) => {
@@ -428,18 +512,36 @@ function drawKeys() {
   g.fillStyle = css("--band-red");
   g.fillRect(X(o.t - w50) - 2, 0, 2, H);
   g.fillRect(X(o.t + w50), 0, 2, H);
-  // notes: a line at the note's time, a bar for a slider's length
+  g.save();
+  g.beginPath();
+  g.rect(lw, 0, W - lw - 4, H);
+  g.clip();
+  // notes: a bar for a slider's length, and a thin line at the note's exact time
+  // down through both key rows, so a press can be compared with it by eye
+  const gaps: { x0: number; x1: number; row: number; colour: string; text: string | null }[] = [];
   for (let i = Math.max(0, sel - span - 2); i <= Math.min(targets.length - 1, sel + span + 2); i++) {
     const t = targets[i];
     if (t.end < from || t.t > to) continue;
     const n = noteOf.get(t.i);
-    g.fillStyle = i === sel ? css("--accent") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    const colour = i === sel ? css("--accent") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    g.fillStyle = colour;
     if (t.end > t.t) {
       g.globalAlpha = 0.45;
       g.fillRect(X(t.t), rh / 2 - 3, X(t.end) - X(t.t), 6);
       g.globalAlpha = 1;
     }
     g.fillRect(X(t.t) - 1.25, 3, 2.5, rh - 6);
+    g.globalAlpha = i === sel ? 1 : 0.75;
+    g.fillRect(X(t.t) - 0.5, rh, 1, H - rh);
+    g.globalAlpha = 1;
+    const press = pressFor(t, n);
+    if (press && n && n.hit_err_ms !== null) {
+      const ms = n.hit_err_ms;
+      gaps.push({
+        x0: X(t.t), x1: X(press[0]), row: press[3] === 1 ? 1 : 2, colour,
+        text: i === sel ? (Math.abs(ms) < 0.5 ? "on time" : `${Math.abs(ms).toFixed(0)} ms ${ms > 0 ? "late" : "early"}`) : null,
+      });
+    }
   }
   // keys: a bar from the press to the release
   for (const p of data!.presses) {
@@ -453,17 +555,109 @@ function drawKeys() {
     g.globalAlpha = 1;
     if (p[0] >= from) g.fillRect(X(p[0]) - 1, row * rh + 3, 2, rh - 6); // the moment it went down
   }
+  // how far each judged press was from its note: a bar from the note's line to the press
+  for (const gap of gaps) {
+    g.fillStyle = gap.colour;
+    g.fillRect(Math.min(gap.x0, gap.x1), gap.row * rh + 1, Math.max(1, Math.abs(gap.x1 - gap.x0)), 3);
+    if (gap.text) {
+      g.font = "11px sans-serif";
+      g.textBaseline = "middle";
+      const w = g.measureText(gap.text).width;
+      const right = Math.max(gap.x0, gap.x1) + 6;
+      const x = right + w < W - 6 ? right : Math.min(gap.x0, gap.x1) - 6 - w;
+      g.fillStyle = css("--text");
+      g.fillText(gap.text, x, gap.row * rh + rh / 2);
+    }
+  }
+  g.restore();
   // axis: real ms from the selected note
   g.fillStyle = css("--muted");
   g.font = "11px ui-monospace, monospace";
   g.textBaseline = "top";
   g.textAlign = "center";
   const realSpan = (to - from) / r;
-  const step = realSpan > 3000 ? 500 : realSpan > 1200 ? 200 : 100;
+  const step = realSpan > 3000 ? 500 : realSpan > 1200 ? 200 : realSpan > 500 ? 100 : realSpan > 200 ? 50 : realSpan > 80 ? 20 : 10;
   for (let ms = -Math.floor(((o.t - from) / r) / step) * step; o.t + ms * r <= to; ms += step) {
     g.fillText(ms === 0 ? "0 ms" : `${ms > 0 ? "+" : ""}${ms}`, X(o.t + ms * r), rows.length * rh + 4);
   }
   g.textAlign = "left";
+}
+
+function zoomKeys(factor: number) {
+  const next = Math.max(1, Math.min(KEY_ZOOM_MAX, keyZoom * factor));
+  if (next === keyZoom) return;
+  keyZoom = next;
+  drawKeys();
+}
+
+// ---- how early or late every hit was --------------------------------------------
+
+/** The play's hits counted by how early or late they were, like osu!lazer's results screen. */
+function drawTiming() {
+  const canvas = maybe<HTMLCanvasElement>("#pi-hist");
+  if (!canvas) return;
+  const height = 150;
+  const { g, W } = fit(canvas, height);
+  const hits = data!.notes.filter((n) => n.reached && n.hit_err_ms !== null);
+  const od = data?.map?.od_eff ?? 8;
+  const limit = Math.max(40, Math.ceil((200 - 10 * od) / 10) * 10); // out to the edge of the 50 window, in real ms
+  const bin = Math.max(1, Math.round(limit / 50));
+  const half = Math.ceil(limit / bin);
+  // per bin: how many 300s, 100s, 50s and misses
+  const kinds = [300, 100, 50, 0];
+  const counts = Array.from({ length: half * 2 + 1 }, () => [0, 0, 0, 0]);
+  for (const n of hits) {
+    const at = Math.max(-half, Math.min(half, Math.round(n.hit_err_ms! / bin))) + half;
+    counts[at][Math.max(0, kinds.indexOf(n.judgement ?? 0))]++;
+  }
+  const most = Math.max(1, ...counts.map((c) => c[0] + c[1] + c[2] + c[3]));
+  const base = height - 22;
+  const top = 10;
+  const X = (ms: number) => 6 + ((ms + half * bin) / (half * 2 * bin)) * (W - 12);
+  const bw = Math.max(1, (W - 12) / (half * 2 + 1) - 1);
+  g.fillStyle = css("--line");
+  g.fillRect(6, base, W - 12, 1);
+  counts.forEach((c, i) => {
+    const x = X((i - half) * bin) - bw / 2;
+    let y = base;
+    c.forEach((count, k) => {
+      if (!count) return;
+      const h = Math.max(2, (count / most) * (base - top));
+      g.fillStyle = judgeColour(kinds[k]);
+      g.fillRect(x, y - h, bw, h);
+      y -= h;
+    });
+  });
+  // exactly on time, and the average
+  g.fillStyle = css("--text");
+  g.fillRect(X(0) - 0.5, top - 4, 1, base - top + 4);
+  const h = data!.header as Record<string, unknown>;
+  const mean = typeof h.offset_ms === "number" ? h.offset_ms : hits.length ? hits.reduce((a, n) => a + n.hit_err_ms!, 0) / hits.length : null;
+  if (mean !== null) {
+    g.fillStyle = css("--accent");
+    g.beginPath();
+    g.arc(X(Math.max(-half * bin, Math.min(half * bin, mean))), top - 5, 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  const step = limit > 120 ? 50 : 20;
+  for (let ms = -Math.floor((half * bin) / step) * step; ms <= half * bin; ms += step) {
+    if (X(ms) < 18 || X(ms) > W - 18) continue; // a label at the very edge would be cut off
+    g.fillText(ms === 0 ? "0" : `${ms > 0 ? "+" : ""}${ms}`, X(ms), base + 5);
+  }
+  g.textAlign = "left";
+  const line = maybe("#pi-hist-line");
+  if (line) {
+    const ur = typeof h.unstable_rate === "number" ? h.unstable_rate.toFixed(2) : "—";
+    const avg = mean === null ? "—" : `${Math.abs(mean).toFixed(2)} ms ${mean > 0 ? "late" : "early"}`;
+    line.replaceChildren(
+      el("span", {}, ["Average hit error ", el("strong", {}, [avg])]),
+      el("span", {}, ["Unstable rate ", el("strong", {}, [ur])]),
+    );
+  }
 }
 
 // ---- the tables ----------------------------------------------------------------
@@ -522,11 +716,13 @@ function drawAll() {
   drawPlayfield("#pi-pf", true);
   drawPlayfield("#pi-map-pf", false);
   drawKeys();
+  drawTiming();
   drawNotePanel();
 }
 
 function select(i: number) {
   sel = Math.max(0, Math.min(targets.length - 1, i));
+  followSelection();
   drawAll();
 }
 
@@ -567,8 +763,12 @@ function summary(): HTMLElement {
   return el("div", { class: "pi-cards" }, cards.map(([k, v]) => el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [k]), el("strong", {}, v)])));
 }
 
-function button(label: string, act: () => void): HTMLButtonElement {
+function button(label: string, act: () => void, title = ""): HTMLButtonElement {
   const b = el("button", { type: "button", class: "set-button", textContent: label });
+  if (title) {
+    b.title = title;
+    b.setAttribute("aria-label", title);
+  }
   b.addEventListener("click", act);
   return b;
 }
@@ -606,10 +806,20 @@ function playView(): Node[] {
   return [
     summary(),
     el("section", { class: "ci-sub" }, [
-      el("h2", {}, ["The whole play"]),
+      el("div", { class: "pi-nav" }, [
+        el("h2", {}, ["The whole play"]),
+        el("span", { class: "pi-buttons" }, [
+          button("◀", () => panTimeline(-0.5), "Move earlier in the play"),
+          button("▶", () => panTimeline(0.5), "Move later in the play"),
+          button("−", () => zoomTimeline(0.5), "Zoom out"),
+          button("+", () => zoomTimeline(2), "Zoom in on the selected note"),
+          button("Whole play", () => zoomTimeline(1 / TL_ZOOM_MAX), "Show the whole play again"),
+          el("span", { class: "hint", id: "pi-tl-zoom" }),
+        ]),
+      ]),
       el("canvas", { id: "pi-tl" }),
       el("p", { class: "hint" }, [
-        "One mark per note. Result: blue 300, green 100, orange 50, red miss. Early / late: a bar up is late, down is early. Sliders: red a break, orange a missed tick, white a dropped end. Click anywhere to go to that note.",
+        "One mark per note. Result: blue 300, green 100, orange 50, red miss. Early / late: a bar up is late, down is early. Sliders: red a break, orange a missed tick, white a dropped end. Click anywhere to go to that note. + zooms in on the selected note (or hold Shift and turn the mouse wheel over the strip); the strip then follows the note you select.",
       ]),
     ]),
     el("section", { class: "ci-sub" }, [
@@ -636,9 +846,17 @@ function playView(): Node[] {
           el("p", { class: "hint" }, [
             "The orange-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The larger press dot joined to the note is the press that was judged for it.",
           ]),
+          el("div", { class: "pi-nav" }, [
+            el("strong", {}, ["Key presses against the notes"]),
+            el("span", { class: "pi-buttons" }, [
+              button("−", () => zoomKeys(0.5), "Zoom out"),
+              button("+", () => zoomKeys(2), "Zoom in on the selected note"),
+              el("span", { class: "hint", id: "pi-keys-zoom" }),
+            ]),
+          ]),
           el("canvas", { id: "pi-keys" }),
           el("p", { class: "hint" }, [
-            "Keys held around the selected note, in real milliseconds from it. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss. The bands follow the map's OD, and DT or HT.",
+            "Keys held around the selected note, in real milliseconds from it. Each note's exact time is a thin line down through the key rows; the short bar at the top of a key row runs from that line to the press that was judged for the note, so its length is how early or late the press was. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss. The bands follow the map's OD, and DT or HT. + zooms in (or Shift and the mouse wheel).",
           ]),
         ]),
         el("div", { class: "pi-side" }, [
@@ -646,6 +864,10 @@ function playView(): Node[] {
           el("div", { id: "pi-note" }),
           el("h2", {}, [`Mistakes (${mistakes.length})`]),
           el("div", { class: "pi-scroll" }, [list]),
+          el("h2", {}, ["Timing of every hit"]),
+          el("canvas", { id: "pi-hist" }),
+          el("p", { class: "pi-hist-line", id: "pi-hist-line" }),
+          el("p", { class: "hint" }, ["How many hits landed how early (left) or late (right), in milliseconds. The white line is exactly on time; the dot marks your average."]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes."]),
@@ -758,6 +980,7 @@ export async function inspect(p: Play, keepView = false) {
     noteOf = new Map(got.notes.map((n) => [n.note_idx, n]));
     mistakes = targets.map((o, i) => (isMistake(noteOf.get(o.i)) ? i : -1)).filter((i) => i >= 0);
     sel = mistakes[0] ?? 0;
+    [tlZoom, tlStart, keyZoom] = [1, 0, 1]; // a newly opened play starts unzoomed
     build();
   } catch (err) {
     if (run !== loading) return;
