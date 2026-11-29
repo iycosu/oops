@@ -7,6 +7,7 @@ mod lazer;
 mod store;
 
 use serde_json::Value;
+use tauri::Manager;
 
 /// Every saved check-in.
 #[tauri::command]
@@ -136,6 +137,73 @@ fn plays_keep_files(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<V
     serde_json::to_value(step).map_err(|e| e.to_string())
 }
 
+/// The scoring core shipped inside the app (see `core-runner`).
+fn scoring_core(app: &tauri::AppHandle) -> Result<oops_core_runner::Core, String> {
+    let dir = app
+        .path()
+        .resource_dir()
+        .map_err(|e| format!("can't find the app's own files: {e}"))?;
+    let name = if cfg!(windows) { "oops-core.exe" } else { "oops-core" };
+    Ok(oops_core_runner::Core::program(dir.join("core").join(name)))
+}
+
+/// Is the scoring core there and answering? For the Settings screen.
+#[tauri::command]
+async fn core_check(app: tauri::AppHandle) -> Result<Value, String> {
+    scoring_core(&app)?.version()
+}
+
+/// Judge one play by lazer's rules and return its header: unstable rate,
+/// early/late offset, slider breaks and so on. Reads the app's own copy of
+/// the replay and beatmap, or lazer's if the app hasn't copied them yet.
+#[tauri::command]
+async fn play_judge(app: tauri::AppHandle, replay_hash: String) -> Result<Value, String> {
+    if replay_hash.is_empty() || !replay_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("that is not a play".to_string());
+    }
+    let map_hash = oops_db::play_map(&open_db(&app)?, &replay_hash)?
+        .ok_or("the app has no such play")?
+        .ok_or("this play's beatmap is not known, so it can't be judged")?;
+    let archive = store::data_dir(&app)?.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let find = |hash: &str, what: &str| {
+        let rel = oops_lazer_reader::store_path(hash);
+        [archive.join(&rel), osu.join(&rel)]
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or(format!("the {what} file is no longer on this PC, so the play can't be judged"))
+    };
+    let replay = find(&replay_hash, "replay")?;
+    let map = find(&map_hash, "beatmap")?;
+    scoring_core(&app)?.judge(&replay, &map, false)
+}
+
+/// How many of the chosen player's plays haven't been judged yet.
+#[tauri::command]
+async fn judge_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
+    oops_core_runner::judge_waiting(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// Judge a few more of the chosen player's plays and store the results.
+/// The screens call this repeatedly, so it can be paused between calls.
+/// Runs on one processor core at the lowest priority.
+#[tauri::command]
+async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let step = oops_core_runner::judge_step(
+        &scoring_core(&app)?,
+        &open_db(&app)?,
+        user_id,
+        &[&archive, &osu],
+        &data.join("work"),
+        limit.clamp(1, 200),
+        now(),
+    )?;
+    serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -153,6 +221,10 @@ pub fn run() {
             lazer_players,
             lazer_stamp,
             open_link,
+            core_check,
+            play_judge,
+            judge_waiting,
+            judge_step,
             plays_sync,
             plays_list,
             plays_keep_files,

@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -93,6 +93,23 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "BEGIN;
              ALTER TABLE maps ADD COLUMN status INTEGER;
              PRAGMA user_version = 2;
+             COMMIT;",
+        )?;
+    }
+    if version < 3 {
+        // What judging a play by lazer's rules gave: the scoring core's play
+        // header, as the JSON it returned. `core_format` is the core's output
+        // format at the time, so plays are judged again when it changes.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE judged (
+               replay_hash  TEXT PRIMARY KEY REFERENCES plays(replay_hash),
+               core_format  INTEGER NOT NULL,
+               judged       INTEGER NOT NULL,   -- 1 the notes could be judged, 0 not (the header says why)
+               header       TEXT NOT NULL,      -- the core's play header, JSON
+               at           INTEGER NOT NULL
+             );
+             PRAGMA user_version = 3;
              COMMIT;",
         )?;
     }
@@ -262,6 +279,8 @@ pub struct PlayRow {
     pub map_archived: Option<i64>,
     /// the map's status on the osu! website as lazer last knew it (1 ranked, 4 loved, ...)
     pub map_status: Option<i64>,
+    /// the scoring core's play header (JSON), once the play has been judged
+    pub stats: Option<String>,
 }
 
 /// Every play of the chosen player, newest first.
@@ -271,8 +290,9 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
             "SELECT p.replay_hash, p.user_id, p.online_id, p.date, p.rank, p.accuracy, p.max_combo, p.mods,
                     p.statistics, p.off_boards, p.in_lazer, p.archived, p.map_hash,
                     m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.ar, m.cs, m.od,
-                    m.archived, m.status
+                    m.archived, m.status, j.header
              FROM plays p LEFT JOIN maps m ON m.map_hash = p.map_hash
+                          LEFT JOIN judged j ON j.replay_hash = p.replay_hash
              WHERE p.owner_id = ?1
              ORDER BY p.date DESC, p.replay_hash",
         )
@@ -304,11 +324,77 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
                 od: r.get(21)?,
                 map_archived: r.get(22)?,
                 map_status: r.get(23)?,
+                stats: r.get(24)?,
             })
         })
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
+}
+
+/// The beatmap a play was made on: its file hash, if the app knows it.
+/// `None` when the app has no such play.
+pub fn play_map(conn: &Connection, replay_hash: &str) -> Result<Option<Option<String>>, String> {
+    conn.query_row(
+        "SELECT map_hash FROM plays WHERE replay_hash = ?1",
+        [replay_hash],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+/// Plays of the chosen player not yet judged by a core of this output
+/// format, newest first: (replay hash, beatmap hash if known).
+pub fn to_judge(
+    conn: &Connection,
+    owner_id: i64,
+    core_format: i64,
+    limit: i64,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.replay_hash, p.map_hash FROM plays p
+             LEFT JOIN judged j ON j.replay_hash = p.replay_hash AND j.core_format = ?2
+             WHERE p.owner_id = ?1 AND j.replay_hash IS NULL
+             ORDER BY p.date DESC, p.replay_hash LIMIT ?3",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, core_format, limit], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// How many of the chosen player's plays still wait to be judged.
+pub fn judge_remaining(conn: &Connection, owner_id: i64, core_format: i64) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT count(*) FROM plays p
+         LEFT JOIN judged j ON j.replay_hash = p.replay_hash AND j.core_format = ?2
+         WHERE p.owner_id = ?1 AND j.replay_hash IS NULL",
+        params![owner_id, core_format],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Store what judging one play gave. A newer result replaces an older one.
+pub fn save_judged(
+    conn: &Connection,
+    replay_hash: &str,
+    core_format: i64,
+    judged: bool,
+    header_json: &str,
+    now: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO judged (replay_hash, core_format, judged, header, at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(replay_hash) DO UPDATE SET
+           core_format = excluded.core_format, judged = excluded.judged, header = excluded.header, at = excluded.at",
+        params![replay_hash, core_format, judged as i64, header_json, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -470,6 +556,18 @@ mod tests {
         assert!(list[0].in_lazer);
         assert!(!list[1].in_lazer);
         assert_eq!(list[1].title.as_deref(), Some("Title"));
+        assert_eq!(play_map(&conn, "aaaa").unwrap(), Some(Some("m1".to_string())));
+        assert_eq!(play_map(&conn, "zzzz").unwrap(), None);
+        // judging: both wait, newest first; a stored result takes a play off the list
+        assert_eq!(judge_remaining(&conn, 5, 1).unwrap(), 2);
+        assert_eq!(to_judge(&conn, 5, 1, 10).unwrap()[0].0, "bbbb");
+        save_judged(&conn, "bbbb", 1, true, r#"{"unstable_rate":90.5}"#, 7).unwrap();
+        assert_eq!(judge_remaining(&conn, 5, 1).unwrap(), 1);
+        assert_eq!(plays(&conn, 5).unwrap()[0].stats.as_deref(), Some(r#"{"unstable_rate":90.5}"#));
+        // a core with a newer output format judges everything again
+        assert_eq!(judge_remaining(&conn, 5, 2).unwrap(), 2);
+        save_judged(&conn, "bbbb", 2, false, "{}", 8).unwrap();
+        assert_eq!(judge_remaining(&conn, 5, 2).unwrap(), 1);
         // it comes back if lazer lists it again
         sync_plays(&mut conn, 5, 5, &both, None, 1003).unwrap();
         assert_eq!(summary(&conn, 5, 0).unwrap().gone_from_lazer, 0);
