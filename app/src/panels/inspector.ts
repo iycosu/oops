@@ -1,0 +1,633 @@
+// The Play inspector: one play, note by note, with the cursor and every key press.
+//
+// Opened by clicking a play in Plays. The layout follows the model work's Note
+// Inspector (a timeline along the map, the playfield around one note, every
+// value of that note), filled with what happened in this play.
+
+import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList } from "../data/plays";
+
+let root: HTMLElement;
+let play: Play | null = null;
+let data: Inspect | null = null;
+let targets: InspectObject[] = []; // circles and sliders, in order
+let noteOf = new Map<number, InspectNote>();
+let mistakes: number[] = []; // positions in `targets`
+let sel = 0;
+let span = 3;
+let loading = 0;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {},
+  children: (Node | string)[] = [],
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  const { class: cls, ...rest } = props;
+  if (cls) node.className = cls;
+  Object.assign(node, rest);
+  node.append(...children);
+  return node;
+}
+
+const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const pad = (n: number) => String(n).padStart(2, "0");
+const rate = () => data?.map?.rate ?? 1;
+
+/** A map time as m:ss.ss of real time. */
+function clockAt(t: number): string {
+  const s = Math.max(0, t / rate() / 1000);
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
+}
+
+const JUDGE_VAR: Record<number, string> = { 300: "--hit-300", 100: "--hit-100", 50: "--hit-50", 0: "--band-red" };
+const judgeColour = (j: number | null) => css(JUDGE_VAR[j ?? -1] ?? "--muted");
+
+const MISS_KINDS: Record<string, string> = {
+  n: "pressed in time, just outside the circle",
+  N: "pressed in time, just past the circle (overshot)",
+  f: "pressed in time, far from the circle",
+  F: "pressed in time, far past the circle (overshot)",
+  t: "cursor was on the note, but the press was too early or too late",
+  d: "cursor was on the note, but no key was pressed",
+  s: "no press, and the cursor was somewhere else",
+  u: "unclear",
+  m: "in a stream: no press for this note",
+  o: "in a stream: the press landed ahead of the note",
+  b: "in a stream: the press landed behind the note",
+  w: "in a stream: the press landed off to the side",
+};
+
+function isMistake(n: InspectNote | undefined): boolean {
+  if (!n || !n.reached) return false;
+  return n.judgement !== 300 || !!n.slider_break || !!n.tail_dropped || (n.ticks_missed ?? 0) > 0 || !!n.wrong_note;
+}
+
+/** What went wrong on a note, in a few words. */
+function mistakeText(n: InspectNote): string {
+  const parts: string[] = [];
+  if (n.judgement === 0) parts.push("miss");
+  else if (n.judgement !== 300 && n.judgement !== null) parts.push(String(n.judgement));
+  if (n.slider_break) parts.push("slider break");
+  if ((n.ticks_missed ?? 0) > 0) parts.push(`${n.ticks_missed} tick${n.ticks_missed === 1 ? "" : "s"} missed`);
+  if (n.tail_dropped) parts.push("slider end dropped");
+  if (n.wrong_note) parts.push("notelock");
+  return parts.join(", ");
+}
+
+// ---- drawing helpers ---------------------------------------------------------
+
+function fit(canvas: HTMLCanvasElement, height: number): { g: CanvasRenderingContext2D; W: number; H: number } {
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth || 600;
+  canvas.style.height = `${height}px`;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(height * dpr);
+  const g = canvas.getContext("2d")!;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, height);
+  return { g, W, H: height };
+}
+
+/** Where the cursor was at time t (between two recorded frames). */
+function cursorAt(t: number): [number, number] | null {
+  const f = data!.frames;
+  if (!f.length) return null;
+  let lo = 0;
+  let hi = f.length - 1;
+  if (t <= f[0][0]) return [f[0][1], f[0][2]];
+  if (t >= f[hi][0]) return [f[hi][1], f[hi][2]];
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (f[mid][0] <= t) lo = mid;
+    else hi = mid;
+  }
+  const [t0, x0, y0] = f[lo];
+  const [t1, x1, y1] = f[hi];
+  const k = t1 === t0 ? 0 : (t - t0) / (t1 - t0);
+  return [x0 + (x1 - x0) * k, y0 + (y1 - y0) * k];
+}
+
+/** The press that was judged for a note: the one at the note's time plus its hit error. */
+function pressFor(o: InspectObject, n: InspectNote | undefined): Inspect["presses"][number] | null {
+  if (!n || n.hit_err_ms === null) return null;
+  const t = o.t + n.hit_err_ms * rate();
+  let best: Inspect["presses"][number] | null = null;
+  for (const p of data!.presses) {
+    if (Math.abs(p[0] - t) <= 3 && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
+  }
+  return best;
+}
+
+/** Hit windows in the map's own ms: [300, 100, 50]. */
+function windows(): [number, number, number] {
+  const od = data?.map?.od_eff ?? 8;
+  const r = rate();
+  return [(80 - 6 * od) * r, (140 - 8 * od) * r, (200 - 10 * od) * r];
+}
+
+// ---- the timeline along the whole map -----------------------------------------
+
+function drawTimeline() {
+  const canvas = q<HTMLCanvasElement>("#pi-tl");
+  const rows = ["Result", "Early / late", "Sliders"];
+  const rh = 26;
+  const lw = 92;
+  const { g, W } = fit(canvas, rows.length * rh + 20);
+  if (!targets.length) return;
+  const t0 = targets[0].t;
+  const t1 = Math.max(targets[targets.length - 1].end, t0 + 1);
+  const X = (t: number) => lw + ((t - t0) / (t1 - t0)) * (W - lw - 4);
+  const cell = Math.max(1.5, (W - lw) / targets.length);
+  const [, w100] = windows(); // the Early / late row is full height at the edge of the 100 window
+  g.font = "12px sans-serif";
+  g.textBaseline = "middle";
+  rows.forEach((name, r) => {
+    g.fillStyle = css("--muted");
+    g.fillText(name, 4, r * rh + rh / 2);
+    g.fillStyle = css("--hover");
+    g.fillRect(lw, r * rh + 2, W - lw - 4, rh - 4);
+  });
+  g.strokeStyle = css("--line");
+  g.beginPath();
+  g.moveTo(lw, rh + rh / 2);
+  g.lineTo(W - 4, rh + rh / 2);
+  g.stroke();
+  for (const o of targets) {
+    const n = noteOf.get(o.i);
+    if (!n || !n.reached) continue;
+    const x = X(o.t);
+    // row 1: the result
+    g.globalAlpha = n.judgement === 300 ? 0.35 : 1;
+    g.fillStyle = judgeColour(n.judgement);
+    g.fillRect(x - cell / 2, 3, cell, rh - 6);
+    g.globalAlpha = 1;
+    // row 2: early (down) or late (up), as a share of the 100 window
+    if (n.hit_err_ms !== null) {
+      const h = Math.max(-1, Math.min(1, (n.hit_err_ms * rate()) / w100)) * (rh / 2 - 3);
+      g.fillStyle = judgeColour(n.judgement);
+      g.fillRect(x - cell / 2, rh + rh / 2 - Math.max(0, h), cell, Math.abs(h) || 1);
+    }
+    // row 3: slider trouble
+    if (n.slider_break || n.tail_dropped || (n.ticks_missed ?? 0) > 0) {
+      g.fillStyle = n.slider_break ? css("--band-red") : (n.ticks_missed ?? 0) > 0 ? css("--hit-50") : css("--text");
+      g.fillRect(x - Math.max(cell, 2) / 2, 2 * rh + 3, Math.max(cell, 2), rh - 6);
+    }
+  }
+  // the selected note
+  const sx = X(targets[sel].t);
+  g.strokeStyle = css("--accent");
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(sx, 0);
+  g.lineTo(sx, rows.length * rh);
+  g.stroke();
+  // time axis, in real time
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "top";
+  const real = (t1 - t0) / rate();
+  const step = real > 240_000 ? 60_000 : real > 90_000 ? 30_000 : 15_000;
+  for (let s = 0; s * rate() <= t1; s += step) {
+    const t = s * rate();
+    if (t < t0) continue;
+    g.fillText(`${Math.floor(s / 60000)}:${pad(Math.floor(s / 1000) % 60)}`, X(t), rows.length * rh + 4);
+  }
+  canvas.onclick = (e) => {
+    const b = canvas.getBoundingClientRect();
+    const t = t0 + ((e.clientX - b.left - lw) / (W - lw - 4)) * (t1 - t0);
+    let best = 0;
+    targets.forEach((o, i) => {
+      if (Math.abs(o.t - t) < Math.abs(targets[best].t - t)) best = i;
+    });
+    select(best);
+  };
+}
+
+// ---- the playfield around the selected note -----------------------------------
+
+const KEY_VAR = { 1: "--hit-300", 2: "--accent" } as const;
+
+function drawPlayfield() {
+  const canvas = q<HTMLCanvasElement>("#pi-pf");
+  const M = 48; // room around the playfield, in osu! pixels: the cursor leaves it
+  const Wc = canvas.clientWidth || 600;
+  const sc = Wc / (512 + 2 * M);
+  const { g } = fit(canvas, Math.round((384 + 2 * M) * sc));
+  if (!targets.length || !data?.map) return;
+  const X = (x: number) => (x + M) * sc;
+  const Y = (y: number) => (y + M) * sc;
+  const R = data.map.radius_px * sc;
+  const o = targets[sel];
+  const n = noteOf.get(o.i);
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  g.strokeRect(X(0), Y(0), 512 * sc, 384 * sc);
+
+  const lo = Math.max(0, sel - span);
+  const hi = Math.min(targets.length - 1, sel + span);
+  const colourOf = (d: number) => (d === 0 ? css("--accent") : d < 0 ? css("--muted") : css("--hit-300"));
+  const fade = (d: number) => (d === 0 ? 1 : Math.max(0.3, 1 - Math.abs(d) / (span + 1)));
+
+  // slider bodies first, so circles sit on top
+  for (let i = lo; i <= hi; i++) {
+    const s = targets[i];
+    if (!s.path || s.path.length < 2) continue;
+    const d = i - sel;
+    g.save();
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    g.strokeStyle = colourOf(d);
+    g.beginPath();
+    s.path.forEach(([x, y], k) => (k ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
+    g.globalAlpha = fade(d) * 0.2;
+    g.lineWidth = 2 * R;
+    g.stroke();
+    g.globalAlpha = fade(d) * 0.9;
+    g.lineWidth = 1.5;
+    g.stroke();
+    const [ex, ey] = s.path[s.path.length - 1];
+    g.beginPath();
+    g.arc(X(ex), Y(ey), R, 0, 7);
+    g.stroke();
+    if ((s.slides ?? 1) > 1) {
+      g.fillStyle = colourOf(d);
+      g.font = `600 ${Math.max(10, R * 0.6)}px sans-serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(`↺${(s.slides ?? 1) - 1}`, X(ex), Y(ey));
+    }
+    for (const [, [tx, ty]] of s.ticks ?? []) {
+      g.beginPath();
+      g.arc(X(tx), Y(ty), Math.max(2, R * 0.12), 0, 7);
+      g.fillStyle = colourOf(d);
+      g.fill();
+    }
+    g.restore();
+  }
+
+  // the circles, numbered from the selected note
+  const order: number[] = [];
+  for (let i = lo; i <= hi; i++) if (i !== sel) order.push(i);
+  order.sort((x, y) => Math.abs(y - sel) - Math.abs(x - sel)); // farthest first
+  order.push(sel); // the selected note on top
+  for (const i of order) {
+    const c = targets[i];
+    const d = i - sel;
+    const cn = noteOf.get(c.i);
+    g.globalAlpha = fade(d);
+    g.beginPath();
+    g.arc(X(c.x), Y(c.y), R, 0, 7);
+    g.fillStyle = css("--panel");
+    g.fill();
+    g.lineWidth = d === 0 ? 3 : 2;
+    g.strokeStyle = d === 0 ? css("--accent") : cn && cn.reached ? judgeColour(cn.judgement) : css("--muted");
+    g.stroke();
+    g.fillStyle = css("--text");
+    g.font = `600 ${Math.max(10, R * 0.55)}px sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(d === 0 ? "●" : d > 0 ? `+${d}` : String(d), X(c.x), Y(c.y));
+    g.globalAlpha = 1;
+  }
+
+  // the cursor, from the note before to a little after this one
+  const r = rate();
+  const from = (sel > 0 ? Math.min(targets[sel - 1].t, o.t - 300 * r) : o.t - 400 * r) - 40 * r;
+  const to = Math.max(o.end, o.t) + 160 * r;
+  const frames = data.frames.filter((f) => f[0] >= from && f[0] <= to);
+  g.lineWidth = 2;
+  g.lineCap = "round";
+  for (let i = 1; i < frames.length; i++) {
+    const [ta, xa, ya] = frames[i - 1];
+    const [, xb, yb] = frames[i];
+    g.globalAlpha = 0.25 + 0.75 * ((ta - from) / (to - from || 1));
+    g.strokeStyle = ta < o.t ? css("--text") : css("--muted");
+    g.beginPath();
+    g.moveTo(X(xa), Y(ya));
+    g.lineTo(X(xb), Y(yb));
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+
+  // where the cursor was at the exact time of the note
+  const at = cursorAt(o.t);
+  if (at) {
+    g.strokeStyle = css("--text");
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.arc(X(at[0]), Y(at[1]), 5, 0, 7);
+    g.stroke();
+  }
+
+  // every key press in that stretch; the one judged for this note stands out
+  const judged = pressFor(o, n);
+  for (const p of data.presses) {
+    if (p[0] < from || p[0] > to) continue;
+    const mine = p === judged;
+    g.fillStyle = css(KEY_VAR[p[3] as 1 | 2] ?? "--text");
+    g.strokeStyle = css("--bg");
+    g.lineWidth = 1;
+    g.beginPath();
+    g.arc(X(p[1]), Y(p[2]), mine ? 5.5 : 3.5, 0, 7);
+    g.fill();
+    g.stroke();
+    if (mine) {
+      g.strokeStyle = css(KEY_VAR[p[3] as 1 | 2] ?? "--text");
+      g.setLineDash([3, 3]);
+      g.beginPath();
+      g.moveTo(X(p[1]), Y(p[2]));
+      g.lineTo(X(o.x), Y(o.y));
+      g.stroke();
+      g.setLineDash([]);
+    }
+  }
+}
+
+// ---- the keys around the selected note -----------------------------------------
+
+function drawKeys() {
+  const canvas = q<HTMLCanvasElement>("#pi-keys");
+  const rows = ["Notes", "Key 1", "Key 2"];
+  const rh = 24;
+  const lw = 60;
+  const { g, W } = fit(canvas, rows.length * rh + 20);
+  if (!targets.length) return;
+  const o = targets[sel];
+  const r = rate();
+  const from = targets[Math.max(0, sel - span)].t - 150 * r;
+  const to = Math.max(...targets.slice(sel, Math.min(targets.length, sel + span + 1)).map((t) => t.end)) + 150 * r;
+  const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
+  g.font = "12px sans-serif";
+  g.textBaseline = "middle";
+  rows.forEach((name, i) => {
+    g.fillStyle = css("--muted");
+    g.fillText(name, 4, i * rh + rh / 2);
+    g.fillStyle = css("--hover");
+    g.fillRect(lw, i * rh + 2, W - lw - 4, rh - 4);
+  });
+  // the selected note's hit windows: 50, 100, 300 from the outside in
+  const [w300, w100, w50] = windows();
+  [
+    [w50, "--hit-50"],
+    [w100, "--hit-100"],
+    [w300, "--hit-300"],
+  ].forEach(([w, colour]) => {
+    g.globalAlpha = 0.22;
+    g.fillStyle = css(colour as string);
+    g.fillRect(X(o.t - (w as number)), 0, X(o.t + (w as number)) - X(o.t - (w as number)), rows.length * rh);
+  });
+  g.globalAlpha = 1;
+  // notes: a line at the note's time, a bar for a slider's length
+  for (let i = Math.max(0, sel - span - 2); i <= Math.min(targets.length - 1, sel + span + 2); i++) {
+    const t = targets[i];
+    if (t.end < from || t.t > to) continue;
+    const n = noteOf.get(t.i);
+    g.fillStyle = i === sel ? css("--accent") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    if (t.end > t.t) {
+      g.globalAlpha = 0.45;
+      g.fillRect(X(t.t), rh / 2 - 3, X(t.end) - X(t.t), 6);
+      g.globalAlpha = 1;
+    }
+    g.fillRect(X(t.t) - 1.25, 3, 2.5, rh - 6);
+  }
+  // keys: a bar from the press to the release
+  for (const p of data!.presses) {
+    if (p[4] < from || p[0] > to) continue;
+    const row = p[3] === 1 ? 1 : 2;
+    const x0 = Math.max(lw, X(p[0]));
+    const x1 = Math.min(W - 4, X(p[4]));
+    g.fillStyle = css(KEY_VAR[p[3] as 1 | 2] ?? "--text");
+    g.globalAlpha = 0.55;
+    g.fillRect(x0, row * rh + 5, Math.max(1, x1 - x0), rh - 10);
+    g.globalAlpha = 1;
+    if (p[0] >= from) g.fillRect(X(p[0]) - 1, row * rh + 3, 2, rh - 6); // the moment it went down
+  }
+  // axis: real ms from the selected note
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  const realSpan = (to - from) / r;
+  const step = realSpan > 3000 ? 500 : realSpan > 1200 ? 200 : 100;
+  for (let ms = -Math.floor(((o.t - from) / r) / step) * step; o.t + ms * r <= to; ms += step) {
+    g.fillText(ms === 0 ? "0 ms" : `${ms > 0 ? "+" : ""}${ms}`, X(o.t + ms * r), rows.length * rh + 4);
+  }
+  g.textAlign = "left";
+}
+
+// ---- the tables ----------------------------------------------------------------
+
+function fmt(v: unknown): string {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString("en-US") : String(+v.toFixed(3));
+  return String(v);
+}
+
+function rowsTable(rows: [string, string][]): HTMLElement {
+  return el("table", { class: "pi-table" }, [el("tbody", {}, rows.map(([k, v]) => el("tr", {}, [el("td", { class: "k" }, [k]), el("td", { class: "v" }, [v])])))]);
+}
+
+function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string][] {
+  if (!n) return [["Result", "not judged"]];
+  if (!n.reached) return [["Result", "not reached (the play ended before this note)"]];
+  const out: [string, string][] = [];
+  out.push(["Result", n.judgement === 0 ? "miss" : String(n.judgement)]);
+  if (n.hit_err_ms !== null) out.push(["Timing", n.hit_err_ms === 0 ? "exactly on time" : `${Math.abs(n.hit_err_ms)} ms ${n.hit_err_ms > 0 ? "late" : "early"}`]);
+  if (n.key !== null) out.push(["Pressed with", `key ${n.key}`]);
+  if (n.off_dist !== null) out.push(["Press landed", `${Math.round(n.off_dist * 100)}% of the way from the centre to the edge`]);
+  if (n.off_along !== null) out.push(["… along the approach", `${fmt(n.off_along)} radii (+ is past the note)`]);
+  if (n.off_side !== null) out.push(["… to the side", `${fmt(n.off_side)} radii`]);
+  if (n.judgement === 0) {
+    out.push(["Why it was missed", n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : "—"]);
+    if (n.press_err_ms !== null) out.push(["Nearest press", `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}`]);
+    if (n.press_dist !== null) out.push(["… landed", `${fmt(n.press_dist)} radii from the centre (1 is the edge)`]);
+  }
+  if (n.wrong_note) out.push(["Notelock", "a press meant for this note went to another"]);
+  if ((n.extra_presses ?? 0) > 0) out.push(["Extra presses", `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)`]);
+  if (o.kind === "slider") {
+    out.push(["Slider break", n.slider_break ? (n.sb_cause === "k" ? "yes, the key was let go" : n.sb_cause === "a" ? "yes, the cursor left the ball" : "yes") : "no"]);
+    if ((n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
+    out.push(["Slider end", n.tail_dropped ? "dropped" : "held"]);
+  }
+  return out;
+}
+
+function drawNotePanel() {
+  const o = targets[sel];
+  const n = noteOf.get(o.i);
+  q("#pi-note-head").textContent = `Note ${sel + 1} of ${targets.length} · ${o.kind} · ${clockAt(o.t)}`;
+  q("#pi-note").replaceChildren(rowsTable(noteRows(o, n)));
+  const facts = data!.facts.find((f) => f.note_idx === o.i) ?? {};
+  q("#pi-facts").replaceChildren(rowsTable(Object.entries(facts).map(([k, v]) => [k, fmt(v)] as [string, string])));
+  root.querySelectorAll<HTMLElement>("#pi-mistakes tr").forEach((tr) => tr.classList.toggle("current", Number(tr.dataset.at) === sel));
+}
+
+function drawAll() {
+  if (!data || !targets.length) return;
+  drawTimeline();
+  drawPlayfield();
+  drawKeys();
+  drawNotePanel();
+}
+
+function select(i: number) {
+  sel = Math.max(0, Math.min(targets.length - 1, i));
+  drawAll();
+}
+
+function stepMistake(direction: 1 | -1) {
+  const next = direction > 0 ? mistakes.find((m) => m > sel) : [...mistakes].reverse().find((m) => m < sel);
+  if (next !== undefined) select(next);
+}
+
+// ---- building the screen -------------------------------------------------------
+
+function summary(): HTMLElement {
+  const h = data!.header as Record<string, unknown>;
+  const p = play!;
+  const lazer = hits(p);
+  const num = (k: string) => (typeof h[k] === "number" ? (h[k] as number) : null);
+  const cards: [string, (Node | string)[]][] = [
+    ["Grade", [grade(p) || "—"]],
+    ["Accuracy", [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`]],
+    ["Combo", [p.max_combo === null ? "—" : `${p.max_combo}x`]],
+    [
+      "300 / 100 / 50 / miss",
+      [el("span", { class: "h300" }, [String(lazer.great)]), " / ", el("span", { class: "h100" }, [String(lazer.ok)]), " / ", el("span", { class: "h50" }, [String(lazer.meh)]), " / ", el("span", { class: "sb-miss" }, [String(lazer.miss)])],
+    ],
+    ["UR", [num("unstable_rate")?.toFixed(1) ?? "—"]],
+    ["Average timing", [num("offset_ms") === null ? "—" : `${Math.abs(num("offset_ms")!).toFixed(1)} ms ${num("offset_ms")! > 0 ? "late" : "early"}`]],
+    ["Hits that were early", [num("share_early") === null ? "—" : `${Math.round(num("share_early")! * 100)}%`]],
+    ["Press distance", [num("press_dist_mean_radii") === null ? "—" : `${Math.round(num("press_dist_mean_radii")! * 100)}% to the edge`]],
+    ["Slider breaks", [fmt(h.slider_breaks)]],
+    ["Slider ends dropped", [fmt(h.tails_dropped)]],
+    ["Slider ticks missed", [fmt(h.ticks_missed)]],
+    ["Notelocks", [fmt(h.notelocks)]],
+    ["Extra presses", [fmt(h.extra_presses)]],
+    ["Notes reached", [`${fmt(h.notes_reached)} of ${fmt(h.notes)}`]],
+    ["Speed", [`${fmt(h.rate)}x`]],
+  ];
+  return el("div", { class: "pi-cards" }, cards.map(([k, v]) => el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [k]), el("strong", {}, v)])));
+}
+
+function build() {
+  const p = play!;
+  const when = new Date(p.date * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  const mods = modList(p).join(" ");
+  const head = el("div", { class: "pi-head" }, [el("h1", {}, ["Play inspector"]), el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), ` · ${when}${mods ? ` · ${mods}` : ""}`])]);
+  if (!data!.header.judged || !targets.length) {
+    const why = (data!.header.reasons ?? []).join(", ") || "no reason given";
+    root.replaceChildren(head, el("p", { class: "empty" }, [`This play can't be judged note by note (${why}).${data!.header.error ? ` ${data!.header.error}` : ""}`]));
+    return;
+  }
+  const button = (label: string, act: () => void) => {
+    const b = el("button", { type: "button", class: "set-button", textContent: label });
+    b.addEventListener("click", act);
+    return b;
+  };
+  const spanBox = el("input", { type: "number", min: "1", max: "12", value: String(span), id: "pi-span" });
+  spanBox.setAttribute("aria-label", "How many notes to show either side");
+  spanBox.addEventListener("change", () => {
+    span = Math.max(1, Math.min(12, Number(spanBox.value) || 3));
+    drawAll();
+  });
+  const list = el("table", { class: "pi-table", id: "pi-mistakes" }, [
+    el("tbody", {}, mistakes.map((m) => {
+      const o = targets[m];
+      const tr = el("tr", { tabIndex: 0 }, [el("td", { class: "k" }, [clockAt(o.t)]), el("td", {}, [mistakeText(noteOf.get(o.i)!)])]);
+      tr.dataset.at = String(m);
+      tr.addEventListener("click", () => select(m));
+      tr.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") select(m);
+      });
+      return tr;
+    })),
+  ]);
+  root.replaceChildren(
+    head,
+    summary(),
+    el("section", { class: "ci-sub" }, [
+      el("h2", {}, ["The whole play"]),
+      el("canvas", { id: "pi-tl" }),
+      el("p", { class: "hint" }, [
+        "One mark per note. Result: blue 300, green 100, orange 50, red miss. Early / late: a bar up is late, down is early. Sliders: red a break, orange a missed tick, white a dropped end. Click anywhere to go to that note.",
+      ]),
+    ]),
+    el("section", { class: "ci-sub" }, [
+      el("div", { class: "pi-nav" }, [
+        el("strong", { id: "pi-note-head" }),
+        el("span", { class: "pi-buttons" }, [
+          button("← Mistake", () => stepMistake(-1)),
+          button("← Note", () => select(sel - 1)),
+          button("Note →", () => select(sel + 1)),
+          button("Mistake →", () => stepMistake(1)),
+          el("label", { class: "hint" }, ["Show ± ", spanBox, " notes"]),
+        ]),
+      ]),
+      el("div", { class: "pi-grid" }, [
+        el("div", {}, [
+          el("canvas", { id: "pi-pf" }),
+          el("p", { class: "hint" }, [
+            "The orange-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The line is the cursor's path up to and just past the note, and the small ring on it is where the cursor was at the note's exact time. Dots are key presses (blue key 1, orange key 2); the larger dot joined to the note is the press that was judged for it.",
+          ]),
+          el("canvas", { id: "pi-keys" }),
+          el("p", { class: "hint" }, [
+            "Keys held around the selected note, in real milliseconds from it. The shaded bands are its 300, 100 and 50 windows.",
+          ]),
+        ]),
+        el("div", {}, [
+          el("h2", {}, ["What happened on this note"]),
+          el("div", { id: "pi-note" }),
+          el("h2", {}, [`Mistakes (${mistakes.length})`]),
+          el("div", { class: "pi-scroll" }, [list]),
+          el("details", {}, [el("summary", { class: "hint" }, ["Every map-side value of this note"]), el("div", { id: "pi-facts" })]),
+        ]),
+      ]),
+      el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes."]),
+    ]),
+  );
+  drawAll();
+}
+
+/** Open a play in the inspector. */
+export async function inspect(p: Play) {
+  const run = ++loading;
+  play = p;
+  data = null;
+  root.replaceChildren(el("h1", {}, ["Play inspector"]), el("p", { class: "empty" }, [`Reading ${mapName(p)}…`]));
+  try {
+    const got = await inspectPlay(p.replay_hash);
+    if (run !== loading) return; // another play was opened meanwhile
+    data = got;
+    targets = got.objects.filter((o) => o.kind === "circle" || o.kind === "slider");
+    noteOf = new Map(got.notes.map((n) => [n.note_idx, n]));
+    mistakes = targets.map((o, i) => (isMistake(noteOf.get(o.i)) ? i : -1)).filter((i) => i >= 0);
+    sel = mistakes[0] ?? 0;
+    build();
+  } catch (err) {
+    if (run !== loading) return;
+    root.replaceChildren(el("h1", {}, ["Play inspector"]), el("p", { class: "empty" }, [`This play can't be opened: ${err}`]));
+  }
+}
+
+export function initInspector(panel: HTMLElement) {
+  root = panel;
+  root.replaceChildren(el("h1", {}, ["Play inspector"]), el("p", { class: "empty" }, ["Click a play in Plays to open it here."]));
+  window.addEventListener("resize", () => {
+    if (!root.hidden) drawAll();
+  });
+  document.addEventListener("oops:text-size", () => {
+    if (!root.hidden) drawAll();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (root.hidden || !data || e.ctrlKey || e.altKey || e.metaKey) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const dir = e.key === "ArrowRight" ? 1 : -1;
+    if (e.shiftKey) stepMistake(dir);
+    else select(sel + dir);
+  });
+}

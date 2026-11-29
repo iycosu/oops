@@ -929,3 +929,126 @@ td.none {
 .sb-judge[hidden] {
   display: none;
 }
+
+/* ---- Play inspector ---- */
+.pi-title {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.pi-title strong {
+  color: var(--text);
+}
+
+.pi-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pi-card {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.pi-k {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+#inspector canvas {
+  display: block;
+  width: 100%;
+}
+
+#pi-tl {
+  cursor: crosshair;
+}
+
+#pi-pf {
+  background: var(--bg);
+  border-radius: 6px;
+}
+
+#pi-keys {
+  margin-top: 10px;
+}
+
+.pi-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.pi-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#pi-span {
+  width: 52px;
+}
+
+.pi-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+}
+
+@media (max-width: 1000px) {
+  .pi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pi-table {
+  width: 100%;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.pi-table td {
+  padding: 3px 6px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+.pi-table td.k {
+  width: 42%;
+  color: var(--muted);
+}
+
+.pi-table td.v {
+  text-align: right;
+}
+
+.pi-scroll {
+  max-height: 260px;
+  margin-bottom: 12px;
+  overflow: auto;
+}
+
+#pi-mistakes tr {
+  cursor: pointer;
+}
+
+#pi-mistakes tr:hover td,
+#pi-mistakes tr.current td {
+  background: var(--hover);
+}
+
+#pi-mistakes tr.current td {
+  box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
+}

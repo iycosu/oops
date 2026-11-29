@@ -178,6 +178,31 @@ async fn play_judge(app: tauri::AppHandle, replay_hash: String) -> Result<Value,
     scoring_core(&app)?.judge(&replay, &map, false)
 }
 
+/// Everything the Play inspector shows for one play: the judged notes, the
+/// map's objects, the cursor and every key press. Reads the app's own copy of
+/// the replay and beatmap, or lazer's if the app hasn't copied them yet.
+#[tauri::command]
+async fn play_inspect(app: tauri::AppHandle, replay_hash: String) -> Result<Value, String> {
+    if replay_hash.is_empty() || !replay_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("that is not a play".to_string());
+    }
+    let map_hash = oops_db::play_map(&open_db(&app)?, &replay_hash)?
+        .ok_or("the app has no such play")?
+        .ok_or("this play's beatmap is not known, so it can't be judged")?;
+    let archive = store::data_dir(&app)?.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let find = |hash: &str, what: &str| {
+        let rel = oops_lazer_reader::store_path(hash);
+        [archive.join(&rel), osu.join(&rel)]
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or(format!("the {what} file is no longer on this PC, so the play can't be judged"))
+    };
+    let replay = find(&replay_hash, "replay")?;
+    let map = find(&map_hash, "beatmap")?;
+    scoring_core(&app)?.inspect(&replay, &map)
+}
+
 /// How many of the chosen player's plays haven't been judged yet.
 #[tauri::command]
 async fn judge_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
@@ -223,6 +248,7 @@ pub fn run() {
             open_link,
             core_check,
             play_judge,
+            play_inspect,
             judge_waiting,
             judge_step,
             plays_sync,

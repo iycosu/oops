@@ -99,6 +99,18 @@ impl Core {
         }
         self.run(&args)
     }
+
+    /// Everything the Play inspector shows for one play: the judged notes,
+    /// the map's objects and measurements, the cursor and every key press.
+    pub fn inspect(&self, replay: &Path, map: &Path) -> Result<Value, String> {
+        self.run(&[
+            "inspect".into(),
+            "--replay".into(),
+            replay.into(),
+            "--map".into(),
+            map.into(),
+        ])
+    }
 }
 
 /// On Windows, don't flash a console window each time the core runs, and
@@ -312,5 +324,17 @@ mod tests {
         assert_eq!(h["replay_sha256"], p["replay_hash"]);
         assert!(h["unstable_rate"].as_f64().unwrap() > 20.0);
         assert!(out.get("notes").is_none());
+        // the inspector's view of the same play
+        let full = core()
+            .inspect(
+                &data.join(p["replay_file"].as_str().unwrap()),
+                &data.join(p["map_file"].as_str().unwrap()),
+            )
+            .unwrap();
+        assert_eq!(full["header"]["replay_sha256"], p["replay_hash"]);
+        assert!(full["frames"].as_array().unwrap().len() > 1000);
+        // facts cover every object (spinners too); notes cover circles and sliders
+        assert!(full["notes"].as_array().unwrap().len() <= full["facts"].as_array().unwrap().len());
+        assert_eq!(full["objects"].as_array().unwrap().len(), full["facts"].as_array().unwrap().len());
     }
 }

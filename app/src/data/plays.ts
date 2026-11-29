@@ -259,6 +259,68 @@ export async function judgePlay(replayHash: string): Promise<PlayStats> {
   return stats;
 }
 
+// ---- the Play inspector's data ------------------------------------------------
+
+/** One object of the map, for drawing. Times are the map's own ms; positions osu! pixels. */
+export interface InspectObject {
+  i: number;
+  kind: "circle" | "slider" | "spinner" | string;
+  t: number;
+  end: number;
+  x: number;
+  y: number;
+  slides?: number;
+  path?: [number, number][];
+  ticks?: [number, [number, number], string][];
+  tail_t?: number;
+}
+
+/** What happened on one note in the play (the scoring core's per-note record). */
+export interface InspectNote {
+  note_idx: number;
+  reached: number;
+  judgement: number | null;
+  hit_err_ms: number | null;
+  off_dist: number | null;
+  off_along: number | null;
+  off_side: number | null;
+  key: number | null;
+  miss_type: string | null;
+  wrong_note: number | null;
+  press_err_ms: number | null;
+  press_dist: number | null;
+  extra_presses: number | null;
+  extra_double: number | null;
+  extra_stray: number | null;
+  slider_break: number | null;
+  sb_cause: string | null;
+  ticks: number | null;
+  ticks_missed: number | null;
+  tail_dropped: number | null;
+}
+
+export interface Inspect {
+  header: PlayStats & Record<string, unknown>;
+  map: { rate: number; radius_px: number; od_eff: number; ar_eff: number; cs_eff: number; preempt_ms: number; hard_rock: boolean } | null;
+  objects: InspectObject[];
+  notes: InspectNote[];
+  /** the map-side measurements of every object, by name */
+  facts: Record<string, number | string | null>[];
+  /** the cursor: [time, x, y, keys] */
+  frames: [number, number, number, number][];
+  /** every key press: [time, x, y, key (1 or 2), time released] */
+  presses: [number, number, number, number, number][];
+}
+
+/** Everything the Play inspector shows for one play. Takes up to a second or two. */
+export async function inspectPlay(replayHash: string): Promise<Inspect> {
+  if (isTauri()) return invoke<Inspect>("play_inspect", { replayHash });
+  // Working on the screens in a plain browser: a sample file, if one was put beside the page.
+  const res = await fetch("/demo-inspect.json");
+  if (!res.ok) throw new Error("The Play inspector needs the desktop app.");
+  return (await res.json()) as Inspect;
+}
+
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** A play's judged numbers as short phrases, in reading order. */

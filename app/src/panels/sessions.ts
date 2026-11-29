@@ -1,4 +1,5 @@
-// The Sessions tab: every play of the chosen player, by session or as one list.
+// The Plays tab: every play of the chosen player, as one list or by session.
+// Clicking a play opens it in the Play inspector.
 
 import type { Player } from "../data/player";
 import {
@@ -8,7 +9,6 @@ import {
   failed,
   grade,
   hits,
-  judgePlay,
   judgeStep,
   judgeWaiting,
   keepFiles,
@@ -19,7 +19,6 @@ import {
   modList,
   sessions,
   speed,
-  statsPhrases,
   storedStats,
   syncPlays,
 } from "../data/plays";
@@ -40,7 +39,7 @@ const JUDGE_WITHOUT_ASKING = 40; // up to this many waiting plays are judged wit
 let root: HTMLElement;
 let plays: Play[] = [];
 let grouped: Session[] = [];
-let view: View = "sessions";
+let view: View = "all";
 let picked = 0; // which session is open
 let sortKey: SortKey = "date";
 let sortDown = true;
@@ -50,7 +49,7 @@ let syncing = false;
 let keepRun = 0; // bumped to stop an older file-copying loop
 let seenStamp: string | null = null; // osu!lazer's database as of the last read
 let watching = false;
-let chosen: string | null = null; // the play whose judged numbers are showing
+let chosen: string | null = null; // the play last opened in the inspector
 let judgeRun = 0; // bumped to stop an older judging loop
 let judging = false;
 
@@ -168,7 +167,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     chosen = p.replay_hash;
     root.querySelectorAll(".sb-row.chosen").forEach((r) => r.classList.remove("chosen"));
     row.classList.add("chosen");
-    showStats(p);
+    root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: p }));
   };
   row.addEventListener("click", choose);
   row.addEventListener("keydown", (e) => {
@@ -189,21 +188,6 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   return row;
 }
 
-/** Judge the chosen play and show its numbers under the heading. */
-async function showStats(p: Play) {
-  const box = q("#sb-stats");
-  const title = el("strong", {}, [mapName(p)]);
-  box.hidden = false;
-  box.replaceChildren(title, " Judging…");
-  try {
-    const stats = storedStats(p) ?? (await judgePlay(p.replay_hash));
-    if (chosen !== p.replay_hash) return; // another play was clicked meanwhile
-    box.replaceChildren(title, el("span", {}, [` ${clock(p.date)} · ${statsPhrases(stats).join(" · ")}`]));
-  } catch (err) {
-    if (chosen !== p.replay_hash) return;
-    box.replaceChildren(title, el("span", {}, [` ${err}`]));
-  }
-}
 
 function table(list: Play[], withDay: boolean): HTMLElement {
   const head = el("tr");
@@ -489,12 +473,12 @@ export async function refreshPlays() {
 export function initSessions(panel: HTMLElement) {
   root = panel;
   const seg = el("div", { class: "ci-seg" }, [
-    el("button", { type: "button", textContent: "By session" }),
     el("button", { type: "button", textContent: "All plays" }),
+    el("button", { type: "button", textContent: "By session" }),
   ]);
   seg.setAttribute("role", "group");
   seg.setAttribute("aria-label", "How plays are listed");
-  (["sessions", "all"] as View[]).forEach((v, i) => {
+  (["all", "sessions"] as View[]).forEach((v, i) => {
     const b = seg.children[i] as HTMLButtonElement;
     b.dataset.view = v;
     b.addEventListener("click", () => {
@@ -516,26 +500,22 @@ export function initSessions(panel: HTMLElement) {
   statusLine.setAttribute("role", "status");
   const judgeLine = el("div", { class: "sb-judge", id: "sb-judge", hidden: true });
   judgeLine.setAttribute("role", "status");
-  const statsLine = el("p", { class: "sb-stats", id: "sb-stats", hidden: true });
-  statsLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Sessions"]), seg, searchBox, refresh]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, searchBox, refresh]),
     statusLine,
     judgeLine,
-    statsLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. UR comes from judging each replay; BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to see its timing and slider numbers.",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. UR comes from judging each replay; BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector.",
     ]),
   );
-  sortDown = false; // inside a session, plays read in the order they were made
+  sortDown = true; // the list of all plays starts newest first
   paint();
   document.addEventListener("oops:player-changed", () => {
     judgeRun++; // judging belongs to the player it was started for
     judging = false;
     judgeBar("");
     chosen = null;
-    q("#sb-stats").hidden = true;
     refreshPlays();
   });
   watchLazer();
