@@ -3,6 +3,8 @@ import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
 import { initSettings } from "./panels/settings";
 import { initSessions } from "./panels/sessions";
+import { initInspector, inspect } from "./panels/inspector";
+import type { Play } from "./data/plays";
 import { initPlayer, playerLabel } from "./panels/player";
 import {
   DEFAULT_TEXT_SIZE,
@@ -66,6 +68,13 @@ window.addEventListener("DOMContentLoaded", () => {
   if (checkin) initCheckin(checkin);
   const sessionsPanel = document.querySelector<HTMLElement>("#sessions");
   if (sessionsPanel) initSessions(sessionsPanel); // loads plays once the player is known
+  const inspectorPanel = document.querySelector<HTMLElement>("#inspector");
+  if (inspectorPanel) initInspector(inspectorPanel);
+  // Clicking a play in Plays opens it in the Play inspector.
+  document.addEventListener("oops:inspect-play", (e) => {
+    showTab("inspector");
+    inspect((e as CustomEvent<Play>).detail);
+  });
   const settings = document.querySelector<HTMLElement>("#settings");
   if (settings) initSettings(settings);
   openFirstScreen();

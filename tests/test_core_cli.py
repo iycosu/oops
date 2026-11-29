@@ -74,3 +74,28 @@ def test_many_plays_in_one_go(tmp_path):
     for r in out["results"][:1] + out["results"][2:]:
         assert r["header"]["judged"] is True and r["header"]["replay_sha256"] == r["id"]
         assert "notes" not in r
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_the_inspector_gets_the_cursor_the_keys_and_the_map():
+    data = Path(DATA)
+    for p in [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()][:4]:
+        code, out = call("inspect", "--replay", str(data / p["replay_file"]), "--map", str(data / p["map_file"]))
+        assert code == 0 and out["ok"], p["label"]
+        rate, radius = out["map"]["rate"], out["map"]["radius_px"]
+        objects = {o["i"]: o for o in out["objects"]}
+        assert len(out["facts"]) == len(objects) >= len(out["notes"])
+        assert all(o["path"][0] == [o["x"], o["y"]] or abs(o["path"][0][0] - o["x"]) < 0.2 for o in objects.values() if o["kind"] == "slider")
+        # every hit note has a key press at its time plus its hit error, inside the circle
+        presses = out["presses"]
+        hit = [n for n in out["notes"] if n["hit_err_ms"] is not None]
+        assert len(hit) > 100
+        found = 0
+        for n in hit:
+            o = objects[n["note_idx"]]
+            t = o["t"] + n["hit_err_ms"] * rate
+            near = [q for q in presses if abs(q[0] - t) <= 3]
+            if any(((q[1] - o["x"]) ** 2 + (q[2] - o["y"]) ** 2) ** 0.5 <= radius + 1 for q in near):
+                found += 1
+        assert found >= 0.98 * len(hit), (p["label"], found, len(hit))
+        assert all(q[4] >= q[0] and q[3] in (1, 2) for q in presses)

@@ -3,6 +3,7 @@
     oops-core version
     oops-core judge --replay <file> --map <file> [--notes]
     oops-core judge-many --list <file>
+    oops-core inspect --replay <file> --map <file>
 
 It prints one line of JSON and exits. `{"ok": true, ...}` on success;
 `{"ok": false, "error": "..."}` with exit code 1 when the command itself
@@ -44,6 +45,9 @@ def run(argv):
     j.add_argument("--notes", action="store_true", help="include the per-note records")
     m = sub.add_parser("judge-many", help="judge several plays in one go; headers only")
     m.add_argument("--list", required=True, help='a JSON file: [{"id": ..., "replay": <file>, "map": <file>}, ...]')
+    i = sub.add_parser("inspect", help="everything the Play inspector shows for one play")
+    i.add_argument("--replay", required=True)
+    i.add_argument("--map", required=True)
     args = parser.parse_args(argv)
 
     import judge
@@ -60,6 +64,11 @@ def run(argv):
             except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
                 results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
         return {"ok": True, "format_version": judge.FORMAT_VERSION, "results": results}
+
+    if args.command == "inspect":
+        import inspect_play  # noqa: F401 - kept under its own name: `inspect` is a standard library module
+
+        return {"ok": True, "format_version": judge.FORMAT_VERSION, **inspect_play.inspect_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes())}
 
     result = judge.judge_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes())
     out = {"ok": True, "format_version": result["format_version"], "header": result["header"]}
