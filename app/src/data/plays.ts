@@ -161,6 +161,53 @@ export function sessions(plays: Play[]): Session[] {
   return out.reverse();
 }
 
+/** A session is "in progress" while its last play is no older than the gap that would start a new one. */
+export function sessionInProgress(session: Session | undefined, nowSeconds: number): boolean {
+  return !!session && nowSeconds - session.end <= SESSION_GAP_SECONDS;
+}
+
+/** The numbers of one session (or any list of plays), from what is stored for each play. */
+export interface SessionSummary {
+  plays: number;
+  passed: number;
+  failed: number;
+  /** seconds from the first play's end to the last play's end */
+  span: number;
+  /** means over the plays that have the number; null when none do */
+  accuracy: number | null;
+  ur: number | null;
+  misses: number;
+  /** from judging; counted over the plays judged so far */
+  judged: number;
+  slider_breaks: number;
+  tails_dropped: number;
+  notelocks: number;
+  extra_presses: number;
+}
+
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+export function summarise(list: Play[]): SessionSummary {
+  const stats = list.map(storedStats).filter((s): s is PlayStats => !!s && s.judged);
+  const sum = (pick: (s: PlayStats) => number | null | undefined) => stats.reduce((a, s) => a + (pick(s) ?? 0), 0);
+  const dates = list.map((p) => p.date);
+  const failedCount = list.filter(failed).length;
+  return {
+    plays: list.length,
+    passed: list.length - failedCount,
+    failed: failedCount,
+    span: list.length ? Math.max(...dates) - Math.min(...dates) : 0,
+    accuracy: mean(list.map((p) => p.accuracy).filter((a): a is number => typeof a === "number")),
+    ur: mean(stats.map((s) => s.unstable_rate).filter((u): u is number => typeof u === "number")),
+    misses: list.reduce((a, p) => a + hits(p).miss, 0),
+    judged: stats.length,
+    slider_breaks: sum((s) => s.slider_breaks),
+    tails_dropped: sum((s) => s.tails_dropped),
+    notelocks: sum((s) => s.notelocks),
+    extra_presses: sum((s) => s.extra_presses),
+  };
+}
+
 // ---- reading and syncing ---------------------------------------------------
 
 /** Bring the app's record up to date with osu!lazer. */

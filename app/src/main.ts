@@ -2,6 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
 import { initSettings } from "./panels/settings";
+import { initSession } from "./panels/session";
 import { initSessions } from "./panels/sessions";
 import { initInspector, inspect } from "./panels/inspector";
 import type { Play } from "./data/plays";
@@ -37,6 +38,8 @@ function showTab(name: string) {
   document.querySelectorAll<HTMLElement>("[data-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.panel !== name;
   });
+  // Screens that draw charts redraw when they come into view (a hidden screen has no size).
+  document.dispatchEvent(new CustomEvent("oops:tab-shown", { detail: name }));
 }
 
 async function showVersion() {
@@ -66,6 +69,8 @@ window.addEventListener("DOMContentLoaded", () => {
   showVersion();
   const checkin = document.querySelector<HTMLElement>("#checkin");
   if (checkin) initCheckin(checkin);
+  const sessionPanel = document.querySelector<HTMLElement>("#session");
+  if (sessionPanel) initSession(sessionPanel);
   const sessionsPanel = document.querySelector<HTMLElement>("#sessions");
   if (sessionsPanel) initSessions(sessionsPanel); // loads plays once the player is known
   const inspectorPanel = document.querySelector<HTMLElement>("#inspector");

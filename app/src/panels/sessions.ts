@@ -301,6 +301,7 @@ async function keepAllFiles(player: Player, waiting: number) {
   }
   if (run === keepRun) {
     plays = await listPlays(player);
+    announce();
     regroup();
     paint();
     summarise();
@@ -365,6 +366,7 @@ async function judgeAll(player: Player, waiting: number) {
       if (sinceShown >= 150 && run === judgeRun) {
         sinceShown = 0;
         plays = await listPlays(player); // let the numbers appear as they come
+        announce();
         regroup();
         paint();
       }
@@ -381,6 +383,7 @@ async function judgeAll(player: Player, waiting: number) {
   judging = false;
   judgeBar("");
   plays = await listPlays(player);
+    announce();
   regroup();
   paint();
 }
@@ -424,6 +427,11 @@ function watchLazer() {
   }, WATCH_MS);
 }
 
+/** Tell the other screens that the list of plays was read again. */
+function announce() {
+  document.dispatchEvent(new CustomEvent("oops:plays-updated"));
+}
+
 /** Every play the app has for the chosen player, newest first (as last read). */
 export function allPlays(): Play[] {
   return plays;
@@ -434,6 +442,7 @@ export async function refreshPlays() {
   const player = currentPlayer();
   if (!player) {
     plays = [];
+    announce();
     grouped = [];
     paint();
     status("Choose a player first.");
@@ -452,6 +461,7 @@ export async function refreshPlays() {
     waiting = result.to_archive;
     const before = fingerprint(plays);
     plays = await listPlays(player);
+    announce();
     regroup();
     // Redraw only if something changed, so a quiet check never moves the list under the player.
     if (fingerprint(plays) !== before || !q("#sb-body").hasChildNodes() || !plays.length) paint();
@@ -461,6 +471,7 @@ export async function refreshPlays() {
     // osu!lazer couldn't be read: still show what the app already has
     try {
       plays = await listPlays(player);
+    announce();
       regroup();
       paint();
     } catch {

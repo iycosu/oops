@@ -5,7 +5,7 @@
 // value of that note), filled with what happened in this play.
 
 import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList, storedStats } from "../data/plays";
-import { currentTextSize } from "../data/settings";
+import { css, fit, zoom } from "../draw";
 import { allPlays } from "./sessions";
 
 let root: HTMLElement;
@@ -33,7 +33,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 const maybe = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const pad = (n: number) => String(n).padStart(2, "0");
 const rate = () => data?.map?.rate ?? 1;
 
@@ -80,25 +79,6 @@ function mistakeText(n: InspectNote): string {
 
 // ---- drawing helpers ---------------------------------------------------------
 
-/** The app's text size as a factor (1.4 at 140%). The whole window is scaled by it. */
-const zoom = () => currentTextSize() / 100;
-
-/**
- * Size a canvas for drawing. Drawing is done in the page's own units; the
- * canvas holds enough pixels for the screen and the text size, so it stays
- * sharp when the window is zoomed.
- */
-function fit(canvas: HTMLCanvasElement, height: number): { g: CanvasRenderingContext2D; W: number; H: number } {
-  const dpr = (window.devicePixelRatio || 1) * zoom();
-  const W = canvas.clientWidth || 600;
-  canvas.style.height = `${height}px`;
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(height * dpr);
-  const g = canvas.getContext("2d")!;
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, W, height);
-  return { g, W, H: height };
-}
 
 /** Where the cursor was at time t (between two recorded frames). */
 function cursorAt(t: number): [number, number] | null {
@@ -789,6 +769,9 @@ export function initInspector(panel: HTMLElement) {
     if (!root.hidden) drawAll();
   });
   document.addEventListener("oops:text-size", () => {
+    if (!root.hidden) drawAll();
+  });
+  document.addEventListener("oops:tab-shown", () => {
     if (!root.hidden) drawAll();
   });
   window.addEventListener("keydown", (e) => {
