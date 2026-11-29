@@ -2265,6 +2265,7 @@ version = "0.1.0"
 dependencies = [
  "oops-db",
  "oops-lazer-reader",
+ "oops-links",
  "oops-store",
  "serde",
  "serde_json",
@@ -2287,6 +2288,10 @@ version = "0.1.0"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "oops-links"
+version = "0.1.0"
 
 [[package]]
 name = "oops-store"

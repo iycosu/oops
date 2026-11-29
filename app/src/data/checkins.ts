@@ -39,6 +39,11 @@ export function bodyBand(score: number): "green" | "yellow" | "orange" | "red" {
   return score >= 9 ? "red" : score >= 7 ? "orange" : score >= 5 ? "yellow" : "green";
 }
 
+/** How a general score is coloured: 3 and below red, 7 and up green, between neither. */
+export function generalBand(score: number): "red" | "green" | null {
+  return score <= 3 ? "red" : score >= 7 ? "green" : null;
+}
+
 export const SENSATIONS = ["ache", "stiffness", "burning", "tightness", "tingling", "numbness"] as const;
 
 /** Sensations that are not ordinary soreness. */
