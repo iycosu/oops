@@ -27,7 +27,7 @@ import { beatmapInGame, openLink } from "../data/links";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
-type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "ur" | "offset" | "bpm" | "length";
+type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "ur" | "bpm" | "length";
 
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
@@ -109,7 +109,6 @@ const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: "combo", label: "Combo", numeric: true },
   { key: "miss", label: "300 / 100 / 50 / miss", numeric: true },
   { key: "ur", label: "UR", numeric: true },
-  { key: "offset", label: "Early / late", numeric: true },
   { key: "bpm", label: "BPM", numeric: true },
   { key: "length", label: "Length", numeric: true },
 ];
@@ -124,7 +123,6 @@ function sortValue(p: Play, key: SortKey): number | string {
     case "combo": return p.max_combo ?? -1;
     case "miss": return hits(p).miss;
     case "ur": return storedStats(p)?.unstable_rate ?? -1;
-    case "offset": return storedStats(p)?.offset_ms ?? -999;
     case "bpm": return bpm(p) ?? -1;
     case "length": return mapLength(p) ?? -1;
   }
@@ -136,13 +134,6 @@ function sorted(list: Play[]): Play[] {
     const [x, y] = [sortValue(a, sortKey), sortValue(b, sortKey)];
     return x < y ? -dir : x > y ? dir : b.date - a.date;
   });
-}
-
-/** Average hit error as "2.4 late" / "3.0 early" (ms). */
-function offsetText(ms: number | null | undefined): string {
-  if (typeof ms !== "number") return "";
-  if (Math.abs(ms) < 0.05) return "0.0";
-  return `${Math.abs(ms).toFixed(1)} ${ms > 0 ? "late" : "early"}`;
 }
 
 /** One hit count in its colour: 300 blue, 100 green, 50 orange, miss red. A zero stays plain. */
@@ -192,7 +183,6 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
     el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
     el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
-    el("td", { class: "n" }, [offsetText(st?.offset_ms)]),
     el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     el("td", { class: "n" }, [lengthText(p)]),
   ]);
@@ -365,7 +355,7 @@ async function offerJudging(player: Player) {
   if (waiting <= JUDGE_WITHOUT_ASKING) return void judgeAll(player, waiting);
   const minutes = Math.max(1, Math.round((waiting * 0.15) / 60));
   judgeBar(
-    `${num(waiting)} plays haven't been judged yet (UR, early / late, slider breaks). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
+    `${num(waiting)} plays haven't been judged yet (UR, slider breaks and more). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
     { label: "Judge them now", act: () => judgeAll(player, waiting) },
   );
 }
@@ -535,7 +525,7 @@ export function initSessions(panel: HTMLElement) {
     statsLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. UR and early / late (in ms) come from judging each replay; BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to see its timing and slider numbers.",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. UR comes from judging each replay; BPM and length include DT and HT. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to see its timing and slider numbers.",
     ]),
   );
   sortDown = false; // inside a session, plays read in the order they were made
