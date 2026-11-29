@@ -1263,3 +1263,27 @@ td.none {
 .term:focus-visible {
   color: var(--accent);
 }
+
+/* ---- play inspector: timing of every hit ---- */
+
+#pi-hist {
+  width: 100%;
+}
+
+.pi-hist-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  justify-content: space-between;
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.pi-hist-line strong {
+  color: var(--text);
+}
+
+.pi-nav h2 {
+  margin: 0;
+}
