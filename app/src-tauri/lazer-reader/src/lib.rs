@@ -97,6 +97,10 @@ pub struct Score {
     pub beatmap_id: Option<i64>,
     pub difficulty_name: Option<String>,
     pub map_md5: Option<String>,
+    /// The map's status on the osu! website as lazer last knew it, as lazer's
+    /// own number: -4 edited locally, -3 none, -2 graveyard, -1 WIP,
+    /// 0 pending, 1 ranked, 2 approved, 3 qualified, 4 loved.
+    pub map_status: Option<i64>,
     pub bpm: Option<f64>,
     pub length_ms: Option<f64>,
     pub artist: Option<String>,
@@ -391,6 +395,7 @@ pub fn scores(
                 beatmap_id: None,
                 difficulty_name: None,
                 map_md5: None,
+                map_status: None,
                 bpm: None,
                 length_ms: None,
                 artist: None,
@@ -411,6 +416,9 @@ pub fn scores(
                 s.beatmap_id = Some(t.beatmap.int(m, "OnlineID"));
                 s.difficulty_name = t.beatmap.str(m, "DifficultyName");
                 s.map_md5 = t.beatmap.str(m, "MD5Hash");
+                if t.beatmap.has("Status") {
+                    s.map_status = Some(t.beatmap.int(m, "Status"));
+                }
                 s.bpm = Some(t.beatmap.dbl(m, "BPM"));
                 s.length_ms = Some(t.beatmap.dbl(m, "Length"));
                 let meta_link = t.beatmap.int(m, "Metadata");

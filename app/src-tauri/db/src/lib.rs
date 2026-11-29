@@ -22,11 +22,52 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
 pub const SIGNED_OUT: &str = "signed_out";
+
+/// The tables as the first version of the app made them. Never edited:
+/// later changes are added as further steps in `migrate`.
+const SCHEMA_V1: &str = "BEGIN;
+     CREATE TABLE maps (
+       map_hash        TEXT PRIMARY KEY,   -- hash of the .osu file, as lazer stores it
+       map_md5         TEXT,
+       beatmap_id      INTEGER,
+       artist          TEXT,
+       title           TEXT,
+       difficulty_name TEXT,
+       bpm             REAL,
+       length_ms       REAL,
+       ar              REAL,
+       cs              REAL,
+       od              REAL,
+       -- 0 not yet, 1 the app has its own copy, -1 the file was already gone from lazer
+       archived        INTEGER NOT NULL DEFAULT 0
+     );
+     CREATE TABLE plays (
+       replay_hash  TEXT PRIMARY KEY,      -- hash of the .osr file
+       user_id      INTEGER NOT NULL,      -- the ID lazer saved the play under
+       owner_id     INTEGER NOT NULL,      -- the chosen player it was imported for (differs for signed-out plays)
+       online_id    INTEGER,
+       date         INTEGER NOT NULL,      -- seconds since 1970, UTC
+       rank         INTEGER,               -- lazer's grade number (-1 F ... 7 SS with HD)
+       accuracy     REAL,
+       max_combo    INTEGER,
+       mods         TEXT,                  -- lazer's own JSON
+       statistics   TEXT,                  -- lazer's own JSON (hit counts)
+       map_hash     TEXT REFERENCES maps(map_hash),
+       off_boards   TEXT,                  -- why it stays off boards and levels, or NULL
+       in_lazer     INTEGER NOT NULL DEFAULT 1,
+       first_seen   INTEGER NOT NULL,
+       last_seen    INTEGER NOT NULL,
+       -- 0 not yet, 1 the app has its own copy, -1 the file was already gone from lazer
+       archived     INTEGER NOT NULL DEFAULT 0
+     );
+     CREATE INDEX plays_by_owner_date ON plays(owner_id, date);
+     PRAGMA user_version = 1;
+     COMMIT;";
 
 pub fn open(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
@@ -42,44 +83,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ));
     }
     if version < 1 {
+        conn.execute_batch(SCHEMA_V1)?;
+    }
+    if version < 2 {
+        // The map's status on the osu! website (ranked, loved, ...), as lazer's
+        // own number. The scoring needs it to decide whether a play counts.
+        // It can change over time, so each sync stores the latest.
         conn.execute_batch(
             "BEGIN;
-             CREATE TABLE maps (
-               map_hash        TEXT PRIMARY KEY,   -- hash of the .osu file, as lazer stores it
-               map_md5         TEXT,
-               beatmap_id      INTEGER,
-               artist          TEXT,
-               title           TEXT,
-               difficulty_name TEXT,
-               bpm             REAL,
-               length_ms       REAL,
-               ar              REAL,
-               cs              REAL,
-               od              REAL,
-               -- 0 not yet, 1 the app has its own copy, -1 the file was already gone from lazer
-               archived        INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE TABLE plays (
-               replay_hash  TEXT PRIMARY KEY,      -- hash of the .osr file
-               user_id      INTEGER NOT NULL,      -- the ID lazer saved the play under
-               owner_id     INTEGER NOT NULL,      -- the chosen player it was imported for (differs for signed-out plays)
-               online_id    INTEGER,
-               date         INTEGER NOT NULL,      -- seconds since 1970, UTC
-               rank         INTEGER,               -- lazer's grade number (-1 F ... 7 SS with HD)
-               accuracy     REAL,
-               max_combo    INTEGER,
-               mods         TEXT,                  -- lazer's own JSON
-               statistics   TEXT,                  -- lazer's own JSON (hit counts)
-               map_hash     TEXT REFERENCES maps(map_hash),
-               off_boards   TEXT,                  -- why it stays off boards and levels, or NULL
-               in_lazer     INTEGER NOT NULL DEFAULT 1,
-               first_seen   INTEGER NOT NULL,
-               last_seen    INTEGER NOT NULL,
-               -- 0 not yet, 1 the app has its own copy, -1 the file was already gone from lazer
-               archived     INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE INDEX plays_by_owner_date ON plays(owner_id, date);
-             PRAGMA user_version = 1;
+             ALTER TABLE maps ADD COLUMN status INTEGER;
+             PRAGMA user_version = 2;
              COMMIT;",
         )?;
     }
@@ -125,8 +138,8 @@ pub fn sync_plays(
     {
         let mut put_map = tx
             .prepare(
-                "INSERT INTO maps (map_hash, map_md5, beatmap_id, artist, title, difficulty_name, bpm, length_ms, ar, cs, od)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                "INSERT INTO maps (map_hash, map_md5, beatmap_id, artist, title, difficulty_name, bpm, length_ms, ar, cs, od, status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(map_hash) DO UPDATE SET
                    map_md5 = coalesce(excluded.map_md5, map_md5),
                    beatmap_id = coalesce(excluded.beatmap_id, beatmap_id),
@@ -137,7 +150,8 @@ pub fn sync_plays(
                    length_ms = coalesce(excluded.length_ms, length_ms),
                    ar = coalesce(excluded.ar, ar),
                    cs = coalesce(excluded.cs, cs),
-                   od = coalesce(excluded.od, od)",
+                   od = coalesce(excluded.od, od),
+                   status = coalesce(excluded.status, status)",
             )
             .map_err(|e| e.to_string())?;
         let mut known = tx
@@ -169,7 +183,8 @@ pub fn sync_plays(
                         s.length_ms,
                         s.ar,
                         s.cs,
-                        s.od
+                        s.od,
+                        s.map_status
                     ])
                     .map_err(|e| e.to_string())?;
             }
@@ -245,6 +260,8 @@ pub struct PlayRow {
     pub od: Option<f64>,
     /// 1 the app has its own copy of the beatmap, 0 not yet, -1 it was already gone
     pub map_archived: Option<i64>,
+    /// the map's status on the osu! website as lazer last knew it (1 ranked, 4 loved, ...)
+    pub map_status: Option<i64>,
 }
 
 /// Every play of the chosen player, newest first.
@@ -254,7 +271,7 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
             "SELECT p.replay_hash, p.user_id, p.online_id, p.date, p.rank, p.accuracy, p.max_combo, p.mods,
                     p.statistics, p.off_boards, p.in_lazer, p.archived, p.map_hash,
                     m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.ar, m.cs, m.od,
-                    m.archived
+                    m.archived, m.status
              FROM plays p LEFT JOIN maps m ON m.map_hash = p.map_hash
              WHERE p.owner_id = ?1
              ORDER BY p.date DESC, p.replay_hash",
@@ -286,6 +303,7 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
                 cs: r.get(20)?,
                 od: r.get(21)?,
                 map_archived: r.get(22)?,
+                map_status: r.get(23)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -416,6 +434,7 @@ mod tests {
             beatmap_id: Some(7),
             difficulty_name: Some("Hard".into()),
             map_md5: None,
+            map_status: Some(1),
             bpm: Some(180.0),
             length_ms: Some(60000.0),
             artist: Some("Artist".into()),
@@ -597,6 +616,39 @@ mod tests {
     }
 
     #[test]
+    fn a_database_from_the_first_version_is_upgraded_and_keeps_its_plays() {
+        let dir = temp("upgrade");
+        let path = dir.join("oops.db");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(SCHEMA_V1).unwrap();
+            old.execute_batch(
+                "INSERT INTO maps (map_hash, title, archived) VALUES ('m1', 'Old Title', 1);
+                 INSERT INTO plays (replay_hash, user_id, owner_id, date, map_hash, first_seen, last_seen, archived)
+                 VALUES ('r1', 5, 5, 100, 'm1', 1, 1, 1);",
+            )
+            .unwrap();
+        }
+        let mut conn = open(&path).unwrap();
+        let before = plays(&conn, 5).unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].title.as_deref(), Some("Old Title"));
+        assert_eq!((before[0].archived, before[0].map_archived), (1, Some(1)));
+        assert_eq!(before[0].map_status, None, "not known until the next sync");
+        // the next sync fills the status in, and a later change replaces it
+        let mut s = score("r1", 100, Some("m1"));
+        s.map_status = Some(4);
+        sync_plays(&mut conn, 5, 5, &[s], None, 2).unwrap();
+        assert_eq!(plays(&conn, 5).unwrap()[0].map_status, Some(4));
+        let mut s = score("r1", 100, Some("m1"));
+        s.map_status = Some(1);
+        sync_plays(&mut conn, 5, 5, &[s], None, 3).unwrap();
+        assert_eq!(plays(&conn, 5).unwrap()[0].map_status, Some(1));
+        drop(conn);
+        drop(open(&path).unwrap()); // opening again changes nothing
+    }
+
+    #[test]
     fn a_database_from_a_newer_version_is_refused() {
         let dir = temp("newer");
         let path = dir.join("oops.db");
@@ -634,6 +686,12 @@ mod tests {
         assert_eq!(list.len(), 3697);
         assert!(list.windows(2).all(|w| w[0].date >= w[1].date));
         assert_eq!(list.iter().filter(|p| p.off_boards.is_some()).count(), 17);
+        let mut by_status = std::collections::BTreeMap::new();
+        for p in &list {
+            *by_status.entry(p.map_status).or_insert(0) += 1;
+        }
+        eprintln!("map status of the real plays: {by_status:?}");
+        assert!(by_status.get(&Some(1)).copied().unwrap_or(0) > 1000, "most plays are on ranked maps");
         // the 12 picked plays have files in the test data; archive those
         let archive = dir.join("archive");
         let mut left = 3697;
