@@ -143,6 +143,16 @@ export async function syncPlays(player: Player): Promise<SyncSummary> {
   return { total: demoPlays().length, new: 0, gone_from_lazer: 1, to_archive: 0 };
 }
 
+/**
+ * A fingerprint of osu!lazer's database file. It changes whenever lazer saves
+ * anything, so comparing two of them says whether it's worth reading again.
+ * Costs almost nothing to ask for. Null when the file can't be looked at.
+ */
+export async function lazerStamp(): Promise<string | null> {
+  if (isTauri()) return invoke("lazer_stamp");
+  return "demo";
+}
+
 /** Every play of the chosen player, newest first. */
 export async function listPlays(player: Player): Promise<Play[]> {
   if (isTauri()) return invoke("plays_list", { userId: player.user_id });

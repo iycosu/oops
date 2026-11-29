@@ -9,6 +9,7 @@ import {
   grade,
   hits,
   keepFiles,
+  lazerStamp,
   listPlays,
   mapName,
   modList,
@@ -16,6 +17,7 @@ import {
   speed,
   syncPlays,
 } from "../data/plays";
+import { beatmapPage, openLink } from "../data/links";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
@@ -24,6 +26,7 @@ type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "b
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
 const KEEP_PAUSE_MS = 150; // rest between steps, to stay light on the disk
+const WATCH_MS = 20_000; // how often to ask whether osu!lazer saved anything new
 
 let root: HTMLElement;
 let plays: Play[] = [];
@@ -36,6 +39,8 @@ let search = "";
 let shown = PAGE;
 let syncing = false;
 let keepRun = 0; // bumped to stop an older file-copying loop
+let seenStamp: string | null = null; // osu!lazer's database as of the last read
+let watching = false;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -119,7 +124,15 @@ function sorted(list: Play[]): Play[] {
 
 function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const h = hits(p);
-  const name = el("td", { class: "sb-map" }, [mapName(p)]);
+  const page = beatmapPage(p.title ? p.beatmap_id : null);
+  const name = el("td", { class: "sb-map" });
+  if (page) {
+    const link = el("button", { type: "button", class: "sb-link", textContent: mapName(p), title: "Open this map's page on the osu! website" });
+    link.addEventListener("click", () => openLink(page).catch((err) => status(String(err))));
+    name.append(link);
+  } else {
+    name.append(mapName(p));
+  }
   if (p.off_boards) name.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
   if (!p.in_lazer) name.append(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
   const g = el("td", { class: "sb-grade" }, [grade(p)]);
@@ -250,7 +263,7 @@ async function keepAllFiles(player: Player, waiting: number) {
   }
   if (run === keepRun) {
     plays = await listPlays(player);
-    grouped = sessions(plays);
+    regroup();
     paint();
     summarise();
   }
@@ -261,6 +274,38 @@ function summarise() {
   const parts = [`${num(plays.length)} plays in ${num(grouped.length)} sessions`];
   if (gone) parts.push(`${num(gone)} deleted from osu!lazer and kept here`);
   status(parts.join(" · "));
+}
+
+/** Changes when the list of plays, or what is known about them, changes. */
+function fingerprint(list: Play[]): string {
+  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}`).join(",");
+}
+
+/** Regroup the plays, keeping the same session open if it still exists. */
+function regroup() {
+  const open = grouped[picked]?.start;
+  grouped = sessions(plays);
+  const again = grouped.findIndex((s) => s.start === open);
+  picked = again >= 0 ? again : 0;
+}
+
+/**
+ * While the app is open, ask every few seconds whether osu!lazer saved
+ * anything, and read its plays again only if it did. The question itself
+ * looks at a few bytes of one file, so it costs next to nothing.
+ */
+function watchLazer() {
+  if (watching) return;
+  watching = true;
+  setInterval(async () => {
+    if (syncing || !currentPlayer()) return;
+    try {
+      const stamp = await lazerStamp();
+      if (stamp !== null && stamp !== seenStamp) await refreshPlays();
+    } catch {
+      // not being able to look is not worth a message; Refresh will say why
+    }
+  }, WATCH_MS);
 }
 
 /** Read osu!lazer again and show what's there. */
@@ -278,21 +323,24 @@ export async function refreshPlays() {
   keepRun++; // stop any file copying from before
   const button = q<HTMLButtonElement>("#sb-refresh");
   button.disabled = true;
-  status("Reading your osu!lazer plays…");
+  if (!plays.length) status("Reading your osu!lazer plays…");
   let waiting = 0;
   try {
+    seenStamp = await lazerStamp().catch(() => null); // taken before reading, so a save during the read is caught next time
     const result = await syncPlays(player);
     waiting = result.to_archive;
+    const before = fingerprint(plays);
     plays = await listPlays(player);
-    grouped = sessions(plays);
-    paint();
+    regroup();
+    // Redraw only if something changed, so a quiet check never moves the list under the player.
+    if (fingerprint(plays) !== before || !q("#sb-body").hasChildNodes() || !plays.length) paint();
     summarise();
     if (result.new) status(`${num(result.new)} new ${result.new === 1 ? "play" : "plays"} · ${q("#sb-status").textContent}`);
   } catch (err) {
     // osu!lazer couldn't be read: still show what the app already has
     try {
       plays = await listPlays(player);
-      grouped = sessions(plays);
+      regroup();
       paint();
     } catch {
       // nothing stored either
@@ -338,10 +386,11 @@ export function initSessions(panel: HTMLElement) {
     statusLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "A new session starts after two hours without a play. BPM and length include DT and HT. Click a column heading to sort.",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. A new session starts after two hours without a play. BPM and length include DT and HT. Click a column heading to sort, or a map's name to open its page on the osu! website.",
     ]),
   );
   sortDown = false; // inside a session, plays read in the order they were made
   paint();
   document.addEventListener("oops:player-changed", () => refreshPlays());
+  watchLazer();
 }

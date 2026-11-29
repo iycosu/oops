@@ -1,6 +1,7 @@
 // The settings panel. For now: the theme.
 
 import { THEMES, ThemeId, loadTheme, saveTheme, showTheme } from "../data/settings";
+import { DISCORD, openLink } from "../data/links";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -80,7 +81,32 @@ export async function initSettings(panel: HTMLElement) {
   showPlayer();
   playerBox.append(playerHead, playerNow, playerNote, change);
 
-  panel.replaceChildren(heading, playerBox, box);
+  // Community
+  const talkBox = document.createElement("section");
+  talkBox.className = "ci-sub";
+  const talkHead = document.createElement("h2");
+  talkHead.textContent = "Testers' Discord";
+  const talkNote = document.createElement("p");
+  talkNote.className = "hint";
+  talkNote.textContent = "Questions, problems and new versions are posted in the oO!ps Discord. The button opens it in your browser.";
+  const talkStatus = document.createElement("p");
+  talkStatus.className = "hint";
+  talkStatus.setAttribute("role", "status");
+  const talk = document.createElement("button");
+  talk.type = "button";
+  talk.className = "set-button";
+  talk.textContent = "Open the oO!ps Discord";
+  talk.addEventListener("click", async () => {
+    try {
+      await openLink(DISCORD);
+      talkStatus.textContent = "";
+    } catch (err) {
+      talkStatus.textContent = `${err}. The address is ${DISCORD}`;
+    }
+  });
+  talkBox.append(talkHead, talkNote, talk, talkStatus);
+
+  panel.replaceChildren(heading, playerBox, box, talkBox);
 
   try {
     const saved = await loadTheme();

@@ -1,0 +1,7 @@
+[package]
+name = "oops-links"
+version = "0.1.0"
+description = "The short list of web addresses the oO!ps app may open in the browser"
+edition = "2024"
+
+[dependencies]
