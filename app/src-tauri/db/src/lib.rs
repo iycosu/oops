@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -110,6 +110,67 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                at           INTEGER NOT NULL
              );
              PRAGMA user_version = 3;
+             COMMIT;",
+        )?;
+    }
+    if version < 4 {
+        // Where the model's results are kept. Everything here can be worked
+        // out again from the replays and beatmaps, so a new model release or
+        // core output format simply fills these in again under its own name.
+        //
+        // The model's own numbers are stored as the JSON it returned (named
+        // fields), so a later release can add fields without a change here.
+        conn.execute_batch(
+            "BEGIN;
+             -- One beatmap under one set of the mods that change it, scored once.
+             CREATE TABLE map_scores (
+               map_hash     TEXT NOT NULL,
+               mods         TEXT NOT NULL,      -- the model's own spelling, e.g. NM, HDDT
+               settings     TEXT NOT NULL,      -- the settings of those mods the model reads; '' for none
+               model        TEXT NOT NULL,      -- the model release, e.g. fit-v13
+               core_format  INTEGER NOT NULL,
+               levels       TEXT NOT NULL,      -- JSON: the map's level on each board
+               entry_file   TEXT,               -- the full entry, kept as a file in the app's data folder; NULL if it couldn't be scored
+               problem      TEXT,               -- why it couldn't be scored
+               at           INTEGER NOT NULL,
+               PRIMARY KEY (map_hash, mods, settings, model)
+             );
+             -- One play's values on the boards.
+             CREATE TABLE play_scores (
+               replay_hash  TEXT NOT NULL REFERENCES plays(replay_hash),
+               model        TEXT NOT NULL,
+               core_format  INTEGER NOT NULL,
+               mods         TEXT NOT NULL,
+               settings     TEXT NOT NULL,
+               reasons      TEXT NOT NULL,      -- JSON list: reasons from the two files themselves (failed, fun_mod, ...)
+               boards       TEXT NOT NULL,      -- JSON: per board the marks lost, claims, value, counts or not
+               at           INTEGER NOT NULL,
+               PRIMARY KEY (replay_hash, model)
+             );
+             CREATE INDEX play_scores_model ON play_scores(model);
+             -- The level on each board after every counted play, in the order played.
+             CREATE TABLE level_history (
+               owner_id     INTEGER NOT NULL,
+               model        TEXT NOT NULL,
+               board        TEXT NOT NULL,
+               seq          INTEGER NOT NULL,   -- 0 for the first counted play on this board
+               replay_hash  TEXT NOT NULL,
+               date         INTEGER NOT NULL,
+               level        REAL NOT NULL,
+               PRIMARY KEY (owner_id, model, board, seq)
+             );
+             -- The level on each board now.
+             CREATE TABLE levels_now (
+               owner_id     INTEGER NOT NULL,
+               model        TEXT NOT NULL,
+               board        TEXT NOT NULL,
+               level        REAL,               -- NULL when there are no counted plays
+               counted      INTEGER NOT NULL,   -- plays that count on this board
+               enough       INTEGER NOT NULL,   -- 1 when there are enough plays to show the level
+               at           INTEGER NOT NULL,
+               PRIMARY KEY (owner_id, model, board)
+             );
+             PRAGMA user_version = 4;
              COMMIT;",
         )?;
     }
@@ -395,6 +456,324 @@ pub fn save_judged(
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+// ---- the model's results --------------------------------------------------------
+
+/// One beatmap as played: its file hash, the mods that change it (the
+/// model's spelling) and the settings of those mods the model reads.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MapKey {
+    pub map_hash: String,
+    pub mods: String,
+    pub settings: String,
+}
+
+/// The maps (with mods) the player's judged plays were made on that this
+/// model release hasn't scored yet, most recently played first.
+///
+/// A play's mods and settings come from its stored judging header, so a
+/// play has to be judged before its map can be scored.
+pub fn maps_to_score(
+    conn: &Connection,
+    owner_id: i64,
+    model: &str,
+    core_format: i64,
+    limit: i64,
+) -> Result<Vec<MapKey>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.map_hash, json_extract(j.header, '$.key_mods') AS mods,
+                    coalesce(json_extract(j.header, '$.key_settings'), '') AS settings,
+                    max(p.date) AS last
+             FROM plays p JOIN judged j ON j.replay_hash = p.replay_hash AND j.judged = 1
+             WHERE p.owner_id = ?1 AND p.map_hash IS NOT NULL AND mods IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM map_scores m
+                               WHERE m.map_hash = p.map_hash AND m.mods = mods AND m.settings = settings
+                                 AND m.model = ?2 AND m.core_format = ?3)
+             GROUP BY p.map_hash, mods, settings
+             ORDER BY last DESC, p.map_hash LIMIT ?4",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, model, core_format, limit], |r| {
+            Ok(MapKey {
+                map_hash: r.get(0)?,
+                mods: r.get(1)?,
+                settings: r.get(2)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// Store what scoring one map gave. `entry_file` is where the full entry was
+/// written (inside the app's data folder); `None` with a `problem` when the
+/// map couldn't be scored, so it isn't tried again every time.
+#[allow(clippy::too_many_arguments)]
+pub fn save_map_score(
+    conn: &Connection,
+    key: &MapKey,
+    model: &str,
+    core_format: i64,
+    levels_json: &str,
+    entry_file: Option<&str>,
+    problem: Option<&str>,
+    now: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO map_scores (map_hash, mods, settings, model, core_format, levels, entry_file, problem, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(map_hash, mods, settings, model) DO UPDATE SET
+           core_format = excluded.core_format, levels = excluded.levels,
+           entry_file = excluded.entry_file, problem = excluded.problem, at = excluded.at",
+        params![key.map_hash, key.mods, key.settings, model, core_format, levels_json, entry_file, problem, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// A map's stored score: its level on each board (JSON) and where its full entry is.
+pub fn map_score(conn: &Connection, key: &MapKey, model: &str) -> Result<Option<(String, Option<String>)>, String> {
+    conn.query_row(
+        "SELECT levels, entry_file FROM map_scores WHERE map_hash = ?1 AND mods = ?2 AND settings = ?3 AND model = ?4",
+        params![key.map_hash, key.mods, key.settings, model],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+/// A play waiting for its board values, with the map entry to score it against.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PlayToScore {
+    pub replay_hash: String,
+    pub key: MapKey,
+    pub entry_file: String,
+}
+
+/// The player's judged plays whose map is scored but which have no values
+/// from this model release yet, newest first.
+pub fn plays_to_score(
+    conn: &Connection,
+    owner_id: i64,
+    model: &str,
+    core_format: i64,
+    limit: i64,
+) -> Result<Vec<PlayToScore>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.replay_hash, p.map_hash, m.mods, m.settings, m.entry_file
+             FROM plays p
+             JOIN judged j ON j.replay_hash = p.replay_hash AND j.judged = 1
+             JOIN map_scores m ON m.map_hash = p.map_hash
+                              AND m.mods = json_extract(j.header, '$.key_mods')
+                              AND m.settings = coalesce(json_extract(j.header, '$.key_settings'), '')
+                              AND m.model = ?2 AND m.core_format = ?3 AND m.entry_file IS NOT NULL
+             LEFT JOIN play_scores s ON s.replay_hash = p.replay_hash AND s.model = ?2 AND s.core_format = ?3
+             WHERE p.owner_id = ?1 AND s.replay_hash IS NULL
+             ORDER BY p.date DESC, p.replay_hash LIMIT ?4",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, model, core_format, limit], |r| {
+            Ok(PlayToScore {
+                replay_hash: r.get(0)?,
+                key: MapKey {
+                    map_hash: r.get(1)?,
+                    mods: r.get(2)?,
+                    settings: r.get(3)?,
+                },
+                entry_file: r.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// Store one play's values on the boards. A newer result replaces an older one.
+#[allow(clippy::too_many_arguments)]
+pub fn save_play_score(
+    conn: &Connection,
+    replay_hash: &str,
+    key: &MapKey,
+    model: &str,
+    core_format: i64,
+    reasons_json: &str,
+    boards_json: &str,
+    now: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO play_scores (replay_hash, model, core_format, mods, settings, reasons, boards, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(replay_hash, model) DO UPDATE SET
+           core_format = excluded.core_format, mods = excluded.mods, settings = excluded.settings,
+           reasons = excluded.reasons, boards = excluded.boards, at = excluded.at",
+        params![replay_hash, model, core_format, key.mods, key.settings, reasons_json, boards_json, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// How much of the scoring is still to do for a player: maps, then plays.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ScoreWaiting {
+    pub maps: i64,
+    pub plays: i64,
+}
+
+pub fn score_waiting(conn: &Connection, owner_id: i64, model: &str, core_format: i64) -> Result<ScoreWaiting, String> {
+    Ok(ScoreWaiting {
+        maps: maps_to_score(conn, owner_id, model, core_format, -1)?.len() as i64,
+        plays: plays_to_score(conn, owner_id, model, core_format, -1)?.len() as i64,
+    })
+}
+
+/// One scored play as the levels call needs it: the stored result, plus what
+/// the app knows now about the play (the map's online status, signed in or not).
+/// Those two facts are passed fresh each time and never stored with the score,
+/// because they can change.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ScoredPlay {
+    pub replay_hash: String,
+    pub date: i64,
+    pub key: MapKey,
+    /// JSON list
+    pub reasons: String,
+    /// JSON
+    pub boards: String,
+    pub map_status: Option<i64>,
+    pub signed_in: bool,
+}
+
+/// Every scored play of the player under this model release, in the order played.
+pub fn scored_plays(conn: &Connection, owner_id: i64, model: &str) -> Result<Vec<ScoredPlay>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.replay_hash, p.date, p.map_hash, s.mods, s.settings, s.reasons, s.boards, m.status, p.off_boards
+             FROM play_scores s JOIN plays p ON p.replay_hash = s.replay_hash
+             LEFT JOIN maps m ON m.map_hash = p.map_hash
+             WHERE p.owner_id = ?1 AND s.model = ?2
+             ORDER BY p.date, p.replay_hash",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, model], |r| {
+            Ok(ScoredPlay {
+                replay_hash: r.get(0)?,
+                date: r.get(1)?,
+                key: MapKey {
+                    map_hash: r.get(2)?,
+                    mods: r.get(3)?,
+                    settings: r.get(4)?,
+                },
+                reasons: r.get(5)?,
+                boards: r.get(6)?,
+                map_status: r.get(7)?,
+                signed_in: r.get::<_, Option<String>>(8)?.as_deref() != Some(SIGNED_OUT),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// A board's level now.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LevelNow {
+    pub board: String,
+    pub level: Option<f64>,
+    pub counted: i64,
+    pub enough: bool,
+}
+
+/// A board's level after one counted play.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LevelPoint {
+    pub board: String,
+    pub replay_hash: String,
+    pub date: i64,
+    pub level: f64,
+}
+
+/// Replace the player's levels under this model release with a fresh answer
+/// from the levels call: the level on each board now, and after every counted
+/// play. Levels depend on the order of every play, so they are never patched,
+/// always replaced whole. `history` must be in play order within each board.
+pub fn replace_levels(
+    conn: &mut Connection,
+    owner_id: i64,
+    model: &str,
+    now_levels: &[LevelNow],
+    history: &[LevelPoint],
+    now: i64,
+) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM level_history WHERE owner_id = ?1 AND model = ?2", params![owner_id, model])
+        .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM levels_now WHERE owner_id = ?1 AND model = ?2", params![owner_id, model])
+        .map_err(|e| e.to_string())?;
+    {
+        let mut put_now = tx
+            .prepare("INSERT INTO levels_now (owner_id, model, board, level, counted, enough, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .map_err(|e| e.to_string())?;
+        for l in now_levels {
+            put_now
+                .execute(params![owner_id, model, l.board, l.level, l.counted, l.enough as i64, now])
+                .map_err(|e| e.to_string())?;
+        }
+        let mut put_point = tx
+            .prepare("INSERT INTO level_history (owner_id, model, board, seq, replay_hash, date, level) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .map_err(|e| e.to_string())?;
+        let mut seq: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+        for h in history {
+            let n = seq.entry(h.board.as_str()).or_insert(0);
+            put_point
+                .execute(params![owner_id, model, h.board, *n, h.replay_hash, h.date, h.level])
+                .map_err(|e| e.to_string())?;
+            *n += 1;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// The player's level on each board now.
+pub fn levels_now(conn: &Connection, owner_id: i64, model: &str) -> Result<Vec<LevelNow>, String> {
+    let mut stmt = conn
+        .prepare("SELECT board, level, counted, enough FROM levels_now WHERE owner_id = ?1 AND model = ?2 ORDER BY rowid")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, model], |r| {
+            Ok(LevelNow {
+                board: r.get(0)?,
+                level: r.get(1)?,
+                counted: r.get(2)?,
+                enough: r.get::<_, i64>(3)? != 0,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// One board's level after every counted play, in the order played: what a
+/// progress graph draws.
+pub fn level_history(conn: &Connection, owner_id: i64, model: &str, board: &str) -> Result<Vec<LevelPoint>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT board, replay_hash, date, level FROM level_history
+             WHERE owner_id = ?1 AND model = ?2 AND board = ?3 ORDER BY seq",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, model, board], |r| {
+            Ok(LevelPoint {
+                board: r.get(0)?,
+                replay_hash: r.get(1)?,
+                date: r.get(2)?,
+                level: r.get(3)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -744,6 +1123,72 @@ mod tests {
         assert_eq!(plays(&conn, 5).unwrap()[0].map_status, Some(1));
         drop(conn);
         drop(open(&path).unwrap()); // opening again changes nothing
+    }
+
+    #[test]
+    fn the_models_results_are_stored_per_release_and_levels_replaced_whole() {
+        let dir = temp("results");
+        let mut conn = open(&dir.join("oops.db")).unwrap();
+        // three plays: two on map m1 (one with DT), one signed out on m2
+        let a = score("aaaa", 100, Some("m1"));
+        let b = score("bbbb", 200, Some("m1"));
+        let mut c = score("cccc", 300, Some("m2"));
+        c.map_status = Some(4);
+        sync_plays(&mut conn, 5, 5, &[a, b], None, 1).unwrap();
+        sync_plays(&mut conn, 5, 1, &[c], Some(SIGNED_OUT), 1).unwrap();
+        // nothing can be scored before the plays are judged: the mods come from the judging
+        assert!(maps_to_score(&conn, 5, "fit-v13", 1, 10).unwrap().is_empty());
+        save_judged(&conn, "aaaa", 1, true, r#"{"key_mods":"NM","key_settings":""}"#, 2).unwrap();
+        save_judged(&conn, "bbbb", 1, true, r#"{"key_mods":"HDDT","key_settings":"DT(speed_change=1.4)"}"#, 2).unwrap();
+        save_judged(&conn, "cccc", 1, true, r#"{"key_mods":"NM","key_settings":""}"#, 2).unwrap();
+        let maps = maps_to_score(&conn, 5, "fit-v13", 1, 10).unwrap();
+        let key = |h: &str, m: &str, s: &str| MapKey { map_hash: h.into(), mods: m.into(), settings: s.into() };
+        assert_eq!(maps, vec![key("m2", "NM", ""), key("m1", "HDDT", "DT(speed_change=1.4)"), key("m1", "NM", "")]);
+        assert_eq!(score_waiting(&conn, 5, "fit-v13", 1).unwrap(), ScoreWaiting { maps: 3, plays: 0 });
+
+        // score two maps; the third can't be scored
+        save_map_score(&conn, &maps[0], "fit-v13", 1, r#"{"general":700}"#, Some("cache/a.json.gz"), None, 3).unwrap();
+        save_map_score(&conn, &maps[2], "fit-v13", 1, r#"{"general":650}"#, Some("cache/b.json.gz"), None, 3).unwrap();
+        save_map_score(&conn, &maps[1], "fit-v13", 1, "{}", None, Some("the beatmap file is gone"), 3).unwrap();
+        assert!(maps_to_score(&conn, 5, "fit-v13", 1, 10).unwrap().is_empty());
+        assert_eq!(map_score(&conn, &maps[0], "fit-v13").unwrap(), Some((r#"{"general":700}"#.into(), Some("cache/a.json.gz".into()))));
+        // now the plays on scored maps wait, newest first; the one on the unscorable map doesn't
+        let waiting = plays_to_score(&conn, 5, "fit-v13", 1, 10).unwrap();
+        assert_eq!(waiting.iter().map(|p| p.replay_hash.as_str()).collect::<Vec<_>>(), ["cccc", "aaaa"]);
+        assert_eq!(waiting[0].entry_file, "cache/a.json.gz");
+        for p in &waiting {
+            save_play_score(&conn, &p.replay_hash, &p.key, "fit-v13", 1, "[]", r#"{"general":{"value":600}}"#, 4).unwrap();
+        }
+        assert_eq!(score_waiting(&conn, 5, "fit-v13", 1).unwrap(), ScoreWaiting { maps: 0, plays: 0 });
+
+        // what the levels call is handed: play order, with the app's facts as they are now
+        let scored = scored_plays(&conn, 5, "fit-v13").unwrap();
+        assert_eq!(scored.iter().map(|p| p.replay_hash.as_str()).collect::<Vec<_>>(), ["aaaa", "cccc"]);
+        assert_eq!((scored[0].signed_in, scored[0].map_status), (true, Some(1)));
+        assert_eq!((scored[1].signed_in, scored[1].map_status), (false, Some(4)));
+
+        // levels: replaced whole each time
+        let point = |board: &str, hash: &str, date: i64, level: f64| LevelPoint { board: board.into(), replay_hash: hash.into(), date, level };
+        let now1 = vec![LevelNow { board: "general".into(), level: Some(600.0), counted: 1, enough: false }];
+        replace_levels(&mut conn, 5, "fit-v13", &now1, &[point("general", "aaaa", 100, 600.0)], 5).unwrap();
+        let now2 = vec![
+            LevelNow { board: "general".into(), level: Some(612.5), counted: 2, enough: true },
+            LevelNow { board: "aim".into(), level: None, counted: 0, enough: false },
+        ];
+        let hist2 = vec![point("general", "aaaa", 100, 600.0), point("aim", "aaaa", 100, 590.0), point("general", "cccc", 300, 612.5)];
+        replace_levels(&mut conn, 5, "fit-v13", &now2, &hist2, 6).unwrap();
+        assert_eq!(levels_now(&conn, 5, "fit-v13").unwrap(), now2);
+        assert_eq!(level_history(&conn, 5, "fit-v13", "general").unwrap(), vec![hist2[0].clone(), hist2[2].clone()]);
+        assert_eq!(level_history(&conn, 5, "fit-v13", "aim").unwrap().len(), 1);
+
+        // a new model release starts from nothing and leaves the old one's results alone
+        assert_eq!(score_waiting(&conn, 5, "fit-v14", 1).unwrap(), ScoreWaiting { maps: 3, plays: 0 });
+        assert!(levels_now(&conn, 5, "fit-v14").unwrap().is_empty());
+        assert_eq!(scored_plays(&conn, 5, "fit-v13").unwrap().len(), 2);
+        // and so does a new output format of the core, for the same release
+        assert_eq!(score_waiting(&conn, 5, "fit-v13", 2).unwrap().maps, 3);
+        // another player's levels are separate
+        assert!(levels_now(&conn, 6, "fit-v13").unwrap().is_empty());
     }
 
     #[test]
