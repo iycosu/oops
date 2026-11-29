@@ -122,6 +122,11 @@ function sorted(list: Play[]): Play[] {
   });
 }
 
+/** One hit count in its colour: 300 blue, 100 green, 50 orange, miss red. A zero stays plain. */
+function hit(count: number, cls: string): HTMLElement {
+  return el("span", { class: count ? cls : "" }, [String(count)]);
+}
+
 function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const h = hits(p);
   const page = beatmapPage(p.title ? p.beatmap_id : null);
@@ -145,7 +150,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     g,
     el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
     el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
-    el("td", { class: "n" }, [`${h.great} / ${h.ok} / ${h.meh} / `, el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
+    el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
     el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     el("td", { class: "n" }, [lengthText(p)]),
   ]);
