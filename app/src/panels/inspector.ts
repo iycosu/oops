@@ -21,6 +21,9 @@ let sub: "play" | "map" = "play"; // which of the inspector's two views is showi
 let tlZoom = 1; // how far the whole-play strip is zoomed in: 1 shows the whole play
 let tlStart = 0; // the map time at the strip's left edge when zoomed
 let keyZoom = 1; // how far the key strip is zoomed in around the selected note
+let tlGrab: number | null = null; // while the strip's scroll bar is dragged: how far into the view it was grabbed
+let tlDragged = false;
+let missesOnly = true; // the mistakes list shows misses only, or every mistake
 let playing = false; // the play is running in the playfield
 let playT = 0; // where playback is, in the map's own ms
 let playSpeed = 1; // 1 is the speed the play was made at (DT and HT included)
@@ -178,7 +181,7 @@ function drawTimeline() {
   const rows = ["Result", "Early / late", "Sliders"];
   const rh = 26;
   const lw = 92;
-  const { g, W } = fit(canvas, rows.length * rh + (tlZoom > 1 ? 30 : 20));
+  const { g, W } = fit(canvas, rows.length * rh + (tlZoom > 1 ? 34 : 20));
   if (!targets.length) return;
   const [m0, m1] = playSpan();
   const [t0, t1] = tlView(); // the part of the play the strip shows
@@ -245,13 +248,44 @@ function drawTimeline() {
   }
   // when zoomed in: a thin bar showing which part of the play this is
   if (tlZoom > 1) {
-    const y = rows.length * rh + 20;
+    const y = rows.length * rh + 21;
     const full = W - lw - 4;
     g.fillStyle = css("--hover");
-    g.fillRect(lw, y, full, 5);
+    g.fillRect(lw, y, full, 9);
     g.fillStyle = css("--accent");
-    g.fillRect(lw + ((t0 - m0) / (m1 - m0)) * full, y, Math.max(3, ((t1 - t0) / (m1 - m0)) * full), 5);
+    g.fillRect(lw + ((t0 - m0) / (m1 - m0)) * full, y, Math.max(8, ((t1 - t0) / (m1 - m0)) * full), 9);
   }
+  // The bar works like a scroll bar: drag it, or click beside it to bring that part into view.
+  const barTop = rows.length * rh + 16;
+  const place = (e: PointerEvent) => {
+    const b = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - b.left) / b.width) * W, y: ((e.clientY - b.top) / b.height) * (rows.length * rh + 34) };
+  };
+  canvas.onpointerdown = (e) => {
+    const at = place(e);
+    if (tlZoom <= 1 || at.y < barTop) return;
+    const full = W - lw - 4;
+    const [v0, v1] = tlView();
+    const grabbed = m0 + ((at.x - lw) / full) * (m1 - m0);
+    // grabbing the bar keeps the grabbed spot under the pointer; clicking the track centres the view there
+    tlGrab = grabbed >= v0 && grabbed <= v1 ? grabbed - v0 : (v1 - v0) / 2;
+    tlStart = grabbed - tlGrab;
+    canvas.setPointerCapture(e.pointerId);
+    drawTimeline();
+  };
+  canvas.onpointermove = (e) => {
+    const at = place(e);
+    if (tlGrab === null) {
+      canvas.style.cursor = tlZoom > 1 && at.y >= barTop ? "grab" : "pointer";
+      return;
+    }
+    tlStart = m0 + ((at.x - lw) / (W - lw - 4)) * (m1 - m0) - tlGrab;
+    drawTimeline();
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => {
+    if (tlGrab !== null) tlDragged = true; // the click that ends a drag doesn't also pick a note
+    tlGrab = null;
+  };
   const label = maybe("#pi-tl-zoom");
   if (label) label.textContent = tlZoom > 1 ? `×${tlZoom}` : "whole play";
   canvas.onwheel = (e) => {
@@ -268,8 +302,13 @@ function drawTimeline() {
     }
   };
   canvas.onclick = (e) => {
+    if (tlDragged) {
+      tlDragged = false;
+      return;
+    }
     // the click is measured as a share of the canvas, so it is right at any text size
     const b = canvas.getBoundingClientRect();
+    if (tlZoom > 1 && ((e.clientY - b.top) / b.height) * (rows.length * rh + 34) >= barTop) return; // the scroll bar
     const x = ((e.clientX - b.left) / b.width) * W;
     const t = t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0);
     let best = 0;
@@ -550,15 +589,22 @@ function drawPlaying(now: number) {
     const settled = settledAt(o, n);
     const colour = n && n.reached ? judgeColour(n.judgement) : css("--muted");
     // how solid the note is: it fades in as it appears; with Hidden it fades out again before its time
+    // These follow osu!lazer's own code (DrawableHitCircle, OsuHitObject, OsuModHidden):
+    // a circle fades in over 400 ms (less above AR 10); with Hidden it fades in over
+    // the first 40% of its approach time and out over the next 30%.
     const age = (now - (o.t - pre)) / pre; // 0 as it appears, 1 at its time
-    let alpha = Math.min(1, age / 0.4);
+    const fadeIn = (400 * Math.min(1, pre / r / 450) * r) / pre; // lazer's fade-in time, as a share of the approach time
+    let alpha = Math.min(1, age / fadeIn);
     if (hd) alpha = age < 0.4 ? age / 0.4 : Math.max(0, 1 - (age - 0.4) / 0.3);
     const isSlider = !!o.path && o.path.length >= 2 && o.end > o.t;
     const headDone = now >= settled;
 
     if (isSlider && now <= o.end) {
       // with Hidden a slider's body stays a little longer than its head, fading as it runs
-      const body = hd ? (now < o.t ? Math.max(alpha, 0.35) : Math.max(0, 0.35 * (1 - (now - o.t) / (o.end - o.t)))) : alpha;
+      // with Hidden a slider's body fades in as usual, then fades out all the way to its end, quickly at first
+      const fadeStart = o.t - pre + fadeIn * pre;
+      const gone = Math.max(0, Math.min(1, (now - fadeStart) / (o.end - fadeStart || 1)));
+      const body = hd ? Math.min(1, age / fadeIn) * (1 - gone) ** 2 : alpha;
       g.save();
       g.lineCap = "round";
       g.lineJoin = "round";
@@ -617,7 +663,8 @@ function drawPlaying(now: number) {
       g.stroke();
       // the approach circle closes on the note as its time comes (none with Hidden)
       if (!hd && now < o.t) {
-        g.globalAlpha = Math.min(0.9, age / 0.4);
+        // lazer: from 4 times the circle's size down to 1 over the approach time, fading in to 90%
+        g.globalAlpha = 0.9 * Math.min(1, age / Math.min(1, fadeIn * 2));
         g.lineWidth = 2;
         g.strokeStyle = css("--hit-300");
         g.beginPath();
@@ -736,6 +783,23 @@ function stopPlaying() {
   if (data && targets.length && !root.hidden) drawAll(); // back to the still view of the note it stopped on
 }
 
+/** Jump back or forward by seconds of the play as it was played. Works playing or still. */
+function skip(seconds: number) {
+  if (!data || !targets.length) return;
+  const [m0, m1] = playSpan();
+  const from = playing ? playT : targets[sel].t;
+  const t = Math.max(m0 - preempt(), Math.min(m1, from + seconds * 1000 * rate()));
+  if (playing) {
+    playT = t; // the next frame carries on from here
+    return;
+  }
+  let best = 0;
+  targets.forEach((o, i) => {
+    if (Math.abs(o.t - t) < Math.abs(targets[best].t - t)) best = i;
+  });
+  select(best);
+}
+
 function speedPicker(): HTMLElement {
   const pick = el("select", { id: "pi-speed" });
   pick.setAttribute("aria-label", "Playback speed");
@@ -756,15 +820,26 @@ function drawKeys() {
   const lw = 60;
   const { g, W } = fit(canvas, rows.length * rh + 20);
   if (!targets.length) return;
-  const o = targets[sel];
   const r = rate();
-  // the ± notes window, narrowed around the selected note when zoomed in
-  const from = o.t - (o.t - (targets[Math.max(0, sel - span)].t - 150 * r)) / keyZoom;
-  const to = o.t + (Math.max(...targets.slice(sel, Math.min(targets.length, sel + span + 1)).map((t) => t.end)) + 150 * r - o.t) / keyZoom;
+  const head = playing ? playT : null; // where playback is, drawn as a line across the rows
+  // Still: the ± notes window around the selected note, narrowed when zoomed in.
+  // Playing: a window of fixed length that slides along with the playback line
+  // in its middle, so the rows move smoothly instead of jumping from note to note.
+  let mark = sel; // the note whose hit windows are drawn
+  if (head !== null) {
+    while (mark < targets.length - 1 && Math.abs(targets[mark + 1].t - head) <= Math.abs(targets[mark].t - head)) mark++;
+    while (mark > 0 && Math.abs(targets[mark - 1].t - head) < Math.abs(targets[mark].t - head)) mark--;
+  }
+  const o = targets[mark];
+  const centre = head ?? o.t;
+  const from = head !== null ? head - (700 * r) / keyZoom : o.t - (o.t - (targets[Math.max(0, sel - span)].t - 150 * r)) / keyZoom;
+  const to =
+    head !== null
+      ? head + (700 * r) / keyZoom
+      : o.t + (Math.max(...targets.slice(sel, Math.min(targets.length, sel + span + 1)).map((t) => t.end)) + 150 * r - o.t) / keyZoom;
   const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
   const label = maybe("#pi-keys-zoom");
   if (label) label.textContent = `×${keyZoom}`;
-  const head = playing ? playT : null; // where playback is, drawn as a line across the rows
   canvas.onwheel = (e) => {
     if (!e.shiftKey) return;
     e.preventDefault();
@@ -805,11 +880,12 @@ function drawKeys() {
   // notes: a bar for a slider's length, and a thin line at the note's exact time
   // down through both key rows, so a press can be compared with it by eye
   const gaps: { x0: number; x1: number; row: number; colour: string; text: string | null }[] = [];
-  for (let i = Math.max(0, sel - span - 2); i <= Math.min(targets.length - 1, sel + span + 2); i++) {
+  const reach = head !== null ? 80 : span + 2; // while playing, every note in the window
+  for (let i = Math.max(0, mark - reach); i <= Math.min(targets.length - 1, mark + reach); i++) {
     const t = targets[i];
     if (t.end < from || t.t > to) continue;
     const n = noteOf.get(t.i);
-    const colour = i === sel ? css("--accent") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    const colour = i === mark ? css("--accent") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
     g.fillStyle = colour;
     if (t.end > t.t) {
       g.globalAlpha = 0.45;
@@ -817,7 +893,7 @@ function drawKeys() {
       g.globalAlpha = 1;
     }
     g.fillRect(X(t.t) - 1.25, 3, 2.5, rh - 6);
-    g.globalAlpha = i === sel ? 1 : 0.75;
+    g.globalAlpha = i === mark ? 1 : 0.75;
     g.fillRect(X(t.t) - 0.5, rh, 1, H - rh);
     g.globalAlpha = 1;
     const press = pressFor(t, n);
@@ -825,7 +901,7 @@ function drawKeys() {
       const ms = n.hit_err_ms;
       gaps.push({
         x0: X(t.t), x1: X(press[0]), row: press[3] === 1 ? 1 : 2, colour,
-        text: i === sel ? (Math.abs(ms) < 0.5 ? "on time" : `${Math.abs(ms).toFixed(0)} ms ${ms > 0 ? "late" : "early"}`) : null,
+        text: i === mark ? (Math.abs(ms) < 0.5 ? "on time" : `${Math.abs(ms).toFixed(0)} ms ${ms > 0 ? "late" : "early"}`) : null,
       });
     }
   }
@@ -868,8 +944,9 @@ function drawKeys() {
   g.textAlign = "center";
   const realSpan = (to - from) / r;
   const step = realSpan > 3000 ? 500 : realSpan > 1200 ? 200 : realSpan > 500 ? 100 : realSpan > 200 ? 50 : realSpan > 80 ? 20 : 10;
-  for (let ms = -Math.floor(((o.t - from) / r) / step) * step; o.t + ms * r <= to; ms += step) {
-    g.fillText(ms === 0 ? "0 ms" : `${ms > 0 ? "+" : ""}${ms}`, X(o.t + ms * r), rows.length * rh + 4);
+  // from the selected note when still; from the playback line when playing
+  for (let ms = -Math.floor(((centre - from) / r) / step) * step; centre + ms * r <= to; ms += step) {
+    g.fillText(ms === 0 ? (head !== null ? "now" : "0 ms") : `${ms > 0 ? "+" : ""}${ms}`, X(centre + ms * r), rows.length * rh + 4);
   }
   g.textAlign = "left";
 }
@@ -1084,8 +1161,24 @@ function sample(cls: string, text: string): HTMLElement {
 
 /** This play: what happened, note by note. */
 function playView(): Node[] {
+  const misses = mistakes.filter((m) => noteOf.get(targets[m].i)?.judgement === 0);
+  const listed = missesOnly ? misses : mistakes;
+  const pick = el("div", { class: "ci-seg" }, [
+    el("button", { type: "button", textContent: `Misses (${misses.length})` }),
+    el("button", { type: "button", textContent: `All mistakes (${mistakes.length})` }),
+  ]);
+  pick.setAttribute("role", "group");
+  pick.setAttribute("aria-label", "Which mistakes to list");
+  [...pick.children].forEach((b, i) => {
+    b.setAttribute("aria-pressed", String((i === 0) === missesOnly));
+    b.addEventListener("click", () => {
+      if ((i === 0) === missesOnly) return;
+      missesOnly = i === 0;
+      build(); // the list is rebuilt; playback carries on if it was running
+    });
+  });
   const list = el("table", { class: "pi-table", id: "pi-mistakes" }, [
-    el("tbody", {}, mistakes.map((m) => {
+    el("tbody", {}, listed.map((m) => {
       const o = targets[m];
       const tr = el("tr", { tabIndex: 0 }, [el("td", { class: "k" }, [clockAt(o.t)]), el("td", {}, [mistakeText(noteOf.get(o.i)!)])]);
       tr.dataset.at = String(m);
@@ -1112,15 +1205,13 @@ function playView(): Node[] {
       ]),
       el("canvas", { id: "pi-tl" }),
       el("p", { class: "hint" }, [
-        "One mark per note. Result: blue 300, green 100, orange 50, red miss. Early / late: a bar up is late, down is early. Sliders: red a break, orange a missed tick, white a dropped end. Click anywhere to go to that note. + zooms in on the selected note (or hold Shift and turn the mouse wheel over the strip); the strip then follows the note you select.",
+        "One mark per note. Result: blue 300, green 100, orange 50, red miss. Early / late: a bar up is late, down is early. Sliders: red a break, orange a missed tick, white a dropped end. Click anywhere to go to that note. + zooms in on the selected note (or hold Shift and turn the mouse wheel over the strip); the strip then follows the note you select, and the orange bar under it drags like a scroll bar.",
       ]),
     ]),
     el("section", { class: "ci-sub" }, [
       el("div", { class: "pi-nav" }, [
         el("strong", { id: "pi-note-head" }),
         el("span", { class: "pi-buttons" }, [
-          Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play from the selected note, or pause (Space)"), { id: "pi-play" }),
-          speedPicker(),
           button("← Mistake", () => stepMistake(-1)),
           button("← Note", () => select(sel - 1)),
           button("Note →", () => select(sel + 1)),
@@ -1131,6 +1222,12 @@ function playView(): Node[] {
       el("div", { class: "pi-grid" }, [
         el("div", { class: "pi-main" }, [
           el("canvas", { id: "pi-pf" }),
+          el("div", { class: "pi-transport" }, [
+            button("⏪ 5 s", () => skip(-5), "Back 5 seconds"),
+            Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play from the selected note, or pause (Space)"), { id: "pi-play" }),
+            button("5 s ⏩", () => skip(5), "Forward 5 seconds"),
+            el("label", { class: "hint" }, ["Speed ", speedPicker()]),
+          ]),
           el("p", { class: "pi-keyline" }, [
             sample("was", "where the cursor was"),
             sample("now", "where it is at the note's exact time"),
@@ -1160,15 +1257,16 @@ function playView(): Node[] {
         el("div", { class: "pi-side" }, [
           el("h2", {}, ["What happened on this note"]),
           el("div", { id: "pi-note" }),
-          el("h2", {}, [`Mistakes (${mistakes.length})`]),
-          el("div", { class: "pi-scroll" }, [list]),
+          el("h2", {}, ["Mistakes"]),
+          pick,
+          listed.length ? el("div", { class: "pi-scroll" }, [list]) : el("p", { class: "hint" }, [missesOnly ? "No misses in this play." : "No mistakes in this play."]),
           el("h2", {}, ["Timing of every hit"]),
           el("canvas", { id: "pi-hist" }),
           el("p", { class: "pi-hist-line", id: "pi-hist-line" }),
           el("p", { class: "hint" }, ["How many hits landed how early (left) or late (right), in milliseconds. The white line is exactly on time; the dot marks your average."]),
         ]),
       ]),
-      el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes."]),
+      el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; while playing, ← and → skip 5 seconds."]),
     ]),
   ];
 }
@@ -1260,6 +1358,7 @@ function build() {
     return;
   }
   root.replaceChildren(head, ...(sub === "play" ? playView() : mapView()));
+  showPlayButton(); // playback may be running while the screen is rebuilt
   drawAll();
 }
 
@@ -1313,6 +1412,10 @@ export function initInspector(panel: HTMLElement) {
       return;
     }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (playing) {
+      e.preventDefault();
+      return skip(e.key === "ArrowRight" ? 5 : -5); // while playing, the arrows skip like a video
+    }
     e.preventDefault();
     const dir = e.key === "ArrowRight" ? 1 : -1;
     if (e.shiftKey) stepMistake(dir);
