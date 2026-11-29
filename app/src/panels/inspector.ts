@@ -543,6 +543,7 @@ function summary(): HTMLElement {
   const lazer = hits(p);
   const num = (k: string) => (typeof h[k] === "number" ? (h[k] as number) : null);
   const cards: [string, (Node | string)[]][] = [
+    ["Mods", [modList(p).join(" ") || "None"]],
     ["Grade", [grade(p) || "—"]],
     ["Accuracy", [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`]],
     ["Combo", [p.max_combo === null ? "—" : `${p.max_combo}x`]],
@@ -636,7 +637,7 @@ function playView(): Node[] {
           ]),
           el("canvas", { id: "pi-keys" }),
           el("p", { class: "hint" }, [
-            "Keys held around the selected note, in real milliseconds from it. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss.",
+            "Keys held around the selected note, in real milliseconds from it. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss. The bands follow the map's OD, and DT or HT.",
           ]),
         ]),
         el("div", { class: "pi-side" }, [
@@ -666,7 +667,7 @@ function mapView(): Node[] {
       el("td", { class: "n" }, [el("span", { class: hits(x).miss ? "sb-miss" : "" }, [String(hits(x).miss)])]),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     ]);
-    const open = () => inspect(x, true);
+    const open = () => inspect(x); // opens on This play, for the play that was clicked
     tr.addEventListener("click", open);
     tr.addEventListener("keydown", (e) => {
       if (e.key === "Enter") open();
@@ -692,7 +693,7 @@ function mapView(): Node[] {
           ]),
           seek,
           el("canvas", { id: "pi-map-pf" }),
-          el("p", { class: "hint" }, ["The map as played with this play's mods. The orange-ringed note is the selected one."]),
+          el("p", { class: "hint" }, [`The map as played with this play's mods (${modList(p).join(" ") || "none"}). The orange-ringed note is the selected one.`]),
           el("details", {}, [el("summary", { class: "hint" }, ["Every map-side value of this note"]), el("div", { id: "pi-facts" })]),
         ]),
       ]),
@@ -729,7 +730,7 @@ function build() {
   });
   const head = el("div", { class: "pi-head" }, [
     el("div", { class: "sb-head" }, [el("h1", {}, ["Play inspector"]), tabs]),
-    el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), ` · ${when}${mods ? ` · ${mods}` : ""}`]),
+    el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), ` · ${when} · `, el("strong", { class: "pi-mods" }, [mods ? `Mods: ${mods}` : "No mods"])]),
   ]);
   if (!data!.header.judged || !targets.length) {
     const why = (data!.header.reasons ?? []).join(", ") || "no reason given";
