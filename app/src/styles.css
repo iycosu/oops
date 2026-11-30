@@ -1896,3 +1896,54 @@ td.none {
   white-space: nowrap;
 }
 
+
+/* ---- plays waiting to be judged, in the top bar of every tab; gone when there are none ---- */
+
+#top-judge {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+  padding: 4px 6px 4px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  align-self: center;
+}
+
+#top-judge[hidden] {
+  display: none;
+}
+
+#top-judge button {
+  padding: 3px 12px;
+  font: inherit;
+  font-weight: 600;
+  color: #1a1024;
+  background: var(--accent);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+#top-judge:not([hidden]) + .tab-end {
+  margin-left: 12px;
+}
+
+.tabs button {
+  white-space: nowrap;
+}
+
+/* a narrow window: the count gives way and the button stays (its tooltip says the rest) */
+@media (max-width: 1420px) {
+  #top-judge span {
+    display: none;
+  }
+
+  #top-judge {
+    padding-left: 6px;
+  }
+}
