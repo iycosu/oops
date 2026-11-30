@@ -4,7 +4,7 @@ import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } fr
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { loadLevels, type Levels } from "../data/plays";
-import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankByGain, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
+import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -236,8 +236,8 @@ async function findPp() {
   try {
     ppAccuracy = usualAccuracy();
     const hidden = new Set(hiddenNow());
-    ppList = rankByGain(await mapsPp(pool.filter((x) => !hidden.has(x.candidate.map_hash)), ppAccuracy), bestPp());
-    if (!ppList.length) ppNote = "None of the maps like your top pp maps would add pp to what you already hold. Raise the stretch for harder ones.";
+    ppList = rankAroundTop(await mapsPp(pool.filter((x) => !hidden.has(x.candidate.map_hash)), ppAccuracy), bestPp());
+    if (!ppList.length) ppNote = "None of the maps like your top pp maps is worth about as much as your top play and would add pp. Raise the stretch, or allow more mods.";
   } catch (err) {
     ppNote = `pp could not be worked out: ${err}`;
   }
@@ -277,6 +277,7 @@ function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLEle
   const rows: [string, string][] = [
     [`Full combo at ${(ppAccuracy * 100).toFixed(1)}%`, `${Math.round(p.pp)} pp`],
     ["Your best on this map", p.held ? `${Math.round(p.held)} pp` : "not played"],
+    ["Your top play", `${Math.round(Math.max(0, ...bestPp().values()))} pp`],
     ["Adds to your total", `+${p.gain.toFixed(1)} pp`],
     ["Most like your play of", likeName(p)],
   ];
@@ -386,7 +387,7 @@ function paint() {
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Looks for the maps in your library that would add the most pp, ${TRAINER.pp_shown} at a time. It takes the maps of your ${TRAINER.pp_profile_maps} highest pp plays and looks for maps like them: ones that ask no more on any skill (Aim, Speed, Streams and so on, as the model rates the map) than one of those maps did. General level is not used. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula. `,
+          `Looks for the maps in your library that would add the most pp, ${TRAINER.pp_shown} at a time. It takes the maps of your ${TRAINER.pp_profile_maps} highest pp plays and looks for maps like them: ones that ask no more on any skill (Aim, Speed, Streams and so on, as the model rates the map) than one of those maps did. General level is not used. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula. Of those maps it shows the ones worth about as much as your top play (${Math.round(TRAINER.pp_around_top_low * 100)}% to ${Math.round(TRAINER.pp_around_top_high * 100)}% of it), nearest first: a play close to your best is far likelier than a big jump past it. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),
@@ -402,7 +403,7 @@ function paint() {
     if (ppList.length) {
       const library = new Map(data.library.map((m) => [m.map_hash, m]));
       children.push(el("div", { class: "tr-set" }, ppList.slice(ppAt, ppAt + TRAINER.pp_shown).map((p, i) => ppCard(p, i, library))));
-      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} like your top pp maps would add pp.`]));
+      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} like your top pp maps are worth about as much as your top play.`]));
     }
     children.push(skipNote());
     return root.replaceChildren(...children);

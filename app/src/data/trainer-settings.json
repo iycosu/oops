@@ -24,5 +24,7 @@
   "pp_top_plays": 50,
   "pp_shown": 3,
   "pp_profile_maps": 25,
-  "pp_stretch_points": 30
+  "pp_stretch_points": 30,
+  "pp_around_top_low": 0.85,
+  "pp_around_top_high": 1.1
 }

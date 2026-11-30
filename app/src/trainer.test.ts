@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRAINER, buildSet, focusBoards, pickFor, mostLike, ppGain, ppPool, ppProfile, ppTotal, rankByGain, zone, type Ask, type Candidate, type PpSource } from "./data/trainer";
+import { TRAINER, buildSet, focusBoards, pickFor, mostLike, ppGain, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type Candidate, type PpSource } from "./data/trainer";
 
 const boards = ["general", "aim", "aim_control", "speed", "streams", "spaced_streams", "finger_control", "reading", "slider_tech"];
 const levels: Record<string, number | null> = { general: 600, aim: 500, aim_control: 520, speed: 540, streams: 700, spaced_streams: 710, finger_control: 720, reading: 730, slider_tech: 740 };
@@ -96,11 +96,13 @@ describe("the pp trainer", () => {
     expect(ppPool(list, top, skills, { mods: ["", "DT"], stretch: 30 }, 1).map((x) => x.candidate.map_hash)).toEqual(["hard"]);
     expect(ppPool(list, [], skills, { mods: [""], stretch: 30 }, 10)).toEqual([]);
   });
-  it("ranks by what each map would add, one entry per map", () => {
-    const best = new Map([["held", 250]]);
+  it("suggests maps worth about the player's top play, nearest first, one entry per map", () => {
+    const best = new Map([["top", 300], ["held", 290]]);
     const like = src("t", 300, {});
-    const got = rankByGain([{ candidate: cand("held", "", 700), like, pp: 240, stars: 6 }, { candidate: cand("new", "", 700), like, pp: 200, stars: 6 }, { candidate: cand("new", "HD", 710), like, pp: 220, stars: 6.3 }, { candidate: cand("bad", "", 700), like, pp: null, stars: null }], best);
-    expect(got.map((p) => [p.candidate.map_hash, p.candidate.mods])).toEqual([["new", "HD"]]);
-    expect(got[0].gain).toBeCloseTo(220 * 0.95);
+    const x = (hash: string, mods: string, pp: number | null) => ({ candidate: cand(hash, mods, 700), like, pp, stars: 6 });
+    const got = rankAroundTop([x("far", "", 420), x("low", "", 200), x("near", "", 310), x("under", "", 280), x("held", "", 285), x("two", "", 270), x("two", "HD", 296), x("bad", "", null)], best, 0.85, 1.1);
+    // 420 is too far past the top play, 200 too far under it; "held" adds nothing; "two" is taken under HD, the nearer one
+    expect(got.map((p) => [p.candidate.map_hash, p.candidate.mods, p.pp])).toEqual([["two", "HD", 296], ["near", "", 310], ["under", "", 280]]);
+    expect(got.every((p) => p.gain > 0)).toBe(true);
   });
 });
