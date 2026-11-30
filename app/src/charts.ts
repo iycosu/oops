@@ -287,3 +287,117 @@ export function drawLanding(
     if (typeof zones.centre === "number") say("centre", zones.centre, cx, cy, "center");
   }
 }
+
+/** One line of a limit graph: a kind of tapping, or one key's share of it. */
+export interface LimitLine {
+  name: string;
+  colour: string;
+  /** per BPM step: the raw value (the dot) and the same made to run one way (the line) */
+  rows: { bpm: number; timing: number | null; timingLine: number | null; miss: number | null; missLine: number | null }[];
+  /** where the limits are, when the core found them */
+  timingLimit: number | null;
+  missLimit: number | null;
+  /** what the legend says after the name */
+  says: string;
+}
+
+/**
+ * A player's limits on one kind of tapping: timing kept against BPM on top and,
+ * when `misses`, the miss rate against BPM underneath, with each line's limit
+ * as a dashed upright. Everything drawn is the core's; nothing is fitted here.
+ */
+export function drawLimit(canvas: HTMLCanvasElement, height: number, lines: LimitLine[], misses: boolean) {
+  const drawn = lines.filter((l) => l.rows.length);
+  if (!drawn.length) return nothing(canvas, height, "Too few fast notes in this time range");
+  const { g, W, H } = fit(canvas, height);
+  const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
+  // the legend: one row per line, with its numbers
+  g.font = "12px sans-serif";
+  g.textBaseline = "middle";
+  g.textAlign = "left";
+  lines.forEach((l, i) => {
+    g.fillStyle = l.colour;
+    g.fillRect(8, 6 + i * 17, 10, 8);
+    g.fillStyle = css("--text");
+    g.fillText(`${l.name}: ${l.says}`, 24, 10 + i * 17);
+  });
+  const top = 12 + lines.length * 17;
+  const [left, right, bottom, gap, label] = [52, 10, 22, 8, 15];
+  const bpms = drawn.flatMap((l) => [...l.rows.map((r) => r.bpm), ...(l.timingLimit ? [l.timingLimit] : []), ...(misses && l.missLimit ? [l.missLimit] : [])]);
+  const [b0, b1] = [Math.min(...bpms) - 5, Math.max(...bpms) + 5];
+  const X = (b: number) => left + ((b - b0) / (b1 - b0 || 1)) * (W - left - right);
+  const room = H - top - bottom - label - (misses ? gap + label : 0);
+  const parts: { name: string; y0: number; h: number; raw: (r: LimitLine["rows"][number]) => number | null; line: (r: LimitLine["rows"][number]) => number | null; limit: (l: LimitLine) => number | null }[] = [
+    { name: "Timing kept on the notes hit", y0: top + label, h: misses ? room * 0.55 : room, raw: (r) => r.timing, line: (r) => r.timingLine, limit: (l) => l.timingLimit },
+  ];
+  if (misses) parts.push({ name: "Miss rate", y0: top + label + room * 0.55 + gap + label, h: room * 0.45, raw: (r) => r.miss, line: (r) => r.missLine, limit: (l) => l.missLimit });
+  for (const part of parts) {
+    const values = drawn.flatMap((l) => l.rows.flatMap((r) => [part.raw(r), part.line(r)])).filter((v): v is number => typeof v === "number");
+    if (!values.length) continue;
+    let [lo, hi] = [Math.min(...values), Math.max(...values)];
+    if (hi === lo) [lo, hi] = [lo - 0.01, hi + 0.01];
+    const pad = (hi - lo) * 0.1;
+    [lo, hi] = [Math.max(0, lo - pad), hi + pad];
+    const Y = (v: number) => part.y0 + part.h - ((v - lo) / (hi - lo)) * part.h;
+    g.strokeStyle = css("--line");
+    g.lineWidth = 1;
+    g.strokeRect(left, part.y0, W - left - right, part.h);
+    g.fillStyle = css("--muted");
+    g.font = "11px ui-monospace, monospace";
+    g.textBaseline = "middle";
+    g.textAlign = "right";
+    g.fillText(pct(hi), left - 5, part.y0 + 6);
+    g.fillText(pct(lo), left - 5, part.y0 + part.h - 6);
+    g.save();
+    g.beginPath();
+    g.rect(left, part.y0, W - left - right, part.h);
+    g.clip();
+    for (const l of drawn) {
+      g.strokeStyle = g.fillStyle = l.colour;
+      g.globalAlpha = 0.5;
+      for (const r of l.rows) {
+        const v = part.raw(r);
+        if (typeof v !== "number") continue;
+        g.beginPath();
+        g.arc(X(r.bpm), Y(v), 2.4, 0, 7);
+        g.fill();
+      }
+      g.globalAlpha = 1;
+      g.lineWidth = 1.8;
+      g.lineJoin = "round";
+      g.beginPath();
+      let started = false;
+      for (const r of l.rows) {
+        const v = part.line(r);
+        if (typeof v !== "number") continue;
+        if (started) g.lineTo(X(r.bpm), Y(v));
+        else g.moveTo(X(r.bpm), Y(v));
+        started = true;
+      }
+      g.stroke();
+      const at = part.limit(l);
+      if (at) {
+        g.setLineDash([5, 4]);
+        g.lineWidth = 1.4;
+        g.beginPath();
+        g.moveTo(X(at), part.y0);
+        g.lineTo(X(at), part.y0 + part.h);
+        g.stroke();
+        g.setLineDash([]);
+      }
+    }
+    g.restore();
+    g.fillStyle = css("--muted");
+    g.font = "11px sans-serif";
+    g.textAlign = "left";
+    g.textBaseline = "bottom";
+    g.fillText(part.name, left, part.y0 - 3);
+  }
+  // BPM along the bottom, every 10 or 20
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  const every = (b1 - b0) / 10 > (W - left - right) / 46 ? 20 : 10;
+  for (let b = Math.ceil(b0 / every) * every; b <= b1; b += every) g.fillText(String(b), X(b), H - bottom + 5);
+}

@@ -140,6 +140,14 @@ def test_plays_carry_a_stats_block_and_groups_of_them_become_graph_numbers(tmp_p
     assert "by_difficulty" not in boards["aim"]  # graph 3 was dropped at core 1.0.12
     assert {"top_speed", "press_speed", "press_share_of_top", "hardest_braking"} <= set(boards["aim_control"]["cursor"])
     assert boards["speed"]["by_bpm"] and boards["speed"]["peak_bpm_five_hits"] > 100
+    # the limits of the Speed page (core 1.0.14): every kind of tapping, both keys together and each key, and the rule used
+    limit = boards["speed"]["limit"]
+    kinds = [k + key for k in ("bursts", "streams", "long_streams", "single_tap") for key in ("", "_key_1", "_key_2")]
+    assert set(kinds) | {"rule"} == set(limit) and {"timing_drop", "miss_factor", "step_bpm", "min_notes"} <= set(limit["rule"])
+    for k in kinds:
+        assert limit[k]["timing_status"] in ("found", "not_reached", "too_few")
+        assert limit[k]["miss_status"] in (("not_measured",) if k.startswith("single_tap") else ("found", "not_reached", "too_few"))
+        assert (limit[k]["timing_limit_bpm"] is not None) == (limit[k]["timing_status"] == "found")
     assert {"up_to_20", "from_21_to_60", "from_61", "by_length", "comfort_bpm"} <= set(boards["streams"])
     assert {"miss_zone", "hit_landing", "hit_grid", "by_spacing", "comfort_spacing_radii"} <= set(boards["spaced_streams"])
     assert {"funky", "plain"} <= set(boards["finger_control"])

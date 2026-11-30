@@ -256,7 +256,17 @@
    3,
    4
   ],
-  "note": "settings of the skill pages. comfort 0.85: iyc 2026-11-30 01:03 (\"lets set comfort at 85% its fine if they don't populate. i want this to be a high bar\"; 0.95 on 11-29, 0.90 at 00:05). spacing_rule all_smaller_pass: the largest comfortable spacing needs every smaller spacing to pass too (iyc's option 1, tested 00:15; shipped alone on Claude's recommendation). The rest are proposals of the model session; all are levers. zone_factor 1.1 and zone_floor_radii 1.5: the circle round a missed stream note (iyc 2026-11-30 01:32, after the drawing). run_gap_max_beats 0.345: a run is a stream only when its gaps are a third of a beat or shorter by the map tempo (iyc 2026-11-30 01:51); slow streams under 130 BPM stay out (iyc, same message). spacing_from_radii 0.5: stacked notes do not count as a spacing passed (Claude). funky_grid_tol 0.12: a funky rhythm note is one whose gap is not a whole number of quarter beats (iyc 2026-11-30 02:11, option 2, fast sixths in). Failed plays and No Fail plays get no stats block (iyc 2026-11-30 02:25)"
+  "note": "settings of the skill pages. comfort 0.85: iyc 2026-11-30 01:03 (\"lets set comfort at 85% its fine if they don't populate. i want this to be a high bar\"; 0.95 on 11-29, 0.90 at 00:05). spacing_rule all_smaller_pass: the largest comfortable spacing needs every smaller spacing to pass too (iyc's option 1, tested 00:15; shipped alone on Claude's recommendation). The rest are proposals of the model session; all are levers. zone_factor 1.1 and zone_floor_radii 1.5: the circle round a missed stream note (iyc 2026-11-30 01:32, after the drawing). run_gap_max_beats 0.345: a run is a stream only when its gaps are a third of a beat or shorter by the map tempo (iyc 2026-11-30 01:51); slow streams under 130 BPM stay out (iyc, same message). spacing_from_radii 0.5: stacked notes do not count as a spacing passed (Claude). funky_grid_tol 0.12: a funky rhythm note is one whose gap is not a whole number of quarter beats (iyc 2026-11-30 02:11, option 2, fast sixths in). Failed plays and No Fail plays get no stats block (iyc 2026-11-30 02:25)",
+  "jump_gap_min_ms": 60.0,
+  "jump_gap_max_ms": 260.0,
+  "jump_gap_tol": 0.2,
+  "limit_step_bpm": 10,
+  "limit_from_bpm": 140,
+  "limit_min_notes": 150,
+  "limit_min_steps": 4,
+  "limit_timing_drop": 0.1,
+  "limit_miss_factor": 2.0,
+  "alternating_share": 0.8
  },
  "fit_wants": {
   "decided": "iyc 2026-11-30: 03:36 no plays at a speed other than the standard one ('they are not considered \"ranked\" by osu! so lets stick to their standard for now'); 03:39 Difficulty Adjust out, the harmless list is exhaustive; 03:41 No Fail out of the fit ('nf is harmless in terms of ranking players, but for the fit they need to be excluded'); 03:44 the exporter sends only what the fit will use, the rule in the core and the release. Ranked and approved maps only, failed and incomplete plays out: the fit's rules since fit v5. 15:11 signed-out plays out and no beatmap files in the zip ('1. leave them out 2. no we dont need them for now').",

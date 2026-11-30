@@ -16,7 +16,7 @@ import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.12'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.14'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
