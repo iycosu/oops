@@ -570,6 +570,69 @@ pub fn trainer_pp(core: &Core, folders: &[&Path], work_folder: &Path, picks: &[(
     Ok(answer?["results"].clone())
 }
 
+/// Bundle the player's plays the model's fit wants, and that were not sent
+/// before, into one zip in `out_folder`, named from the date and the
+/// player's id number. Which plays are wanted is decided in the core (see
+/// `export_plays` in cli.py). With `dry` nothing is written or noted: the
+/// answer only says how many plays and maps an export would hold.
+#[allow(clippy::too_many_arguments)]
+pub fn export_plays(
+    core: &Core,
+    conn: &mut oops_db::Connection,
+    owner_id: i64,
+    folders: &[&Path],
+    work_folder: &Path,
+    out_folder: &Path,
+    app_version: &str,
+    dry: bool,
+    now: i64,
+) -> Result<Value, String> {
+    let stamp = core_stamp(core)?;
+    let inputs = oops_db::level_inputs(conn, owner_id, &stamp)?;
+    let already = oops_db::exported(conn, owner_id)?;
+    let maps = oops_db::play_maps(conn, owner_id)?;
+    // why the core's levels left each play out; a play it counted has an empty list, and without levels nothing is known
+    let left_out: Option<Value> = oops_db::levels(conn, owner_id)?
+        .filter(|(s, ..)| *s == stamp)
+        .and_then(|(_, _, result, _)| serde_json::from_str::<Value>(&result).ok())
+        .map(|r| r["reasons"].clone());
+    let find = |hash: &str| folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file());
+    let plays: Vec<Value> = inputs
+        .iter()
+        .filter(|p| !already.contains(&p.replay_hash))
+        .filter_map(|p| {
+            let header: Value = serde_json::from_str(&p.header).ok()?;
+            let map_hash = maps.get(&p.replay_hash);
+            Some(serde_json::json!({
+                "id": p.replay_hash,
+                "header": header,
+                "facts": { "map_status": p.map_status, "signed_in": p.signed_in },
+                "left_out": left_out.as_ref().map(|r| r.get(&p.replay_hash).cloned().unwrap_or_else(|| serde_json::json!([]))),
+                "replay": find(&p.replay_hash),
+                "map": map_hash.and_then(|h| find(h)),
+                "map_hash": map_hash,
+            }))
+        })
+        .collect();
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let file = work_folder.join("export.json");
+    let input = serde_json::json!({ "player_id": owner_id, "plays": plays, "out_folder": out_folder, "dry": dry, "app_version": app_version });
+    std::fs::write(&file, input.to_string()).map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let answer = core.in_background().run(&["export".into(), "--input".into(), file.clone().into()]);
+    let _ = std::fs::remove_file(&file);
+    let mut answer = answer?;
+    let sent: Vec<String> = answer["sent"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    if !dry && !sent.is_empty() {
+        oops_db::save_exported(conn, owner_id, &sent, answer["file"].as_str().unwrap_or(""), now)?;
+    }
+    answer["already_sent"] = serde_json::json!(already.len());
+    answer["levels_known"] = serde_json::json!(left_out.is_some());
+    if let Some(o) = answer.as_object_mut() {
+        o.remove("sent");
+    }
+    Ok(answer)
+}
+
 /// Work the player's levels out anew from every valued play, and store them.
 /// The two facts that decide whether a play counts but aren't in its files
 /// (the map's online status, signed in or not) are passed as the app knows
@@ -911,6 +974,22 @@ mod tests {
                 > 1.0
         );
         assert!(!dir.join("skill-stats.json").exists());
+        // export: the plays the core's levels count go into one zip named from the date and the player's id; none is sent twice
+        let out = dir.join("out");
+        let dry = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", true, 6).unwrap();
+        let wanted = dry["plays"].as_i64().unwrap();
+        assert!(wanted >= 1 && wanted <= judged as i64, "{dry}");
+        assert!(dry["file"].is_null() && !out.exists(), "a dry run writes nothing");
+        assert_eq!(dry["rule"], "counted_by_levels");
+        let done = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", false, 6).unwrap();
+        let file = PathBuf::from(done["file"].as_str().unwrap());
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with("oops-4049894-20") && name.ends_with(".zip"), "{name}");
+        assert!(file.is_file() && done["bytes"].as_i64().unwrap() > 10_000);
+        assert_eq!((done["plays"].as_i64(), done["maps"].as_i64() <= done["plays"].as_i64()), (Some(wanted), true));
+        let again = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", false, 7).unwrap();
+        assert_eq!((again["plays"].as_i64(), again["already_sent"].as_i64(), again["file"].is_null()), (Some(0), Some(wanted), true));
+        assert!(!dir.join("export.json").exists());
     }
 
     #[test]

@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -282,6 +282,21 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 10 {
+        // Export: which plays were put into an export file, so none is sent twice.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE exported (
+               owner_id    INTEGER NOT NULL,
+               replay_hash TEXT NOT NULL,
+               at          INTEGER NOT NULL,
+               file        TEXT NOT NULL,
+               PRIMARY KEY (owner_id, replay_hash)
+             );
+             PRAGMA user_version = 10;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -423,6 +438,46 @@ pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, 
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
     Ok((library, maps))
+}
+
+/// The plays already put into an export file.
+pub fn exported(conn: &Connection, owner_id: i64) -> Result<std::collections::HashSet<String>, String> {
+    let mut q = conn.prepare("SELECT replay_hash FROM exported WHERE owner_id = ?1").map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map([owner_id], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<std::collections::HashSet<String>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// Note that these plays went into an export file.
+pub fn save_exported(conn: &mut Connection, owner_id: i64, replays: &[String], file: &str, now: i64) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    for r in replays {
+        tx.execute("INSERT OR REPLACE INTO exported (owner_id, replay_hash, at, file) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![owner_id, r, now, file])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// Forget what was exported, so the next export holds everything again.
+pub fn forget_exported(conn: &Connection, owner_id: i64) -> Result<(), String> {
+    conn.execute("DELETE FROM exported WHERE owner_id = ?1", [owner_id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Each of the player's plays with its map's hash.
+pub fn play_maps(conn: &Connection, owner_id: i64) -> Result<std::collections::HashMap<String, String>, String> {
+    let mut q = conn
+        .prepare("SELECT replay_hash, map_hash FROM plays WHERE owner_id = ?1 AND map_hash IS NOT NULL")
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map([owner_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<std::collections::HashMap<String, String>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
 }
 
 /// Note that these maps were suggested to the player now.

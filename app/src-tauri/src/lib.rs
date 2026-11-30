@@ -361,6 +361,23 @@ async fn levels(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
     oops_core_runner::levels_update(&core, &conn, user_id, &data.join("work"), &data.join("model-cache"), now())
 }
 
+/// Export: bundle the plays the model's fit wants, and that were not sent
+/// before, into one zip in the Downloads folder. `dry` only counts.
+/// `forget` first forgets what was sent, so everything is bundled again.
+#[tauri::command]
+async fn export_plays(app: tauri::AppHandle, user_id: i64, dry: bool, forget: bool) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let out = app.path().download_dir().map_err(|e| format!("can't find your Downloads folder: {e}"))?;
+    let mut conn = open_db(&app)?;
+    if forget {
+        oops_db::forget_exported(&conn, user_id)?;
+    }
+    let version = app.package_info().version.to_string();
+    oops_core_runner::export_plays(&scoring_core(&app)?, &mut conn, user_id, &[&archive, &osu], &data.join("work"), &out, &version, dry, now())
+}
+
 /// How many of the chosen player's plays have no pp yet.
 #[tauri::command]
 async fn pp_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
@@ -417,6 +434,7 @@ pub fn run() {
             trainer_data,
             trainer_estimate,
             trainer_pp,
+            export_plays,
             pp_waiting,
             pp_step,
             plays_sync,

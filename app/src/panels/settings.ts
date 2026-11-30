@@ -14,7 +14,7 @@ import {
   stepTextSize,
 } from "../data/settings";
 import { DISCORD, openLink } from "../data/links";
-import { checkCore, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers } from "../data/plays";
+import { checkCore, exportPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -168,6 +168,65 @@ export async function initSettings(panel: HTMLElement) {
   speedNote.textContent = "How many processor cores judge your plays at once. More cores finish a full re-judge sooner; the work still runs at the lowest priority, but the PC will run warmer and osu! may stutter if you play meanwhile. A change takes effect within a few seconds, even while judging is running.";
   speedBox.append(speedHead, speedRow, speedNote);
 
+  // Export
+  const exportBox = document.createElement("section");
+  exportBox.className = "ci-sub";
+  const exportHead = document.createElement("h2");
+  exportHead.textContent = "Send your plays to the oO!ps model";
+  const exportNote = document.createElement("p");
+  exportNote.className = "hint";
+  exportNote.textContent =
+    "The model gets better with more players' plays. This button puts your plays, and their beatmap files, into one zip file in your Downloads folder, named from your player ID and the date. oO!ps sends nothing anywhere: you pass the file on yourself (ask in the Discord where to). Only plays the model can use are included, and a play that went into an earlier file is not included again.";
+  const exportStatus = document.createElement("p");
+  exportStatus.className = "hint";
+  exportStatus.setAttribute("role", "status");
+  const exportButton = document.createElement("button");
+  exportButton.type = "button";
+  exportButton.className = "set-button";
+  exportButton.textContent = "Make the file";
+  const exportAgain = document.createElement("button");
+  exportAgain.type = "button";
+  exportAgain.className = "sb-link";
+  exportAgain.textContent = "Start over: include everything again next time";
+  exportAgain.hidden = true;
+  const mb = (bytes?: number) => (typeof bytes === "number" ? `${(bytes / 1_048_576).toFixed(1)} MB` : "");
+  const say = (r: ExportResult, made: boolean) => {
+    const gone = r.files_gone ? ` ${r.files_gone} more can't be included because their files are no longer on this PC.` : "";
+    const before = r.already_sent ? ` ${r.already_sent.toLocaleString("en-US")} went into earlier files.` : "";
+    exportAgain.hidden = !r.already_sent;
+    exportButton.disabled = !r.plays;
+    if (!r.levels_known) return (exportStatus.textContent = "Your levels have not been worked out yet (open the Skills tab once your plays are judged); until then there is nothing to choose from.");
+    if (made && r.file) return (exportStatus.textContent = `Done: ${r.plays.toLocaleString("en-US")} plays and ${r.maps.toLocaleString("en-US")} beatmaps, ${mb(r.bytes)}. The file is ${r.file}.${gone}`);
+    exportStatus.textContent = r.plays
+      ? `${r.plays.toLocaleString("en-US")} plays on ${r.maps.toLocaleString("en-US")} beatmaps are ready to go into a file.${before}${gone}`
+      : `Nothing new to send.${before}${gone}`;
+  };
+  const count = (forget = false) => {
+    const p = currentPlayer();
+    if (!p) return void (exportStatus.textContent = "Choose your player first.");
+    exportStatus.textContent = "Counting…";
+    exportPlays(p, true, forget)
+      .then((r) => say(r, false))
+      .catch((err) => (exportStatus.textContent = `This can't be counted right now: ${err}`));
+  };
+  exportButton.addEventListener("click", () => {
+    const p = currentPlayer();
+    if (!p) return;
+    exportButton.disabled = true;
+    exportStatus.textContent = "Making the file… a full history can take a minute.";
+    exportPlays(p, false)
+      .then((r) => say(r, true))
+      .catch((err) => {
+        exportStatus.textContent = `The file could not be made: ${err}`;
+        exportButton.disabled = false;
+      });
+  });
+  exportAgain.addEventListener("click", () => count(true));
+  document.addEventListener("oops:tab-shown", (e) => {
+    if ((e as CustomEvent<string>).detail === "settings") count();
+  });
+  exportBox.append(exportHead, exportNote, exportButton, exportStatus, exportAgain);
+
   // Community
   const talkBox = document.createElement("section");
   talkBox.className = "ci-sub";
@@ -215,7 +274,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, exportBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());
