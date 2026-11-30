@@ -1,5 +1,6 @@
 // The settings panel. For now: the theme.
 
+import { STRAIN_WARNING, setStrainOn, strainOn } from "../data/strain";
 import {
   DEFAULT_TEXT_SIZE,
   THEMES,
@@ -14,7 +15,7 @@ import {
   stepTextSize,
 } from "../data/settings";
 import { DISCORD, openLink } from "../data/links";
-import { checkCore, exportPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
+import { checkCore, exportPlays, guestPlaysOn, setGuestPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -92,7 +93,33 @@ export async function initSettings(panel: HTMLElement) {
   };
   document.addEventListener("oops:player-changed", showPlayer);
   showPlayer();
-  playerBox.append(playerHead, playerNow, playerNote, change);
+  // guest plays: beside the player choice, since it decides whose plays the app holds
+  const guestRow = document.createElement("div");
+  guestRow.className = "set-guests";
+  const guestLabel = document.createElement("span");
+  guestLabel.textContent = "Include guest plays";
+  const guestSeg = document.createElement("div");
+  guestSeg.className = "ci-seg";
+  guestSeg.setAttribute("role", "group");
+  guestSeg.setAttribute("aria-label", "Include guest plays");
+  const guestButtons = [false, true].map((on) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = on ? "On" : "Off";
+    b.setAttribute("aria-pressed", String(guestPlaysOn() === on));
+    b.addEventListener("click", () => {
+      setGuestPlays(on);
+      guestButtons.forEach((x, i) => x.setAttribute("aria-pressed", String((i === 1) === on)));
+    });
+    return b;
+  });
+  guestSeg.append(...guestButtons);
+  guestRow.append(change, guestLabel, guestSeg);
+  const guestNote = document.createElement("p");
+  guestNote.className = "hint";
+  guestNote.textContent =
+    "Guest plays are the ones osu!lazer saved while nobody was signed in. Switch this on only if those were you: the app can't tell who was playing. They show in your lists marked \"Played on the guest account\" and are valued like any play, but, like every signed-out play, they never move your levels or boards. Plays the app has already brought in are kept if you switch this off again; it only stops bringing in new ones.";
+  playerBox.append(playerHead, playerNow, playerNote, guestRow, guestNote);
 
   // Text size
   const sizeBox = document.createElement("section");
@@ -167,6 +194,39 @@ export async function initSettings(panel: HTMLElement) {
   speedNote.className = "hint";
   speedNote.textContent = "How many processor cores judge your plays at once. More cores finish a full re-judge sooner; the work still runs at the lowest priority, but the PC will run warmer and osu! may stutter if you play meanwhile. A change takes effect within a few seconds, even while judging is running.";
   speedBox.append(speedHead, speedRow, speedNote);
+
+  // Strain: off unless the player switches it on, with the words it must carry
+  const strainBox = document.createElement("section");
+  strainBox.className = "ci-sub";
+  const strainHead = document.createElement("h2");
+  strainHead.textContent = "Strain tab (off unless you switch it on)";
+  const strainNote = document.createElement("div");
+  strainNote.className = "st-warn";
+  for (const line of STRAIN_WARNING) {
+    const p = document.createElement("p");
+    p.textContent = line;
+    strainNote.append(p);
+  }
+  const strainWhat = document.createElement("p");
+  strainWhat.className = "hint";
+  strainWhat.textContent = "The Strain tab estimates, from your replays, how much your tapping hand and your aiming hand were asked for in each session and day, against your own recent limits. Nothing is measured while it is off. Switching it on adds the tab and then measures your plays, the ones from before included, in the background (a minute or two for a long history).";
+  const strainRow = document.createElement("div");
+  strainRow.className = "ci-seg";
+  strainRow.setAttribute("role", "group");
+  strainRow.setAttribute("aria-label", "Strain tab");
+  const strainButtons = [false, true].map((on) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = on ? "On: I have read the above" : "Off";
+    b.setAttribute("aria-pressed", String(strainOn() === on));
+    b.addEventListener("click", () => {
+      setStrainOn(on);
+      strainButtons.forEach((x, i) => x.setAttribute("aria-pressed", String((i === 1) === on)));
+    });
+    return b;
+  });
+  strainRow.append(...strainButtons);
+  strainBox.append(strainHead, strainNote, strainWhat, strainRow);
 
   // Export
   const exportBox = document.createElement("section");
@@ -274,7 +334,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, exportBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, strainBox, exportBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());

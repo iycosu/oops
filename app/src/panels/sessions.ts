@@ -653,6 +653,7 @@ export function initSessions(panel: HTMLElement) {
     chosen = null;
     refreshPlays();
   });
+  document.addEventListener("oops:guests-changed", () => refreshPlays()); // guest plays were switched on or off: read osu!lazer again
   document.addEventListener("oops:worth-changed", paint); // the choice may be made on another screen
   watchLazer();
 }

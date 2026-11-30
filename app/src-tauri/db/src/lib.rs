@@ -22,11 +22,13 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 12;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
 pub const SIGNED_OUT: &str = "signed_out";
+/// Plays made on lazer's guest account (under another name than the player's), brought in because the player asked for them.
+pub const GUEST: &str = "guest";
 
 /// The tables as the first version of the app made them. Never edited:
 /// later changes are added as further steps in `migrate`.
@@ -297,6 +299,30 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 11 {
+        // Strain: each play's demand on the tapping and aiming hand, second by second (JSON), under the measure's version.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE strain (
+               replay_hash TEXT PRIMARY KEY REFERENCES plays(replay_hash),
+               version     TEXT NOT NULL,
+               load        TEXT NOT NULL,
+               at          INTEGER NOT NULL
+             );
+             PRAGMA user_version = 11;
+             COMMIT;",
+        )?;
+    }
+    if version < 12 {
+        // Strain is kept on a fixed scale: each play's strain is stored once, with the limits it was counted
+        // against, and is not counted again when the player's limits move.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE strain ADD COLUMN scored TEXT;
+             PRAGMA user_version = 12;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -438,6 +464,98 @@ pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, 
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
     Ok((library, maps))
+}
+
+/// Up to `limit` of the player's plays with no strain under this version yet, newest first: (replay hash, map hash).
+pub fn to_strain(conn: &Connection, owner_id: i64, version: &str, limit: i64) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut q = conn
+        .prepare(
+            "SELECT p.replay_hash, p.map_hash FROM plays p LEFT JOIN strain s ON s.replay_hash = p.replay_hash AND s.version = ?2
+             WHERE p.owner_id = ?1 AND s.replay_hash IS NULL ORDER BY p.date DESC, p.replay_hash LIMIT ?3",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map(rusqlite::params![owner_id, version, limit], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+pub fn strain_remaining(conn: &Connection, owner_id: i64, version: &str) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT count(*) FROM plays p LEFT JOIN strain s ON s.replay_hash = p.replay_hash AND s.version = ?2
+         WHERE p.owner_id = ?1 AND s.replay_hash IS NULL",
+        rusqlite::params![owner_id, version],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub fn save_strain(conn: &Connection, replay_hash: &str, version: &str, load_json: &str, now: i64) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO strain (replay_hash, version, load, at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(replay_hash) DO UPDATE SET version = excluded.version, load = excluded.load, at = excluded.at, scored = NULL",
+        rusqlite::params![replay_hash, version, load_json, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// The stored strain of the player's plays made since a moment: (replay hash, load as JSON).
+pub fn strain_rows(conn: &Connection, owner_id: i64, version: &str, since: i64) -> Result<Vec<(String, String)>, String> {
+    let mut q = conn
+        .prepare(
+            "SELECT s.replay_hash, s.load FROM strain s JOIN plays p ON p.replay_hash = s.replay_hash
+             WHERE p.owner_id = ?1 AND s.version = ?2 AND p.date >= ?3",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map(rusqlite::params![owner_id, version, since], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// The player's measured plays whose strain has not been fixed yet, oldest first: (replay hash, when played).
+pub fn strain_unscored(conn: &Connection, owner_id: i64, version: &str) -> Result<Vec<(String, i64)>, String> {
+    let mut q = conn
+        .prepare(
+            "SELECT s.replay_hash, p.date FROM strain s JOIN plays p ON p.replay_hash = s.replay_hash
+             WHERE p.owner_id = ?1 AND s.version = ?2 AND s.scored IS NULL AND json_extract(s.load, '$.ok') = 1
+             ORDER BY p.date",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map(rusqlite::params![owner_id, version], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// Fix a play's strain. A play that already has one keeps it: strain is never counted again.
+pub fn save_strain_score(conn: &Connection, replay_hash: &str, scored_json: &str) -> Result<(), String> {
+    conn.execute("UPDATE strain SET scored = ?2 WHERE replay_hash = ?1 AND scored IS NULL", rusqlite::params![replay_hash, scored_json])
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The fixed strain of the player's plays made since a moment: (replay hash, strain as JSON).
+pub fn strain_scores(conn: &Connection, owner_id: i64, version: &str, since: i64) -> Result<Vec<(String, String)>, String> {
+    let mut q = conn
+        .prepare(
+            "SELECT s.replay_hash, s.scored FROM strain s JOIN plays p ON p.replay_hash = s.replay_hash
+             WHERE p.owner_id = ?1 AND s.version = ?2 AND p.date >= ?3 AND s.scored IS NOT NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map(rusqlite::params![owner_id, version, since], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
 }
 
 /// The plays already put into an export file.
@@ -947,7 +1065,7 @@ pub fn level_inputs(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Vec
                 header: r.get(1)?,
                 scored: r.get(2)?,
                 map_status: r.get(3)?,
-                signed_in: off.as_deref() != Some("signed_out"),
+                signed_in: !matches!(off.as_deref(), Some(SIGNED_OUT) | Some(GUEST)),
             })
         })
         .map_err(|e| e.to_string())?;

@@ -281,6 +281,20 @@ def export_plays(data):
     return out
 
 
+def strain_many(items):
+    """The demand of each play on the tapping and aiming hand, second by second (core/strain.py). items: [{"id", "replay", "map"}]."""
+    import strain
+
+    rel = release()
+    out = []
+    for item in items:
+        try:
+            out.append({"id": item["id"], "load": strain.play_load(Path(item["replay"]).read_bytes(), Path(item["map"]).read_bytes(), rel)})
+        except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
+            out.append({"id": item.get("id"), "load": {"ok": False, "why": f"{type(e).__name__}: {e}"[:160]}})
+    return {"version": strain.VERSION, "results": out}
+
+
 def _mods_list(mods):
     """lazer's stored mods as the list form the core takes: ["HD", {"acronym": "DT", "settings": {...}}]."""
     if isinstance(mods, str):
@@ -467,6 +481,9 @@ def run(argv):
     tr = sub.add_parser("trace", help="the cursor's speed, acceleration and jerk at every frame of one play (made on demand, never stored)")
     tr.add_argument("--replay", required=True)
     tr.add_argument("--map", required=True)
+    st = sub.add_parser("strain-many", help="each play's demand on the tapping and aiming hand, second by second")
+    st.add_argument("--list", required=True, help="a JSON file: [{id, replay, map}]")
+    sub.add_parser("strain-version", help="the version of the strain measure")
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
     rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
@@ -533,6 +550,12 @@ def run(argv):
         got = oops.cursor_trace(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release())
         # the positions are left out: the Play inspector already holds the cursor's track
         return {"ok": True, **{k: got.get(k) for k in ("traced", "error", "frames", "rate", "t_real_ms", "speed", "accel", "jerk")}}
+    if args.command == "strain-many":
+        return {"ok": True, **strain_many(json.loads(Path(args.list).read_text(encoding="utf-8")))}
+    if args.command == "strain-version":
+        import strain
+
+        return {"ok": True, "version": strain.VERSION}
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}
 

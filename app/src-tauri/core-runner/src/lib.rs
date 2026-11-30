@@ -569,6 +569,68 @@ pub fn trainer_estimate(core: &Core, folders: &[&Path], work_folder: &Path, pick
     Ok(answer?["results"].clone())
 }
 
+/// The version of the strain measure the packed core holds.
+pub fn strain_version(core: &Core) -> Result<String, String> {
+    Ok(core.run(&["strain-version".into()])?["version"].as_str().unwrap_or("?").to_string())
+}
+
+pub fn strain_waiting(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<i64, String> {
+    oops_db::strain_remaining(conn, owner_id, &strain_version(core)?)
+}
+
+/// Work out the strain of up to `limit` more plays (their demand second by
+/// second, from the replay) and store it. A play whose files are gone is
+/// stored as such, so it isn't tried again.
+pub fn strain_step(core: &Core, conn: &oops_db::Connection, owner_id: i64, folders: &[&Path], work_folder: &Path, limit: i64, now: i64) -> Result<JudgeProgress, String> {
+    let version = strain_version(core)?;
+    let waiting = oops_db::to_strain(conn, owner_id, &version, limit)?;
+    let find = |hash: &str| folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file());
+    let mut list = Vec::new();
+    for (replay_hash, map_hash) in &waiting {
+        match (find(replay_hash), map_hash.as_deref().and_then(find)) {
+            (Some(replay), Some(map)) => list.push(serde_json::json!({ "id": replay_hash, "replay": replay, "map": map })),
+            _ => oops_db::save_strain(conn, replay_hash, &version, r#"{"ok":false,"why":"files_gone"}"#, now)?,
+        }
+    }
+    if !list.is_empty() {
+        std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+        let list_file = work_folder.join("strain-list.json");
+        std::fs::write(&list_file, Value::Array(list).to_string()).map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
+        let answer = core.in_background().run(&["strain-many".into(), "--list".into(), list_file.clone().into()]);
+        let _ = std::fs::remove_file(&list_file);
+        for item in answer?["results"].as_array().into_iter().flatten() {
+            if let Some(id) = item["id"].as_str() {
+                oops_db::save_strain(conn, id, &version, &item["load"].to_string(), now)?;
+            }
+        }
+    }
+    Ok(JudgeProgress { done_now: waiting.len() as i64, remaining: oops_db::strain_remaining(conn, owner_id, &version)? })
+}
+
+/// The stored strain of the player's plays since a moment, as [[replay hash, load]].
+pub fn strain_data(core: &Core, conn: &oops_db::Connection, owner_id: i64, since: i64) -> Result<Value, String> {
+    let rows = oops_db::strain_rows(conn, owner_id, &strain_version(core)?, since)?;
+    Ok(Value::Array(
+        rows.into_iter()
+            .filter_map(|(hash, load)| {
+                let l: Value = serde_json::from_str(&load).ok()?;
+                (l["ok"].as_bool() == Some(true)).then(|| serde_json::json!([hash, l["tap"], l["finger"], l["aim"]]))
+            })
+            .collect(),
+    ))
+}
+
+/// The measured plays whose strain is not fixed yet, oldest first, as [[replay hash, when played]].
+pub fn strain_unscored(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<Value, String> {
+    Ok(serde_json::json!(oops_db::strain_unscored(conn, owner_id, &strain_version(core)?)?))
+}
+
+/// The fixed strain of the player's plays since a moment, as [[replay hash, strain]].
+pub fn strain_scores(core: &Core, conn: &oops_db::Connection, owner_id: i64, since: i64) -> Result<Value, String> {
+    let rows = oops_db::strain_scores(conn, owner_id, &strain_version(core)?, since)?;
+    Ok(Value::Array(rows.into_iter().filter_map(|(hash, scored)| Some(serde_json::json!([hash, serde_json::from_str::<Value>(&scored).ok()?]))).collect()))
+}
+
 /// The pp trainer: pp of a full combo at `accuracy` on each of `picks`
 /// ([map hash, mods]), by osu!'s published formula. A few hundredths of a
 /// second per map; nothing is stored.
@@ -993,6 +1055,28 @@ mod tests {
                 > 1.0
         );
         assert!(!dir.join("skill-stats.json").exists());
+        // strain: every play gets its demand second by second, once
+        let total = strain_waiting(&core, &conn, 4049894).unwrap();
+        assert!(total >= judged as i64);
+        assert_eq!(strain_step(&core, &conn, 4049894, &[&data], &dir, 100, 8).unwrap(), JudgeProgress { done_now: total, remaining: 0 });
+        let strain = strain_data(&core, &conn, 4049894, 0).unwrap();
+        let strain = strain.as_array().unwrap();
+        assert!(strain.len() >= judged, "{} of {judged}", strain.len());
+        let (tap, finger, aim) = (strain[0][1].as_array().unwrap(), strain[0][2].as_array().unwrap(), strain[0][3].as_array().unwrap());
+        assert!(tap.len() > 30 && tap.len() == finger.len() && tap.len() == aim.len());
+        let most = |list: &Vec<Value>| list.iter().filter_map(|v| v.as_f64()).fold(0.0, f64::max);
+        assert!(most(tap) > 3.0 && most(tap) < 30.0 && most(finger) <= most(tap) && most(aim) > 200.0, "{} {} {}", most(tap), most(finger), most(aim));
+        // a play's strain is fixed once and never counted again
+        let open = strain_unscored(&core, &conn, 4049894).unwrap();
+        let open = open.as_array().unwrap();
+        assert_eq!(open.len(), strain.len());
+        assert!(open[0][1].as_i64().unwrap() <= open[open.len() - 1][1].as_i64().unwrap(), "oldest first");
+        let first = open[0][0].as_str().unwrap();
+        oops_db::save_strain_score(&conn, first, r#"{"tap":10}"#).unwrap();
+        oops_db::save_strain_score(&conn, first, r#"{"tap":99}"#).unwrap();
+        let fixed = strain_scores(&core, &conn, 4049894, 0).unwrap();
+        assert_eq!(fixed, serde_json::json!([[first, { "tap": 10 }]]));
+        assert_eq!(strain_unscored(&core, &conn, 4049894).unwrap().as_array().unwrap().len(), strain.len() - 1);
         // the pp trainer's starting point: the highest pp plays, each with its map's level on the boards
         let top = top_pp_maps(&core, &conn, 4049894, 30).unwrap();
         let top = top.as_array().unwrap();

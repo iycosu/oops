@@ -91,6 +91,7 @@ fn plays_sync(
     app: tauri::AppHandle,
     user_id: i64,
     username: Option<String>,
+    guests: Option<bool>,
 ) -> Result<Value, String> {
     use oops_lazer_reader as lazer_data;
     const SIGNED_OUT_ID: i64 = 1;
@@ -114,6 +115,15 @@ fn plays_sync(
                 Some(oops_db::SIGNED_OUT),
                 at,
             )?;
+        }
+    }
+    // Guest plays (Settings): every play of lazer's guest account, whatever name it carries, when the player
+    // says those are theirs. Like signed-out plays they are valued but never move boards or levels.
+    if guests == Some(true) && user_id != SIGNED_OUT_ID {
+        let same_name = username.is_some() && lazer_data::users(&copy)?.iter().any(|u| u.user_id == SIGNED_OUT_ID && u.username == username);
+        if !same_name {
+            let guest = lazer_data::scores(&copy, SIGNED_OUT_ID, None)?;
+            new += oops_db::sync_plays(&mut conn, user_id, SIGNED_OUT_ID, &guest, Some(oops_db::GUEST), at)?;
         }
     }
     serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string())
@@ -408,6 +418,50 @@ async fn pp_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Valu
     serde_json::to_value(step).map_err(|e| e.to_string())
 }
 
+/// Strain: how many of the player's plays have none yet.
+#[tauri::command]
+async fn strain_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
+    oops_core_runner::strain_waiting(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// Strain: work it out for a few more plays. Called repeatedly, like `pp_step`.
+#[tauri::command]
+async fn strain_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let step = oops_core_runner::strain_step(&scoring_core(&app)?, &open_db(&app)?, user_id, &[&archive, &osu], &data.join("work"), limit.clamp(1, 200), now())?;
+    serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
+/// Strain: the stored demand of the player's plays of the last `days` days.
+#[tauri::command]
+async fn strain_data(app: tauri::AppHandle, user_id: i64, days: i64) -> Result<Value, String> {
+    oops_core_runner::strain_data(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 36500) * 86_400)
+}
+
+/// Strain: the measured plays whose strain is not fixed yet.
+#[tauri::command]
+async fn strain_unscored(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    oops_core_runner::strain_unscored(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// Strain: fix the strain of these plays ([replay hash, strain]). A play that has one already keeps it.
+#[tauri::command]
+async fn strain_freeze(app: tauri::AppHandle, scores: Vec<(String, Value)>) -> Result<(), String> {
+    let conn = open_db(&app)?;
+    for (hash, scored) in &scores {
+        oops_db::save_strain_score(&conn, hash, &scored.to_string())?;
+    }
+    Ok(())
+}
+
+/// Strain: the fixed strain of the player's plays of the last `days` days.
+#[tauri::command]
+async fn strain_scores(app: tauri::AppHandle, user_id: i64, days: i64) -> Result<Value, String> {
+    oops_core_runner::strain_scores(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 36500) * 86_400)
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -440,6 +494,12 @@ pub fn run() {
             trainer_estimate,
             trainer_pp,
             export_plays,
+            strain_waiting,
+            strain_step,
+            strain_data,
+            strain_unscored,
+            strain_freeze,
+            strain_scores,
             pp_waiting,
             pp_step,
             plays_sync,
