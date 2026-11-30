@@ -80,7 +80,7 @@ def pp_many(items):
             if isinstance(stats, str):
                 stats = json.loads(stats or "{}")
             # only the mods that change the map decide which calculation can be shared
-            key = (item["map"], json.dumps({k: v for k, v in sorted(mods.items()) if k in ("EZ", "HR", "HD", "DT", "NC", "HT", "DC", "DA")}, sort_keys=True))
+            key = (item["map"], json.dumps({k: v for k, v in sorted(mods.items()) if k in ("EZ", "HR", "HD", "DT", "NC", "HT", "DC", "DA", "FL")}, sort_keys=True))
             if key not in cache:
                 try:
                     text = Path(item["map"]).read_bytes().decode("utf-8-sig", errors="replace")

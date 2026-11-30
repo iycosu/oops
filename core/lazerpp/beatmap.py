@@ -84,6 +84,11 @@ class Obj:
         return (self.x + p[0], self.y + p[1])
 
     @property
+    def stacked_end(self):
+        e, o = self.end_pos, self.stack_offset
+        return (e[0] + o, e[1] + o)
+
+    @property
     def span_count(self):
         return self.repeats + 1
 

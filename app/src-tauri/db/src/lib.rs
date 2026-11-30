@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -189,6 +189,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                at             INTEGER NOT NULL
              );
              PRAGMA user_version = 5;
+             COMMIT;",
+        )?;
+    }
+    if version < 6 {
+        // The pp calculation learned Flashlight. Plays that got no pp because
+        // of a mod are forgotten here, so they are tried again once.
+        conn.execute_batch(
+            "BEGIN;
+             DELETE FROM pp WHERE why = 'mod';
+             PRAGMA user_version = 6;
              COMMIT;",
         )?;
     }
