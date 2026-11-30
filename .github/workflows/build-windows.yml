@@ -49,7 +49,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onedir --console --name oops-core \
             --distpath app/src-tauri/core-dist --workpath build/pyinstaller --specpath build/pyinstaller \
             --paths core --collect-submodules lazerpp \
-            --hidden-import oops --hidden-import check_reference --hidden-import inspect_play \
+            --hidden-import oops --hidden-import check_reference --hidden-import inspect_play --hidden-import strain \
             --add-data "../../core/release:release" core/cli.py
           app/src-tauri/core-dist/oops-core/oops-core.exe version | tee core-version.txt
           grep -q '"numpy":"2.5.3"' core-version.txt

@@ -408,6 +408,28 @@ async fn pp_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Valu
     serde_json::to_value(step).map_err(|e| e.to_string())
 }
 
+/// Strain: how many of the player's plays have none yet.
+#[tauri::command]
+async fn strain_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
+    oops_core_runner::strain_waiting(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// Strain: work it out for a few more plays. Called repeatedly, like `pp_step`.
+#[tauri::command]
+async fn strain_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let step = oops_core_runner::strain_step(&scoring_core(&app)?, &open_db(&app)?, user_id, &[&archive, &osu], &data.join("work"), limit.clamp(1, 200), now())?;
+    serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
+/// Strain: the stored demand of the player's plays of the last `days` days.
+#[tauri::command]
+async fn strain_data(app: tauri::AppHandle, user_id: i64, days: i64) -> Result<Value, String> {
+    oops_core_runner::strain_data(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 3650) * 86_400)
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -440,6 +462,9 @@ pub fn run() {
             trainer_estimate,
             trainer_pp,
             export_plays,
+            strain_waiting,
+            strain_step,
+            strain_data,
             pp_waiting,
             pp_step,
             plays_sync,

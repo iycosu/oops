@@ -2,6 +2,8 @@ import { initGlossary, showTerm } from "./panels/glossary";
 import { initSkills } from "./panels/skills";
 import { initBoards } from "./panels/boards";
 import { initTraining } from "./panels/training";
+import { initStrain } from "./panels/strain";
+import { strainOn } from "./data/strain";
 import { getVersion } from "@tauri-apps/api/app";
 import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
@@ -107,6 +109,15 @@ window.addEventListener("DOMContentLoaded", () => {
   if (skills) initSkills(skills);
   const boards = document.querySelector<HTMLElement>("#boards");
   if (boards) initBoards(boards);
+  // The Strain tab is there only while the player has switched it on in Settings.
+  const strain = document.querySelector<HTMLElement>("#strain");
+  if (strain) initStrain(strain);
+  const strainTab = document.querySelector<HTMLElement>('[data-tab="strain"]');
+  const showStrainTab = () => {
+    if (strainTab) strainTab.hidden = !strainOn();
+  };
+  showStrainTab();
+  document.addEventListener("oops:strain-toggled", showStrainTab);
   const training = document.querySelector<HTMLElement>("#training");
   if (training) initTraining(training);
   const glossary = document.querySelector<HTMLElement>("#glossary");

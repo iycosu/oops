@@ -1987,3 +1987,60 @@ td.none {
   width: 100%;
   margin-top: 8px;
 }
+
+/* ---- strain: the words it must carry, the cards, the graphs ---- */
+
+.st-warn {
+  margin: 10px 0;
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--band-red, #e05a5a);
+  border-left-width: 4px;
+  border-radius: 8px;
+}
+
+.st-warn strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.st-warn p {
+  margin: 4px 0;
+}
+
+.st-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.st-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.st-k {
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.st-v {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-canvas {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+}
+
+#strain {
+  max-width: 1200px;
+}
