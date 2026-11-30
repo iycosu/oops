@@ -7,7 +7,8 @@ import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
-const TOP = 200; // how many plays the list shows
+const TOP = 200; // how many plays the list shows, and how many maps the sum must hold before its graph starts
+const RECENT_DAYS = 90;
 
 let root: HTMLElement;
 let levels: Levels | null = null;
@@ -15,6 +16,7 @@ let problem = "";
 let board = "general";
 let loading = 0;
 let stale = true;
+let span: "all" | "recent" = "all"; // the graph: all time, or only the changes of the last 90 days
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -62,6 +64,17 @@ function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: numb
   g.fillText(day(points[0].date), left, H - bottom + 6);
   g.textAlign = "right";
   g.fillText(day(points[points.length - 1].date), W - right, H - bottom + 6);
+}
+
+/** The map (with its mods) a stored play was on: the core's map key as text. */
+function mapOf(scored: string | null | undefined): string | null {
+  if (!scored) return null;
+  try {
+    const key = (JSON.parse(scored) as { map_key?: unknown }).map_key;
+    return key ? JSON.stringify(key) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** How long ago, in the largest unit that fits: "9 hours ago", "36 days ago", "2 years ago". */
@@ -165,7 +178,43 @@ function paint() {
         el("p", { class: "hint" }, ["The sum after each counted play, worked back over your whole history. Plays are spaced evenly, not by date."]),
       ]),
     );
-    requestAnimationFrame(() => drawLine(canvas, series.filter((p) => typeof p.leaderboard === "number").map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
+    // Which part of the history the graph shows. The sum itself always holds every earlier play.
+    const byHash = new Map(allPlays().map((p) => [p.replay_hash, p.scored]));
+    const points = series.filter((p) => typeof p.leaderboard === "number");
+    let shown = points;
+    let note = "";
+    if (span === "recent") {
+      const since = Date.now() / 1000 - RECENT_DAYS * 86400;
+      shown = points.filter((p) => p.played_at_unix >= since);
+      note = `Only the changes of the last ${RECENT_DAYS} days; plays from before are still in the sum.`;
+    } else {
+      // All time starts at the play that first filled the sum with 200 maps: the steep climb
+      // before that is the list filling up, and it flattens everything after it.
+      const maps = new Set<string>();
+      const full = points.findIndex((p) => {
+        maps.add(mapOf(byHash.get(p.replay_sha256)) ?? p.replay_sha256);
+        return maps.size >= TOP;
+      });
+      if (full > 0) {
+        shown = points.slice(full);
+        note = `Starts at the play that first put ${TOP} maps into the sum (${day(points[full].played_at_unix)}); the climb before that is the list filling up.`;
+      } else note = `The sum holds fewer than ${TOP} maps so far, so the whole history is shown.`;
+    }
+    const seg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "All time" }), el("button", { type: "button", textContent: `Last ${RECENT_DAYS} days` })]);
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Which part of the history the graph shows");
+    (["all", "recent"] as const).forEach((v, i) => {
+      const b = seg.children[i] as HTMLButtonElement;
+      b.setAttribute("aria-pressed", String(span === v));
+      b.addEventListener("click", () => {
+        span = v;
+        paint();
+      });
+    });
+    canvas.before(seg);
+    const hint = canvas.nextElementSibling;
+    if (hint) hint.textContent = shown.length < 2 ? `${span === "recent" ? `No counted play in the last ${RECENT_DAYS} days changed anything to draw.` : "Not enough plays to draw yet."}` : `The sum after each counted play. ${note} Plays are spaced evenly, not by date.`;
+    requestAnimationFrame(() => drawLine(canvas, shown.map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
   } else {
     nodes.push(
       el("section", { class: "ci-sub" }, [
