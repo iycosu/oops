@@ -3,11 +3,12 @@
 import { css, fit } from "../draw";
 import { termLink } from "../data/glossary";
 import { beatmapInGame, openLink } from "../data/links";
-import { Levels, Play, grade, hits, loadLevels, mapName, modList, storedStats } from "../data/plays";
+import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../data/plays";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
-const TOP = 200; // how many plays the list shows
+const TOP = 200; // how many plays the list shows, and how many maps the sum must hold before its graph starts
+const RECENT_DAYS = 90;
 
 let root: HTMLElement;
 let levels: Levels | null = null;
@@ -15,6 +16,7 @@ let problem = "";
 let board = "general";
 let loading = 0;
 let stale = true;
+let span: "all" | "recent" = "all"; // the graph: all time, or only the changes of the last 90 days
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -64,32 +66,69 @@ function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: numb
   g.fillText(day(points[points.length - 1].date), W - right, H - bottom + 6);
 }
 
-/** One entry of the board's ranked list: a play, its value there, and what it adds to the sum. */
-function playRow(rank: number, play: Play, value: number, adds: number): HTMLTableRowElement {
-  const name = el("td", { class: "sb-map" });
+/** The map (with its mods) a stored play was on: the core's map key as text. */
+function mapOf(scored: string | null | undefined): string | null {
+  if (!scored) return null;
+  try {
+    const key = (JSON.parse(scored) as { map_key?: unknown }).map_key;
+    return key ? JSON.stringify(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How long ago, in the largest unit that fits: "9 hours ago", "36 days ago", "2 years ago". */
+function ago(seconds: number): string {
+  const d = Math.max(0, Date.now() / 1000 - seconds);
+  const say = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (d < 3600) return say(Math.max(1, Math.round(d / 60)), "minute");
+  if (d < 86400) return say(Math.round(d / 3600), "hour");
+  if (d < 86400 * 365) return say(Math.round(d / 86400), "day");
+  return say(Math.round(d / (86400 * 365)), "year");
+}
+
+/**
+ * One entry of the board's ranked list, laid out like a best-plays list on a
+ * profile page: grade, then the song with its difficulty and age under it,
+ * mods, then accuracy and the play's value with its weight under them, and
+ * at the far right, largest, what the play adds to the sum.
+ */
+function playRow(rank: number, play: Play, value: number, weight: number, adds: number): HTMLElement {
+  const g = grade(play);
+  const title = el("span", { class: "bd-title" }, [play.title ?? "Map no longer in osu!lazer"]);
   const page = beatmapInGame(play.title ? play.beatmap_id : null);
+  const name = el("div", { class: "bd-song" }, [title, play.title ? el("span", { class: "bd-artist" }, [` by ${play.artist ?? "?"}`]) : ""]);
+  const st = storedStats(play);
+  const h = hits(play);
+  const under = el("div", { class: "bd-under" }, [
+    el("span", { class: "bd-diff" }, [play.difficulty_name ?? ""]),
+    el("span", { title: day(play.date) }, [ago(play.date)]),
+    el("span", { class: h.miss ? "sb-miss" : "" }, [`${h.miss} ${h.miss === 1 ? "miss" : "misses"}`]),
+    ...(typeof st?.unstable_rate === "number" ? [el("span", {}, [`UR ${st.unstable_rate.toFixed(1)}`])] : []),
+  ]);
   if (page) {
-    const link = el("button", { type: "button", class: "sb-link", textContent: mapName(play), title: "Open this map in osu!" });
+    const link = el("button", { type: "button", class: "sb-link", textContent: "open in osu!", title: "Open this map in osu!" });
     link.addEventListener("click", (e) => {
       e.stopPropagation();
       openLink(page).catch(() => {});
     });
-    name.append(link);
-  } else name.append(mapName(play));
-  const st = storedStats(play);
-  const h = hits(play);
-  const row = el("tr", { class: "sb-row", tabIndex: 0 }, [
-    el("td", { class: "n" }, [String(rank)]),
-    el("td", { class: "n" }, [el("strong", {}, [num(value)])]),
-    el("td", { class: "n", title: "What this play adds to the sum: its value, counted less the lower it ranks" }, [adds >= 10 ? num(adds) : adds.toFixed(1)]),
-    name,
-    el("td", {}, [modList(play).join(" ")]),
-    el("td", {}, [grade(play)]),
-    el("td", { class: "n" }, [play.accuracy === null ? "" : `${(play.accuracy * 100).toFixed(2)}%`]),
-    el("td", { class: "n" }, [el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
-    el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
-    el("td", { class: "n" }, [day(play.date)]),
+    under.append(link);
+  }
+  const row = el("div", { class: "bd-row", tabIndex: 0 }, [
+    el("span", { class: "bd-rank" }, [String(rank)]),
+    el("span", { class: `bd-grade g-${g.toLowerCase() || "none"}` }, [g || "–"]),
+    el("div", { class: "bd-name" }, [name, under]),
+    el("span", { class: "bd-mods" }, modList(play).map((m) => el("span", { class: "sb-tag" }, [m]))),
+    el("div", { class: "bd-nums" }, [
+      el("div", {}, [
+        el("span", { class: "bd-acc" }, [play.accuracy === null ? "" : `${(play.accuracy * 100).toFixed(2)}%`]),
+        el("strong", { class: "bd-value", title: "The play's oO!ps value on this board" }, [num(value)]),
+      ]),
+      el("div", { class: "bd-weight" }, [`weighted ${Math.round(weight * 100)}%`]),
+    ]),
+    el("strong", { class: "bd-adds", title: "What this play adds to the sum: its value times its weight" }, [adds >= 10 ? num(adds) : adds.toFixed(1)]),
   ]);
+  row.setAttribute("role", "button");
   const open = () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: play }));
   row.addEventListener("click", open);
   row.addEventListener("keydown", (e) => {
@@ -139,7 +178,43 @@ function paint() {
         el("p", { class: "hint" }, ["The sum after each counted play, worked back over your whole history. Plays are spaced evenly, not by date."]),
       ]),
     );
-    requestAnimationFrame(() => drawLine(canvas, series.filter((p) => typeof p.leaderboard === "number").map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
+    // Which part of the history the graph shows. The sum itself always holds every earlier play.
+    const byHash = new Map(allPlays().map((p) => [p.replay_hash, p.scored]));
+    const points = series.filter((p) => typeof p.leaderboard === "number");
+    let shown = points;
+    let note = "";
+    if (span === "recent") {
+      const since = Date.now() / 1000 - RECENT_DAYS * 86400;
+      shown = points.filter((p) => p.played_at_unix >= since);
+      note = `Only the changes of the last ${RECENT_DAYS} days; plays from before are still in the sum.`;
+    } else {
+      // All time starts at the play that first filled the sum with 200 maps: the steep climb
+      // before that is the list filling up, and it flattens everything after it.
+      const maps = new Set<string>();
+      const full = points.findIndex((p) => {
+        maps.add(mapOf(byHash.get(p.replay_sha256)) ?? p.replay_sha256);
+        return maps.size >= TOP;
+      });
+      if (full > 0) {
+        shown = points.slice(full);
+        note = `Starts at the play that first put ${TOP} maps into the sum (${day(points[full].played_at_unix)}); the climb before that is the list filling up.`;
+      } else note = `The sum holds fewer than ${TOP} maps so far, so the whole history is shown.`;
+    }
+    const seg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "All time" }), el("button", { type: "button", textContent: `Last ${RECENT_DAYS} days` })]);
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Which part of the history the graph shows");
+    (["all", "recent"] as const).forEach((v, i) => {
+      const b = seg.children[i] as HTMLButtonElement;
+      b.setAttribute("aria-pressed", String(span === v));
+      b.addEventListener("click", () => {
+        span = v;
+        paint();
+      });
+    });
+    canvas.before(seg);
+    const hint = canvas.nextElementSibling;
+    if (hint) hint.textContent = shown.length < 2 ? `${span === "recent" ? `No counted play in the last ${RECENT_DAYS} days changed anything to draw.` : "Not enough plays to draw yet."}` : `The sum after each counted play. ${note} Plays are spaced evenly, not by date.`;
+    requestAnimationFrame(() => drawLine(canvas, shown.map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
   } else {
     nodes.push(
       el("section", { class: "ci-sub" }, [
@@ -158,29 +233,18 @@ function paint() {
   const ranked = (sum?.ranked ?? []).slice(0, TOP);
   const rows = ranked.flatMap((e) => {
     const play = byHash.get(e.replay_sha256);
-    return play ? [playRow(e.rank, play, e.value, e.adds)] : [];
+    return play ? [playRow(e.rank, play, e.value, e.weight, e.adds)] : [];
   });
   nodes.push(
     el("section", { class: "ci-sub" }, [
       el("h2", {}, [`Your best ${ranked.length} plays on ${name}`]),
       rows.length
-        ? el("div", { class: "ci-tablewrap" }, [
-            el("table", { class: "sb-table" }, [
-              el("thead", {}, [
-                el("tr", {}, [
-                  ...["#", "Value", "Adds"].map((h) => el("th", { class: "n" }, [h])),
-                  ...["Map", "Mods", "Grade"].map((h) => el("th", {}, [h])),
-                  ...["Accuracy", "Misses", "UR", "Date"].map((h) => el("th", { class: "n" }, [h])),
-                ]),
-              ]),
-              el("tbody", {}, rows),
-            ]),
-          ])
+        ? el("div", { class: "bd-list" }, rows)
         : el("p", { class: "empty" }, ["No counted plays on this board yet."]),
       el("p", { class: "hint" }, [
-        "Your best play of each map, best first; a second play of the same map and mods is not listed. Value is the play's ",
+        "Your best play of each map, best first; a second play of the same map and mods is not listed. In each row: accuracy, then the play's ",
         termLink("oops-level", "oO!ps value"),
-        " on the board, in points; Adds is what it puts into the sum. Click a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector.",
+        " on the board in points, with its weight under it; the large number on the right is what the play adds to the sum (value times weight). Click a play to open it in the Play inspector.",
       ]),
     ]),
   );
