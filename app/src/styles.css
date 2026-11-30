@@ -2044,3 +2044,10 @@ td.none {
 #strain {
   max-width: 1200px;
 }
+
+.set-guests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}

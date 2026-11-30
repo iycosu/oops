@@ -91,6 +91,7 @@ fn plays_sync(
     app: tauri::AppHandle,
     user_id: i64,
     username: Option<String>,
+    guests: Option<bool>,
 ) -> Result<Value, String> {
     use oops_lazer_reader as lazer_data;
     const SIGNED_OUT_ID: i64 = 1;
@@ -114,6 +115,15 @@ fn plays_sync(
                 Some(oops_db::SIGNED_OUT),
                 at,
             )?;
+        }
+    }
+    // Guest plays (Settings): every play of lazer's guest account, whatever name it carries, when the player
+    // says those are theirs. Like signed-out plays they are valued but never move boards or levels.
+    if guests == Some(true) && user_id != SIGNED_OUT_ID {
+        let same_name = username.is_some() && lazer_data::users(&copy)?.iter().any(|u| u.user_id == SIGNED_OUT_ID && u.username == username);
+        if !same_name {
+            let guest = lazer_data::scores(&copy, SIGNED_OUT_ID, None)?;
+            new += oops_db::sync_plays(&mut conn, user_id, SIGNED_OUT_ID, &guest, Some(oops_db::GUEST), at)?;
         }
     }
     serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string())

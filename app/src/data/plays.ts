@@ -337,6 +337,7 @@ export function mapStatusTag(play: Play): string | null {
 
 export const OFF_BOARDS_REASONS: Record<string, string> = {
   signed_out: "Played while signed out",
+  guest: "Played on the guest account",
 };
 
 const GRADES: Record<number, string> = { [-1]: "F", 0: "D", 1: "C", 2: "B", 3: "A", 4: "S", 5: "S+", 6: "SS", 7: "SS+" };
@@ -469,8 +470,26 @@ export function summarise(list: Play[]): SessionSummary {
 // ---- reading and syncing ---------------------------------------------------
 
 /** Bring the app's record up to date with osu!lazer. */
+/** Whether plays of osu!lazer's guest account are brought in as the player's own (Settings). Off unless they say so. */
+export function guestPlaysOn(): boolean {
+  try {
+    return localStorage.getItem("oops.guests") === "on";
+  } catch {
+    return false;
+  }
+}
+
+export function setGuestPlays(on: boolean) {
+  try {
+    localStorage.setItem("oops.guests", on ? "on" : "off");
+  } catch {
+    // it holds until the app is closed
+  }
+  document.dispatchEvent(new CustomEvent("oops:guests-changed"));
+}
+
 export async function syncPlays(player: Player): Promise<SyncSummary> {
-  if (isTauri()) return invoke("plays_sync", { userId: player.user_id, username: player.username });
+  if (isTauri()) return invoke("plays_sync", { userId: player.user_id, username: player.username, guests: guestPlaysOn() });
   return { total: demoPlays().length, new: 0, gone_from_lazer: 1, to_archive: 0 };
 }
 

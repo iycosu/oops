@@ -27,6 +27,8 @@ const SCHEMA_VERSION: i64 = 12;
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
 pub const SIGNED_OUT: &str = "signed_out";
+/// Plays made on lazer's guest account (under another name than the player's), brought in because the player asked for them.
+pub const GUEST: &str = "guest";
 
 /// The tables as the first version of the app made them. Never edited:
 /// later changes are added as further steps in `migrate`.
@@ -1063,7 +1065,7 @@ pub fn level_inputs(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Vec
                 header: r.get(1)?,
                 scored: r.get(2)?,
                 map_status: r.get(3)?,
-                signed_in: off.as_deref() != Some("signed_out"),
+                signed_in: !matches!(off.as_deref(), Some(SIGNED_OUT) | Some(GUEST)),
             })
         })
         .map_err(|e| e.to_string())?;

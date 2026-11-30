@@ -15,7 +15,7 @@ import {
   stepTextSize,
 } from "../data/settings";
 import { DISCORD, openLink } from "../data/links";
-import { checkCore, exportPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
+import { checkCore, exportPlays, guestPlaysOn, setGuestPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -93,7 +93,33 @@ export async function initSettings(panel: HTMLElement) {
   };
   document.addEventListener("oops:player-changed", showPlayer);
   showPlayer();
-  playerBox.append(playerHead, playerNow, playerNote, change);
+  // guest plays: beside the player choice, since it decides whose plays the app holds
+  const guestRow = document.createElement("div");
+  guestRow.className = "set-guests";
+  const guestLabel = document.createElement("span");
+  guestLabel.textContent = "Include guest plays";
+  const guestSeg = document.createElement("div");
+  guestSeg.className = "ci-seg";
+  guestSeg.setAttribute("role", "group");
+  guestSeg.setAttribute("aria-label", "Include guest plays");
+  const guestButtons = [false, true].map((on) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = on ? "On" : "Off";
+    b.setAttribute("aria-pressed", String(guestPlaysOn() === on));
+    b.addEventListener("click", () => {
+      setGuestPlays(on);
+      guestButtons.forEach((x, i) => x.setAttribute("aria-pressed", String((i === 1) === on)));
+    });
+    return b;
+  });
+  guestSeg.append(...guestButtons);
+  guestRow.append(change, guestLabel, guestSeg);
+  const guestNote = document.createElement("p");
+  guestNote.className = "hint";
+  guestNote.textContent =
+    "Guest plays are the ones osu!lazer saved while nobody was signed in. Switch this on only if those were you: the app can't tell who was playing. They show in your lists marked \"Played on the guest account\" and are valued like any play, but, like every signed-out play, they never move your levels or boards. Plays the app has already brought in are kept if you switch this off again; it only stops bringing in new ones.";
+  playerBox.append(playerHead, playerNow, playerNote, guestRow, guestNote);
 
   // Text size
   const sizeBox = document.createElement("section");
