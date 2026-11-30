@@ -277,7 +277,7 @@ pub fn judge_step(
     };
     let cant = |hash: &str, reason: &str, error: &str| {
         let header = serde_json::json!({ "judged": false, "reasons": [reason], "error": error }).to_string();
-        oops_db::save_judged(conn, hash, &stamp, false, &header, None, now)
+        oops_db::save_judged(conn, hash, &stamp, false, &header, None, None, now)
     };
     let mut list = Vec::new();
     for (replay_hash, map_hash, mods) in &waiting {
@@ -313,7 +313,8 @@ pub fn judge_step(
                     let ok = header["judged"].as_bool() == Some(true);
                     let scored = (ok && item["map_key"].is_array())
                         .then(|| serde_json::json!({ "map_key": item["map_key"], "boards": item["boards"] }).to_string());
-                    oops_db::save_judged(conn, id, &stamp, ok, &header.to_string(), scored.as_deref(), now)?;
+                    let stats = (ok && item["stats"].is_object()).then(|| item["stats"].to_string());
+                    oops_db::save_judged(conn, id, &stamp, ok, &header.to_string(), scored.as_deref(), stats.as_deref(), now)?;
                 }
                 None => cant(id, "unreadable", item["error"].as_str().unwrap_or(""))?,
             }
@@ -368,6 +369,44 @@ pub fn levels_update(
     let answer = answer?;
     oops_db::save_levels(conn, owner_id, &stamp, plays.len() as i64, &answer.to_string(), now)?;
     Ok(answer)
+}
+
+/// The numbers for the skill pages' graphs. `groups` is the screens' own
+/// choice of plays: `[{"id": ..., "plays": [replay hash, ...]}]` (one group
+/// per session and one for the whole time range). `levels` is passed on to
+/// the core as it is (`{group id: {board id: points}}`, or null). The stored
+/// blocks are looked up here and sent once each; every definition is the core's.
+pub fn skill_stats(
+    core: &Core,
+    conn: &oops_db::Connection,
+    owner_id: i64,
+    groups: &Value,
+    levels: &Value,
+    work_folder: &Path,
+) -> Result<Value, String> {
+    let stamp = core_stamp(core)?;
+    let wanted: std::collections::HashSet<&str> = groups
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|g| g["plays"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let mut blocks = serde_json::Map::new();
+    for (replay, block) in oops_db::skill_stats_blocks(conn, owner_id, &stamp)? {
+        if wanted.contains(replay.as_str()) {
+            if let Ok(v) = serde_json::from_str::<Value>(&block) {
+                blocks.insert(replay, v);
+            }
+        }
+    }
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let file = work_folder.join("skill-stats.json");
+    std::fs::write(&file, serde_json::json!({ "blocks": blocks, "groups": groups, "levels": levels }).to_string())
+        .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let answer = core.in_background().run(&["skill-stats".into(), "--input".into(), file.clone().into()]);
+    let _ = std::fs::remove_file(&file);
+    answer
 }
 
 /// The player's stored levels, if they were made by the core in this
@@ -498,6 +537,15 @@ mod tests {
         assert!(levels["boards"]["general"]["level"].as_f64().unwrap() > 100.0);
         assert_eq!(levels_stored(&core, &conn, 4049894).unwrap().unwrap()["boards"]["general"]["level"], levels["boards"]["general"]["level"]);
         assert!(!dir.join("levels-plays.json").exists());
+        // the skill pages' numbers: every valued play has a stored block, and the core turns groups of them into graphs' numbers
+        let with_block: Vec<String> = oops_db::skill_stats_blocks(&conn, 4049894, &stamp).unwrap().into_iter().map(|(r, _)| r).collect();
+        assert_eq!(with_block.len(), judged);
+        let groups = serde_json::json!([{ "id": "all", "plays": with_block }, { "id": "one", "plays": [with_block[0]] }, { "id": "none", "plays": ["nope"] }]);
+        let stats = skill_stats(&core, &conn, 4049894, &groups, &Value::Null, &dir).unwrap();
+        let got = stats["groups"].as_array().unwrap();
+        assert_eq!((got[0]["plays"].as_i64(), got[1]["plays"].as_i64(), got[2]["plays"].as_i64()), (Some(judged as i64), Some(1), Some(0)));
+        assert!(got[0]["boards"]["aim"]["offset_pct_of_radius"].as_f64().unwrap() > 1.0);
+        assert!(!dir.join("skill-stats.json").exists());
     }
 
     #[test]

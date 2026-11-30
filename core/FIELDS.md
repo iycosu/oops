@@ -1,6 +1,6 @@
 # oO!ps core: every field the three calls return
 
-Model `fit v13`, core version `1.0.6`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
+Model `fit v13`, core version `1.0.9`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
 
 Units used below
 - **points**: the scale shown to players. points = 144.27 x (level - (-4.1414)). About 144 points per model level.
@@ -173,3 +173,23 @@ These are estimates from the map alone. A play's real value comes from `score_pl
 | `boards.<board>.leaderboard.decay`, `.best_play_per`, `.value_field` | | the settings used, from the release (`boards.json` `leaderboard`): 0.95, `map_and_mods` (or `map`, `play`), `value` (or `value_before_rule`) |
 | `boards.<board>.leaderboard.ranked` | | every entry, best first: `rank`, `replay_sha256`, `value`, `weight` (decay^(rank - 1)), `adds` (value x weight). Two plays of one map: the higher value is in, a tie keeps the earlier play |
 | `reasons` | | per replay hash, the reasons it was left out (the play's own and those from the facts passed in) |
+
+## stats (in score_play's result) and skill_stats (core 1.0.7)
+`stats`: one block per play with board values, made of counts and sums so that blocks add together; `v` is its format number. The app stores it and passes it to `skill_stats`; its inside is internal (records are `[notes, misses, accuracy points, timed hits, sum of timing error, sum of its square, misses of the board's own kinds]`, keyed by run length class and BPM, spacing, angle and so on).
+
+`skill_stats(groups, release, levels=None)` returns the stamp, `settings`, and `groups`: per group `id`, `plays`, and `boards.<board>` with the numbers of each graph. Every field and definition is listed in `notes\skill-stats-answer.md` (project doc `claude/oO!ps skill stats, the model session's answer to round 3.md`). Per note the map entry now also holds `gap_prev_ms` (real ms), `jump_r` (radii from the note before), `angle_prev` (degrees), `speed_ratio` (the move's speed against the move before), `on_screen` (other notes on screen when it appears), `overlap_prev` (0..1), `stack_depth`.
+
+## Added in core 1.0.9 (2026-11-30)
+Per note of a play (`score_play` `notes`, now 35 fields):
+
+| field | unit | meaning |
+|---|---|---|
+| `on_circle_ms` | real ms | hits: how long the cursor had been on the circle when the key went down (back to its last entry; at most 1000 ms of map time) |
+| `cur_top`, `cur_press` | radii per second | hits: the cursor's top speed on the move into the note (from the note before, at most 500 ms), and its speed when the key went down |
+| `cur_brake` | radii per second squared | hits: the hardest braking on that move |
+| `cur_jerk` | radii per second cubed | hits: root mean square of the jerk on that move. Rough: it is three differences deep on a track of about 60 to 120 positions a second |
+| `press_along`, `press_side` | radii | misses with a press: where the cursor was when that press came, from the note's centre, along and across the line from the note before to the note after (plus = ahead) |
+
+`oops.cursor_trace(osr_bytes, osu_bytes, release)`: the whole cursor track on demand (not stored): `traced`, `frames`, `radius_px`, `rate`, and lists of equal length `t_real_ms`, `x`, `y` (osu! pixels), `speed` (radii per second), `accel` (radii per second squared), `jerk` (radii per second cubed); null at the start. About 0.03 s and 0.7 MB as JSON for a three-minute play. `traced` false with `error` when the files cannot be read.
+
+The `stats` block is format 3. New in `skill_stats`: `aim.on_circle_ms`; `aim_control.cursor` (`top_speed`, `press_speed`, `press_share_of_top`, `hardest_braking`, `jerk_rms`); `spaced_streams.miss_zone` with `miss_zone_misses`; `spaced_streams.hit_landing` with `hit_landing_hits` and `hit_grid`. Gone: `spaced_streams.landing`, `landing_notes`.

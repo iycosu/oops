@@ -255,6 +255,14 @@ async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<V
     serde_json::to_value(step).map_err(|e| e.to_string())
 }
 
+/// The numbers for the skill pages' graphs, for the groups of plays the
+/// screens ask about (one per session and one for the whole time range).
+#[tauri::command]
+async fn skill_stats(app: tauri::AppHandle, user_id: i64, groups: Value, levels: Value) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    oops_core_runner::skill_stats(&scoring_core(&app)?, &open_db(&app)?, user_id, &groups, &levels, &data.join("work"))
+}
+
 /// The chosen player's level on each board, as the model's core gives it.
 /// Stored levels are returned when nothing has changed since they were
 /// made; otherwise they are worked out anew (well under a second).
@@ -318,6 +326,7 @@ pub fn run() {
             judge_waiting,
             judge_step,
             levels,
+            skill_stats,
             pp_waiting,
             pp_step,
             plays_sync,

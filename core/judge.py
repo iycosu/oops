@@ -1004,7 +1004,7 @@ def mods_text(mods, mod_settings=''):
     if not isinstance(mods, str) or not isinstance(mod_settings or '', str) or not re.fullmatch(r'NM|(?:[A-Z][A-Z0-9]{1,2})+', mods): raise ValueError('bad_mods: mods are upper-case acronyms run together ("HDDT"), "NM", or a list; got %r' % (mods,))
     return mods, mod_settings or ''
 
-NOTE_FIELDS = ['note_idx', 'reached', 'judgement', 'hit_err_ms', 'off_dist', 'off_along', 'off_side', 'key', 'miss_type', 'wrong_note', 'press_err_ms', 'press_dist', 'extra_presses', 'extra_double', 'extra_stray', 'slider_break', 'sb_cause', 'ticks', 'ticks_missed', 'tail_dropped', 'cur_min', 'cur_min_dt', 'cur_at']
+NOTE_FIELDS = ['note_idx', 'reached', 'judgement', 'hit_err_ms', 'off_dist', 'off_along', 'off_side', 'key', 'miss_type', 'wrong_note', 'press_err_ms', 'press_dist', 'extra_presses', 'extra_double', 'extra_stray', 'slider_break', 'sb_cause', 'ticks', 'ticks_missed', 'tail_dropped', 'cur_min', 'cur_min_dt', 'cur_at', 'on_circle_ms', 'cur_top', 'cur_press', 'cur_brake', 'cur_jerk', 'press_along', 'press_side']
 def _osr_header(b):
     i = 5; md5, i = _str(b, i); player, i = _str(b, i); _, i = _str(b, i); i += 12 + 4 + 2 + 1 + 4; _, i = _str(b, i); ticks, = struct.unpack_from('<q', b, i); return md5, player, (ticks - 621355968000000000) / 1e7
 def _seg_min(px, py, ax, ay, bx, by):
@@ -1029,6 +1029,73 @@ def _cursor_on_misses(r, osu_text, md, missed_idx, P=None):
             if d < best[0]: best = (d, ta + u * (tb - ta) - T)
         out[o['idx']] = (round(best[0] / radius, 3), round(best[1] / rate, 1), round(math.hypot(cT[0] - ox, cT[1] - oy) / radius, 3))
     return out
+def _track(r):
+    """the replay's cursor track: times (map ms) and positions (osu! pixels)"""
+    t = 0; tt = []; xy = []
+    for fr in r['frames'].split(','):
+        if not fr: continue
+        w, x, y, z = fr.split('|'); w = int(float(w))
+        if w == -12345: continue
+        t += w
+        if w >= 0 or not tt: tt.append(t); xy.append((float(x), float(y)))
+    return tt, xy
+def _motion(tt, xy, a, i, radius, rate):
+    """speed (radii per second), acceleration and jerk between the frames a..i, each at the middle of what it is taken from; real time"""
+    sp = []
+    for q in range(max(1, a), i + 1):
+        dt = tt[q] - tt[q - 1]
+        if dt > 0: sp.append(((tt[q] + tt[q - 1]) / 2.0, math.hypot(xy[q][0] - xy[q - 1][0], xy[q][1] - xy[q - 1][1]) / radius / (dt / rate / 1000.0)))
+    def diff(s): return [((ta + tb) / 2.0, (vb - va) / ((tb - ta) / rate / 1000.0)) for (ta, va), (tb, vb) in zip(s[:-1], s[1:]) if tb > ta]
+    ac = diff(sp); return sp, ac, diff(ac)
+def _cursor_on_notes(r, P, rows):
+    """what the cursor did at every note (core 1.0.9, asked by iyc 2026-11-30). Hits: on_circle_ms = how long the cursor had been on the circle when the key went down
+    (real ms; back to its last entry, at most 1000 ms of map time); and over the move into the note (from the note before, at most 500 ms): cur_top = the top speed,
+    cur_press = the speed when the key went down (radii per second), cur_brake = the hardest braking (radii per second squared), cur_jerk = the root mean square of
+    the jerk (radii per second cubed; rough: a replay keeps about 60 positions a second). Misses with a press: press_along / press_side = where the cursor was when that
+    press came, from the note's centre, along and across the line from the note before to the note after (radii; plus = ahead)."""
+    radius, rate = P['radius'], P['rate']; tt, xy = _track(r); T = P['targets']; pos = {o['idx']: k for k, o in enumerate(T)}; out = {}
+    if len(tt) < 3: return out
+    for x in rows:
+        k = pos.get(x['note_idx'])
+        if k is None or not x.get('reached'): continue
+        o = T[k]; ox, oy = o['sx'], o['sy']; d = {}
+        if x.get('judgement') and x.get('hit_err_ms') is not None:
+            tp = o['t'] + x['hit_err_ms'] * rate; i = bisect.bisect_right(tt, tp) - 1
+            if i < 1: continue
+            dist = lambda q: math.hypot(xy[q][0] - ox, xy[q][1] - oy); j = i; ent = None
+            if dist(i) > radius: ent = tp
+            while ent is None and j > 0 and tt[j] >= tp - 1000.0:
+                d0 = dist(j - 1)
+                if d0 > radius:
+                    d1 = dist(j); u = (d0 - radius) / (d0 - d1) if d0 > d1 else 1.0; ent = tt[j - 1] + u * (tt[j] - tt[j - 1]); break
+                j -= 1
+            d['on_circle_ms'] = round(max(0.0, min(1000.0, tp - (ent if ent is not None else tp - 1000.0))) / rate, 1)
+            t0 = max(T[k - 1]['t'] if k > 0 else tp - 500.0, tp - 500.0); sp, ac, jk = _motion(tt, xy, bisect.bisect_left(tt, t0), i, radius, rate)
+            if sp:
+                d.update(cur_top=round(max(v for _, v in sp), 2), cur_press=round(sp[-1][1], 2), cur_brake=round(max([0.0] + [-a for _, a in ac]), 1))
+                if jk: d['cur_jerk'] = round((sum(j_ * j_ for _, j_ in jk) / len(jk)) ** 0.5, 0)
+        elif x.get('judgement') == 0 and x.get('press_err_ms') is not None:
+            c = _cursor_at(o['t'] + x['press_err_ms'] * rate, tt, xy); p0 = _end_xy(T[k - 1]) if k > 0 else (ox, oy); p1 = (T[k + 1]['sx'], T[k + 1]['sy']) if k + 1 < len(T) else (ox, oy); vx, vy = p1[0] - p0[0], p1[1] - p0[1]; L = math.hypot(vx, vy)
+            if c is not None and L >= 1:
+                ex, ey = c[0] - ox, c[1] - oy; ux, uy = vx / L, vy / L; d.update(press_along=round((ex * ux + ey * uy) / radius, 3), press_side=round((ex * uy - ey * ux) / radius, 3))
+        if d: out[x['note_idx']] = d
+    return out
+def cursor_trace(osr_bytes, osu_bytes):
+    """The whole cursor track of one replay with its speed, acceleration and jerk at every frame (made on demand, for the Play inspector; nothing of it is stored).
+    Returns lists of equal length: t_real_ms, x, y (osu! pixels), speed (radii per second), accel (radii per second squared), jerk (radii per second cubed); each of the
+    last three is taken from the frames just before the frame it stands at (None at the start). Jerk is rough: a replay keeps about 60 positions a second."""
+    r = read_osr(osr_bytes); osu_text = osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n'); P = prep(osu_text, _mods(r['extra'], r['mods'])); radius, rate = P['radius'], P['rate']; tt, xy = _track(r); n = len(tt)
+    sp = [None] * n; ac = [None] * n; jk = [None] * n; pv = None; pa = None
+    for q in range(1, n):
+        dt = (tt[q] - tt[q - 1]) / rate / 1000.0
+        if dt <= 0: sp[q], ac[q], jk[q] = sp[q - 1], ac[q - 1], jk[q - 1]; continue
+        v = math.hypot(xy[q][0] - xy[q - 1][0], xy[q][1] - xy[q - 1][1]) / radius / dt; sp[q] = round(v, 3)
+        if pv is not None:
+            a = (v - pv[1]) / max((tt[q] - pv[0]) / rate / 1000.0, 1e-6); ac[q] = round(a, 1)
+            if pa is not None: jk[q] = round((a - pa[1]) / max((tt[q] - pa[0]) / rate / 1000.0, 1e-6), 0)
+            pa = (tt[q], a)
+        pv = (tt[q], v)
+    return dict(radius_px=radius, rate=rate, frames=n, t_real_ms=[round(t / rate, 1) for t in tt], x=[p[0] for p in xy], y=[p[1] for p in xy], speed=sp, accel=ac, jerk=jk)
 def judge_play(osr_bytes, osu_bytes, policy=None):
     """One play judged by lazer's rules. In: the replay file's bytes and its beatmap file's bytes. Out: {'format_version', 'header': {...}, 'notes': [one record per circle and
     slider of the map, named fields]}. header['judged'] says whether the notes could be judged; header['reasons'] is a LIST of reason codes (empty = nothing against the play
@@ -1058,6 +1125,8 @@ def judge_play(osr_bytes, osu_bytes, policy=None):
     cur = _cursor_on_misses(r, osu_text, md, {x['note_idx'] for x in rows if x.get('judgement') == 0}, P)
     for x in rows:
         if x['note_idx'] in cur: x['cur_min'], x['cur_min_dt'], x['cur_at'] = cur[x['note_idx']]
+    con = _cursor_on_notes(r, P, rows)
+    for x in rows: x.update(con.get(x['note_idx'], {}))
     notes = [{k: x.get(k) for k in NOTE_FIELDS} for x in rows]; hit = [x for x in notes if x['judgement']]; errs = [x['hit_err_ms'] for x in hit]; n = len(errs)
     mean = sum(errs) / n if n else None; sd = (sum((e - mean) ** 2 for e in errs) / n) ** 0.5 if n else None
     head.update(notes=len(notes), notes_reached=sum(x['reached'] for x in notes), judged_300=sum(x['judgement'] == 300 for x in notes), judged_100=sum(x['judgement'] == 100 for x in notes), judged_50=sum(x['judgement'] == 50 for x in notes), judged_miss=sum(x['judgement'] == 0 for x in notes),
@@ -1079,4 +1148,4 @@ def _one_at_a_time(fn):
     def locked(*a, **k):
         with _LOCK: return fn(*a, **k)
     return locked
-judge_play = _one_at_a_time(judge_play)
+judge_play = _one_at_a_time(judge_play); cursor_trace = _one_at_a_time(cursor_trace)

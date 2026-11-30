@@ -12,10 +12,10 @@ makes stored entries stale, and score_play refuses an entry of another model or 
 No call raises on a bad file: a map or play that cannot be scored comes back with scored / judged False and a reason. Reason codes: see FIELDS.md."""
 import json, os, re, hashlib
 import numpy as np
-import judge, mapnotes, skills, rulers, expect, play as playmod
+import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.6'   # the code's own version: raise it with every change that can change an output
-SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share']   # what score_play reads from a map entry's notes, beside the readings and claims
+CORE_VERSION = '1.0.9'   # the code's own version: raise it with every change that can change an output
+SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
     P = json.load(open(os.path.join(folder, 'mods.json'), encoding='utf-8'))
@@ -62,7 +62,7 @@ def _score_map(osu_bytes, key, release, notes):
     slp = {i: j for j, i in enumerate(sl['note_idx'])}; SKB = B['skill_boards']; out = []
     for j, i in enumerate(rd['note_idx']):
         r = dict(feats[i]) if notes == 'all' else {k: feats[i].get(k) for k in SCORING_FIELDS if k in feats[i]}
-        r.update({k: sk[i].get(k) for k in (sk[i] if notes == 'all' else ('st_member', 'split_share'))}); r['note_idx'] = i
+        r.update({k: sk[i].get(k) for k in (sk[i] if notes == 'all' else ('st_member', 'split_share', 'split_w'))}); r['note_idx'] = i
         for k in REL['kinds']: r['hard_' + k] = _f(float(rd['eta'][k][j]) + B['anchors'][k])   # the level at which this kind of miss is a coin flip on the note, read clean
         r.update(timing_reading=_f(float(rd['snc'][j]) + B['anchors']['timing']), knee_u=_f(rd['u'][j]), knee_r10=_f(rd['r10'][j]), knee_tapped=bool(rd['tap'][j]), knee_cf=_f(rd['cf'][j]), knee_cd=_f(rd['cd'][j]), speed_bpm_held=_f(T['speed_bpm_held'][j]), speed_claim_factor=_f(T['speed_factor'][j]))
         for q, b in enumerate(SKB): r['claim_miss_' + _bid(B, b)] = _f(rd['claim_miss'][j, q]); r['claim_timing_' + _bid(B, b)] = _f(rd['claim_timing'][j, q])
@@ -98,6 +98,7 @@ def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True, keep_m
     rd, sl, sk, table = _arrays(map_entry, B, REL); V = playmod.play_values(J, sk, rd, sl, table, REL, B); complete = V['complete']
     if not complete and 'failed' not in h['reasons']: h['reasons'].append('incomplete')
     res['boards'] = {_bid(B, b): {k: _f(x) for k, x in v.items()} for b, v in V['boards'].items()} if complete else {}
+    if complete: res['stats'] = statsmod.play_stats(_records(map_entry['notes']), {x['note_idx']: x for x in J['notes']}, V['kind'], playmod.KIND_ORDER, h, map_entry.get('map') or {}, dict(statsmod.DEFAULTS, **(B.get('skill_stats') or {})))   # the skill pages' block: counts and sums only (1.0.7)
     if notes:
         by = {x['note_idx']: x for x in J['notes']}
         rows = []
@@ -120,6 +121,16 @@ def estimate(map_entry, player_levels, release):
         val = lambda lost: _f(max(float(fl), x) if fl is not None else x) if (x := expect.value_from_table(tb, lost, B['evidence_fraction'][b['name']], B)) is not None else None
         out[bid] = dict(counts=map_entry.get('counts', {}).get(bid), map_level=map_entry['map_level'][bid], low_confidence=map_entry.get('map_level_low_confidence', {}).get(bid, False), player_level=_f(float(lv)), expected_marks_lost=_f(E), value_as_expected=val(E), value_half_the_marks=val(E / 2), value_clean=val(0.0))
     return _stamp(release, key=map_entry['key'], scored=True, boards=out)
+def cursor_trace(osr_bytes, osu_bytes, release):
+    """The cursor's whole track in one replay with speed, acceleration and jerk at every frame (iyc 2026-11-30), made on demand for the Play inspector; about 0.03 s and
+    0.7 MB as JSON, so not something to store. See judge.cursor_trace for the fields. traced False (with error) when the files cannot be read."""
+    try: return _stamp(release, traced=True, **judge.cursor_trace(osr_bytes, osu_bytes))
+    except Exception as e: return _stamp(release, traced=False, error=repr(e)[:160])
+def skill_stats(groups, release, levels=None):
+    """The numbers of the app's skill pages (asked by iyc 2026-11-29). groups: [{'id': ..., 'plays': [the 'stats' blocks of stored score_play results]}], e.g. one group per
+    session and one for the whole range; the core adds each group's blocks together and returns every graph's numbers per group and board (definitions: stats.py, FIELDS.md).
+    levels: optional {group id: {'aim': level in points}}: gives the expected misses beside the actual ones in Aim's misses by difficulty."""
+    return _stamp(release, groups=statsmod.skill_stats(groups, release, levels), settings=dict(statsmod.DEFAULTS, **(release['boards'].get('skill_stats') or {})))
 def _leaderboard(counted, B):
     """The leaderboard number of one board (decided by iyc 2026-11-29: a sum like pp; its settings are release data, boards.json 'leaderboard'): the best play per map
     and mod combination among the counted plays, ranked by value, each weighted decay^(rank - 1), added up. counted: (play, its board record) in play order. Returns the

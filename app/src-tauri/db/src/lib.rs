@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -232,6 +232,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                at        INTEGER NOT NULL
              );
              PRAGMA user_version = 7;
+             COMMIT;",
+        )?;
+    }
+    if version < 8 {
+        // The core's small block of counts and sums per play, for the skill
+        // pages' graphs. Stored as the core gives it; the app never reads inside it.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE judged ADD COLUMN skill_stats TEXT;
+             PRAGMA user_version = 8;
              COMMIT;",
         )?;
     }
@@ -514,13 +524,15 @@ pub fn save_judged(
     judged: bool,
     header_json: &str,
     scored_json: Option<&str>,
+    skill_stats_json: Option<&str>,
     now: i64,
 ) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO judged (replay_hash, core_format, stamp, judged, header, scored, at) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO judged (replay_hash, core_format, stamp, judged, header, scored, skill_stats, at) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(replay_hash) DO UPDATE SET
-           stamp = excluded.stamp, judged = excluded.judged, header = excluded.header, scored = excluded.scored, at = excluded.at",
-        params![replay_hash, stamp, judged as i64, header_json, scored_json, now],
+           stamp = excluded.stamp, judged = excluded.judged, header = excluded.header, scored = excluded.scored,
+           skill_stats = excluded.skill_stats, at = excluded.at",
+        params![replay_hash, stamp, judged as i64, header_json, scored_json, skill_stats_json, now],
     )
     .map(|_| ())
     .map_err(|e| e.to_string())
@@ -662,6 +674,22 @@ pub fn level_inputs(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Vec
                 signed_in: off.as_deref() != Some("signed_out"),
             })
         })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// The stored skill-stats blocks of the player's plays, from the current core: (replay, block as JSON).
+/// Only plays that have one (a play that was not played to the end has none).
+pub fn skill_stats_blocks(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.replay_hash, j.skill_stats FROM plays p
+             JOIN judged j ON j.replay_hash = p.replay_hash AND j.stamp = ?2 AND j.skill_stats IS NOT NULL
+             WHERE p.owner_id = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, stamp], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
@@ -850,7 +878,7 @@ mod tests {
         // judging: both wait, newest first; a stored result takes a play off the list
         assert_eq!(judge_remaining(&conn, 5, "s1").unwrap(), 2);
         assert_eq!(to_judge(&conn, 5, "s1", 10).unwrap()[0].0, "bbbb");
-        save_judged(&conn, "bbbb", "s1", true, r#"{"unstable_rate":90.5}"#, Some(r#"{"map_key":["m","NM",""],"boards":{}}"#), 7).unwrap();
+        save_judged(&conn, "bbbb", "s1", true, r#"{"unstable_rate":90.5}"#, Some(r#"{"map_key":["m","NM",""],"boards":{}}"#), None, 7).unwrap();
         assert_eq!(judge_remaining(&conn, 5, "s1").unwrap(), 1);
         assert_eq!(plays(&conn, 5).unwrap()[0].stats.as_deref(), Some(r#"{"unstable_rate":90.5}"#));
         // pp: both wait; a number or a reason takes a play off the list; a newer formula starts again
@@ -865,7 +893,7 @@ mod tests {
         assert_eq!(pp_remaining(&conn, 5, "2027.101.0").unwrap(), 2);
         // a core with a newer output format judges everything again
         assert_eq!(judge_remaining(&conn, 5, "s2").unwrap(), 2);
-        save_judged(&conn, "bbbb", "s2", false, "{}", None, 8).unwrap();
+        save_judged(&conn, "bbbb", "s2", false, "{}", None, None, 8).unwrap();
         assert_eq!(judge_remaining(&conn, 5, "s2").unwrap(), 1);
         // it comes back if lazer lists it again
         sync_plays(&mut conn, 5, 5, &both, None, 1003).unwrap();
@@ -1056,9 +1084,12 @@ mod tests {
         sync_plays(&mut conn, 5, 5, &[a, b], None, 1).unwrap();
         sync_plays(&mut conn, 5, 1, &[c], Some("signed_out"), 1).unwrap();
         let valued = r#"{"map_key":["m1","NM",""],"boards":{"aim":{"value":500.0,"counts":true}}}"#;
-        save_judged(&conn, "aaaa", "s1", true, r#"{"judged":true}"#, Some(valued), 2).unwrap();
-        save_judged(&conn, "bbbb", "s1", false, r#"{"judged":false,"reasons":["map_gone"]}"#, None, 2).unwrap();
-        save_judged(&conn, "cccc", "s1", true, r#"{"judged":true}"#, Some(valued), 2).unwrap();
+        save_judged(&conn, "aaaa", "s1", true, r#"{"judged":true}"#, Some(valued), Some(r#"{"v":3}"#), 2).unwrap();
+        save_judged(&conn, "bbbb", "s1", false, r#"{"judged":false,"reasons":["map_gone"]}"#, None, None, 2).unwrap();
+        save_judged(&conn, "cccc", "s1", true, r#"{"judged":true}"#, Some(valued), None, 2).unwrap();
+        // the skill-stats blocks: only the plays that have one, only from this core
+        assert_eq!(skill_stats_blocks(&conn, 5, "s1").unwrap(), vec![("aaaa".to_string(), r#"{"v":3}"#.to_string())]);
+        assert!(skill_stats_blocks(&conn, 5, "s2").unwrap().is_empty());
         // only plays that were valued go into levels, oldest first, with the two facts the app adds
         let inputs = level_inputs(&conn, 5, "s1").unwrap();
         assert_eq!(inputs.iter().map(|p| p.replay_hash.as_str()).collect::<Vec<_>>(), vec!["aaaa", "cccc"]);

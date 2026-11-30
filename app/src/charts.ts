@@ -1,0 +1,253 @@
+// Small chart drawings for the skill pages. Each fills the canvas it is given.
+import { css, fit } from "./draw";
+
+export interface TimeSeries {
+  name: string;
+  colour: string;
+  /** seconds, value */
+  points: { t: number; v: number }[];
+  /** draw a smoothed line through the points (for one point per session); otherwise the points are joined as they are */
+  smooth?: boolean;
+}
+
+const short = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en-US") : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+const dayText = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+function frame(canvas: HTMLCanvasElement, height: number) {
+  const { g, W, H } = fit(canvas, height);
+  const box = { left: 52, right: 10, top: 10, bottom: 22 };
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  g.strokeRect(box.left, box.top, W - box.left - box.right, H - box.top - box.bottom);
+  return { g, W, H, box };
+}
+
+function nothing(canvas: HTMLCanvasElement, height: number, text: string) {
+  const { g, W, H } = fit(canvas, height);
+  g.fillStyle = css("--muted");
+  g.font = "13px sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, W / 2, H / 2);
+}
+
+/** Values over time. The time axis runs from `from` to `to` whatever the data covers. */
+export function drawTime(canvas: HTMLCanvasElement, height: number, series: TimeSeries[], from: number, to: number, fmt: (v: number) => string = short) {
+  const all = series.flatMap((s) => s.points);
+  if (!all.length) return nothing(canvas, height, "Nothing to show in this time range");
+  const { g, W, H, box } = frame(canvas, height);
+  let lo = Math.min(...all.map((p) => p.v));
+  let hi = Math.max(...all.map((p) => p.v));
+  if (hi === lo) [lo, hi] = [lo - 1, hi + 1];
+  const pad = (hi - lo) * 0.08;
+  [lo, hi] = [lo - pad, hi + pad];
+  const X = (t: number) => box.left + ((t - from) / (to - from || 1)) * (W - box.left - box.right);
+  const Y = (v: number) => H - box.bottom - ((v - lo) / (hi - lo)) * (H - box.top - box.bottom);
+  for (const s of series) {
+    const pts = [...s.points].sort((a, b) => a.t - b.t);
+    g.strokeStyle = g.fillStyle = s.colour;
+    if (s.smooth) {
+      g.globalAlpha = 0.55;
+      for (const p of pts) {
+        g.beginPath();
+        g.arc(X(p.t), Y(p.v), 2.4, 0, 7);
+        g.fill();
+      }
+      g.globalAlpha = 1;
+    }
+    // the line: as it is, or a running average of five points
+    const line = s.smooth ? pts.map((p, i) => ({ t: p.t, v: avg(pts.slice(Math.max(0, i - 2), i + 3).map((q) => q.v)) })) : pts;
+    g.lineWidth = 1.8;
+    g.lineJoin = "round";
+    g.beginPath();
+    line.forEach((p, i) => (i ? g.lineTo(X(p.t), Y(p.v)) : g.moveTo(X(p.t), Y(p.v))));
+    g.stroke();
+    if (line.length === 1) {
+      g.beginPath();
+      g.arc(X(line[0].t), Y(line[0].v), 3, 0, 7);
+      g.fill();
+    }
+  }
+  axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), dayText(from), dayText(to));
+  legend(g, W, box, series);
+}
+
+const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1);
+
+function axis(g: CanvasRenderingContext2D, W: number, H: number, box: { left: number; right: number; top: number; bottom: number }, top: string, bottom: string, left: string, right: string) {
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "middle";
+  g.textAlign = "right";
+  g.fillText(top, box.left - 5, box.top + 6);
+  g.fillText(bottom, box.left - 5, H - box.bottom - 6);
+  g.textBaseline = "top";
+  g.textAlign = "left";
+  g.fillText(left, box.left, H - box.bottom + 5);
+  g.textAlign = "right";
+  g.fillText(right, W - box.right, H - box.bottom + 5);
+}
+
+function legend(g: CanvasRenderingContext2D, W: number, box: { right: number; top: number }, series: { name: string; colour: string }[]) {
+  if (series.length < 2) return;
+  g.font = "11px sans-serif";
+  g.textBaseline = "middle";
+  g.textAlign = "right";
+  let x = W - box.right - 6;
+  for (const s of [...series].reverse()) {
+    g.fillStyle = css("--text");
+    g.fillText(s.name, x, box.top + 10);
+    x -= g.measureText(s.name).width + 6;
+    g.fillStyle = s.colour;
+    g.fillRect(x - 10, box.top + 6, 10, 8);
+    x -= 22;
+  }
+}
+
+/** Values against a list of labelled steps (BPM bands, stream lengths, angles): bars for one series, lines for more. */
+export function drawRows(canvas: HTMLCanvasElement, height: number, labels: string[], series: { name: string; colour: string; values: (number | null)[] }[], fmt: (v: number) => string = short) {
+  const all = series.flatMap((s) => s.values).filter((v): v is number => typeof v === "number");
+  if (!labels.length || !all.length) return nothing(canvas, height, "Nothing to show in this time range");
+  const { g, W, H, box } = frame(canvas, height);
+  const lo = Math.min(0, ...all);
+  const hi = Math.max(...all, lo + 1e-9) * 1.06;
+  const step = (W - box.left - box.right) / labels.length;
+  const X = (i: number) => box.left + step * (i + 0.5);
+  const Y = (v: number) => H - box.bottom - ((v - lo) / (hi - lo)) * (H - box.top - box.bottom);
+  if (series.length === 1) {
+    g.fillStyle = series[0].colour;
+    series[0].values.forEach((v, i) => {
+      if (typeof v !== "number") return;
+      g.fillRect(X(i) - Math.max(1, step * 0.36), Y(v), Math.max(2, step * 0.72), Y(lo) - Y(v));
+    });
+  } else {
+    for (const s of series) {
+      g.strokeStyle = g.fillStyle = s.colour;
+      g.lineWidth = 1.8;
+      g.beginPath();
+      let started = false;
+      s.values.forEach((v, i) => {
+        if (typeof v !== "number") return;
+        if (started) g.lineTo(X(i), Y(v));
+        else g.moveTo(X(i), Y(v));
+        started = true;
+      });
+      g.stroke();
+      s.values.forEach((v, i) => {
+        if (typeof v !== "number") return;
+        g.beginPath();
+        g.arc(X(i), Y(v), 2.4, 0, 7);
+        g.fill();
+      });
+    }
+  }
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "middle";
+  g.textAlign = "right";
+  g.fillText(fmt(hi / 1.06), box.left - 5, box.top + 6);
+  g.fillText(fmt(lo), box.left - 5, H - box.bottom - 6);
+  // as many step labels as fit
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  const every = Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor((W - box.left - box.right) / 46))));
+  labels.forEach((text, i) => {
+    if (i % every === 0) g.fillText(text, X(i), H - box.bottom + 5);
+  });
+  legend(g, W, box, series);
+}
+
+/** Shares of a whole as labelled horizontal bars. */
+export function drawShares(canvas: HTMLCanvasElement, height: number, parts: { label: string; share: number | null; colour: string }[]) {
+  const have = parts.filter((p) => typeof p.share === "number");
+  if (!have.length) return nothing(canvas, height, "Nothing to show in this time range");
+  const { g, W, H } = fit(canvas, height);
+  const lw = 150;
+  const rh = Math.min(34, (H - 8) / have.length);
+  const most = Math.max(...have.map((p) => p.share as number), 0.01);
+  have.forEach((p, i) => {
+    const y = 4 + i * rh;
+    g.fillStyle = css("--text");
+    g.font = "13px sans-serif";
+    g.textBaseline = "middle";
+    g.textAlign = "left";
+    g.fillText(p.label, 4, y + rh / 2);
+    g.fillStyle = css("--hover");
+    g.fillRect(lw, y + 5, W - lw - 56, rh - 10);
+    g.fillStyle = p.colour;
+    g.fillRect(lw, y + 5, ((p.share as number) / most) * (W - lw - 56), rh - 10);
+    g.fillStyle = css("--text");
+    g.textAlign = "right";
+    g.fillText(`${Math.round((p.share as number) * 100)}%`, W - 4, y + rh / 2);
+  });
+}
+
+/**
+ * Where presses land around a note in a stream. The stream runs left to right
+ * (from the note before, towards the note after); the note is the circle in
+ * the middle. Two diagonals cut the space into behind (left), ahead (right)
+ * and the two sides. `cells` are hits counted on a grid of quarter radii;
+ * `zones`, when given, writes each quarter's share in its place.
+ */
+export function drawLanding(
+  canvas: HTMLCanvasElement,
+  height: number,
+  cells: { along: number; side: number; hits: number }[] | null,
+  zones: { behind: number | null; ahead: number | null; side: number | null; centre?: number | null; outside?: number | null } | null,
+  reach: number,
+) {
+  const { g, W, H } = fit(canvas, height);
+  const size = Math.min(W, H) - 16;
+  const cx = W / 2;
+  const cy = H / 2;
+  const u = size / (2 * reach); // pixels per radius
+  // the two diagonals
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(cx - size / 2, cy - size / 2);
+  g.lineTo(cx + size / 2, cy + size / 2);
+  g.moveTo(cx - size / 2, cy + size / 2);
+  g.lineTo(cx + size / 2, cy - size / 2);
+  g.stroke();
+  if (cells?.length) {
+    const most = Math.max(...cells.map((c) => c.hits));
+    for (const c of cells) {
+      if (Math.abs(c.along) > reach || Math.abs(c.side) > reach) continue;
+      g.globalAlpha = 0.12 + 0.88 * (c.hits / most);
+      g.fillStyle = css("--hit-300");
+      g.fillRect(cx + (c.along - 0.125) * u, cy + (c.side - 0.125) * u, 0.25 * u, 0.25 * u);
+    }
+    g.globalAlpha = 1;
+  }
+  // the note, and the way the stream is going
+  g.strokeStyle = css("--text");
+  g.lineWidth = 1.6;
+  g.beginPath();
+  g.arc(cx, cy, u, 0, 7);
+  g.stroke();
+  g.strokeStyle = css("--muted");
+  g.beginPath();
+  g.moveTo(cx - size / 2, cy + size / 2 + 4);
+  g.lineTo(cx + size / 2, cy + size / 2 + 4);
+  g.lineTo(cx + size / 2 - 7, cy + size / 2);
+  g.stroke();
+  if (zones) {
+    const say = (text: string, share: number | null | undefined, x: number, y: number, align: CanvasTextAlign) => {
+      if (typeof share !== "number") return;
+      g.textAlign = align;
+      g.textBaseline = "middle";
+      g.font = "600 14px sans-serif";
+      g.fillStyle = css("--text");
+      g.fillText(`${Math.round(share * 100)}%`, x, y - 8);
+      g.font = "11px sans-serif";
+      g.fillStyle = css("--muted");
+      g.fillText(text, x, y + 8);
+    };
+    // each share is written in its own quarter, clear of the note
+    say("behind", zones.behind, cx - u - 12, cy, "right");
+    say("ahead", zones.ahead, cx + u + 12, cy, "left");
+    say("sideways", zones.side, cx, cy - u - 22, "center");
+    if (typeof zones.centre === "number") say("centre", zones.centre, cx, cy, "center");
+  }
+}

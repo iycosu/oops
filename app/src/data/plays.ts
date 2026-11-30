@@ -200,6 +200,24 @@ export function missChance(points: number, hard: number, m: MapModel): number {
   return 1 / (1 + Math.exp(v - hard));
 }
 
+/** The core's numbers for the skill pages, per group of plays; the app draws them and defines none. */
+export interface SkillStats {
+  groups: { id: string; plays: number; boards: Record<string, Record<string, unknown>> }[];
+  settings?: Record<string, unknown>;
+}
+
+/** The skill pages' numbers for groups of plays (one per session and one for the whole range). */
+export async function loadSkillStats(player: Player, groups: { id: string; plays: string[] }[], levels: Record<string, Record<string, number>> | null): Promise<SkillStats> {
+  if (isTauri()) return invoke("skill_stats", { userId: player.user_id, groups, levels });
+  // outside the desktop app: one real answer, reused for every group, wobbling a little so lines are not flat
+  const r = await fetch("/demo-skill-stats.json");
+  if (!r.ok) throw new Error("The skill pages need the desktop app.");
+  const demo = (await r.json()) as SkillStats;
+  const wobble = (o: unknown, k: number): unknown =>
+    typeof o === "number" ? o * (1 + 0.12 * Math.sin(k * 1.7)) : Array.isArray(o) ? o : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([key, v]) => [key, wobble(v, k)])) : o;
+  return { ...demo, groups: groups.map((g, i) => ({ id: g.id, plays: g.plays.length, boards: (i ? wobble(demo.groups[0].boards, i) : demo.groups[0].boards) as SkillStats["groups"][number]["boards"] })) };
+}
+
 /** Why a play is left out of levels, in words. */
 export const LEFT_OUT_REASONS: Record<string, string> = {
   failed: "failed",
