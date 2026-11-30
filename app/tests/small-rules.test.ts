@@ -85,3 +85,22 @@ describe("the current session", () => {
     expect([duration(20), duration(35 * 60), duration(80 * 60)]).toEqual(["under a minute", "35 min", "1 h 20 min"]);
   });
 });
+
+describe("the model's numbers on the screens", () => {
+  it("turns a level into points and a note's level into a miss chance, by the release's own constants", async () => {
+    const { missChance, toPoints, boardValue } = await import("../src/data/plays");
+    const m = { points: { per_level: 144.27, reference_level: -4.1414 } } as never;
+    expect(toPoints(-4.1414, m)).toBeCloseTo(0, 6);
+    expect(toPoints(0, m)).toBeCloseTo(597.48, 1);
+    // a player exactly at the note's level misses it half the time; a stronger player less, a weaker one more
+    expect(missChance(toPoints(1.5, m), 1.5, m)).toBeCloseTo(0.5, 9);
+    expect(missChance(toPoints(2.5, m), 1.5, m)).toBeCloseTo(1 / (1 + Math.E), 9);
+    expect(missChance(toPoints(0.5, m), 1.5, m)).toBeGreaterThan(0.7);
+    // a board's value is shown only when the board counts the play
+    const play = (counts: boolean) => ({ scored: JSON.stringify({ boards: { aim: { value: 512.3, counts } } }) }) as Play;
+    expect(boardValue(play(true), "aim")).toBe(512.3);
+    expect(boardValue(play(false), "aim")).toBeNull();
+    expect(boardValue(play(true), "speed")).toBeNull();
+    expect(boardValue({ scored: null } as Play, "aim")).toBeNull();
+  });
+});

@@ -4,7 +4,27 @@
 // Inspector (a timeline along the map, the playfield around one note, every
 // value of that note), filled with what happened in this play.
 
-import { Inspect, InspectNote, InspectObject, Play, grade, hits, inspectPlay, mapName, modList, ppText, storedStats } from "../data/plays";
+import {
+  Inspect,
+  InspectNote,
+  InspectObject,
+  Levels,
+  MapModel,
+  Play,
+  grade,
+  hits,
+  inspectPlay,
+  loadLevels,
+  loadMapModel,
+  mapName,
+  missChance,
+  modList,
+  ppText,
+  storedStats,
+  toPoints,
+} from "../data/plays";
+import { termLink } from "../data/glossary";
+import { currentPlayer } from "./player";
 import { css, fit, zoom } from "../draw";
 import { allPlays } from "./sessions";
 
@@ -21,6 +41,12 @@ let sub: "play" | "map" = "play"; // which of the inspector's two views is showi
 let tlZoom = 1; // how far the whole-play strip is zoomed in: 1 shows the whole play
 let tlStart = 0; // the map time at the strip's left edge when zoomed
 let keyZoom = 1; // how far the key strip is zoomed in around the selected note
+let model: MapModel | null = null; // the open play's map as the model sees it (Map analysis)
+let modelProblem = "";
+let modelRow = new Map<number, number>(); // an object's index in the map -> its row in the model's per-note lists
+let myLevels: Levels | null = null; // the player's levels, for the miss chances
+let levelFrom: "mine" | "ref" = "mine"; // miss chances at the player's own levels, or at one reference level
+let refLevel = 500; // the reference level, in points
 let tlGrab: number | null = null; // while the strip's scroll bar is dragged: how far into the view it was grabbed
 let tlDragged = false;
 let missesOnly = true; // the mistakes list shows misses only, or every mistake
@@ -546,7 +572,8 @@ function settledAt(o: InspectObject, n: InspectNote | undefined): number {
 
 /** The playfield as it was at one moment of the play. */
 function drawPlaying(now: number) {
-  const canvas = maybe<HTMLCanvasElement>("#pi-pf");
+  const mapOnly = sub === "map"; // Map analysis: the map alone, with no cursor and no results
+  const canvas = maybe<HTMLCanvasElement>(mapOnly ? "#pi-map-pf" : "#pi-pf");
   if (!canvas || !data?.map) return;
   const M = 48;
   const column = canvas.parentElement?.clientWidth || 600;
@@ -586,13 +613,15 @@ function drawPlaying(now: number) {
   for (let i = 0; i < targets.length; i++) {
     const o = targets[i];
     if (o.t - pre > now) break;
-    if (now <= Math.max(o.end, settledAt(o, noteOf.get(o.i))) + linger) shown.push(i);
+    if (now <= Math.max(o.end, mapOnly ? o.t : settledAt(o, noteOf.get(o.i))) + linger) shown.push(i);
   }
   for (const i of shown.reverse()) {
     const o = targets[i];
-    const n = noteOf.get(o.i);
-    const settled = settledAt(o, n);
-    const colour = n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    const n = mapOnly ? undefined : noteOf.get(o.i);
+    const settled = mapOnly ? o.t : settledAt(o, n);
+    // Map analysis: a note leaves in the colour of how likely a miss on it is at the chosen level
+    const risk = mapOnly ? noteChances(i)?.any ?? null : null;
+    const colour = mapOnly ? (risk === null ? css("--muted") : riskColour(risk)) : n && n.reached ? judgeColour(n.judgement) : css("--muted");
     // how solid the note is: it fades in as it appears; with Hidden it fades out again before its time
     // These follow osu!lazer's own code (DrawableHitCircle, OsuHitObject, OsuModHidden):
     // a circle fades in over 400 ms (less above AR 10); with Hidden it fades in over
@@ -693,8 +722,23 @@ function drawPlaying(now: number) {
         g.textBaseline = "middle";
         g.fillText(n.judgement === 0 ? "miss" : String(n.judgement), X(o.x), Y(o.y));
       }
+      if (mapOnly && risk !== null && risk >= 0.02) {
+        g.fillStyle = colour;
+        g.font = `700 ${Math.max(11, R * 0.5)}px sans-serif`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(percent(risk), X(o.x), Y(o.y));
+      }
       g.globalAlpha = 1;
     }
+  }
+  if (mapOnly) {
+    g.fillStyle = css("--muted");
+    g.font = "12px ui-monospace, monospace";
+    g.textAlign = "left";
+    g.textBaseline = "top";
+    g.fillText(`${clockAt(now)}  ·  ${Math.round(playSpeed * 100)}%  ·  AR ${fmt(data.map.ar_eff)} (notes appear ${Math.round(pre / r)} ms ahead)`, 8, 8);
+    return;
   }
 
   // the cursor: a short trail, then the cursor itself, filled while a key is down
@@ -742,7 +786,7 @@ function drawPlaying(now: number) {
 
 /** One frame of playback: move the clock on, draw, and keep the rest of the screen on the current note. */
 function playTick(stamp: number) {
-  if (!playing || !data || root.hidden || !maybe("#pi-pf")) return stopPlaying();
+  if (!playing || !data || root.hidden || !maybe(sub === "map" ? "#pi-map-pf" : "#pi-pf")) return stopPlaying();
   const passed = Math.min(100, stamp - playStamp); // a long stall (a hidden window) doesn't jump the play forward
   playStamp = stamp;
   playT += passed * rate() * playSpeed;
@@ -755,6 +799,7 @@ function playTick(stamp: number) {
     sel = at;
     followSelection();
     drawTimeline();
+    drawRisk();
     drawNotePanel();
   }
   drawPlaying(playT);
@@ -1085,14 +1130,18 @@ function drawNotePanel() {
   root.querySelectorAll<HTMLElement>("#pi-mistakes tr").forEach((tr) => tr.classList.toggle("current", Number(tr.dataset.at) === sel));
   const slider = maybe<HTMLInputElement>("#pi-seek");
   if (slider) slider.value = String(sel);
+  drawModelNote();
 }
 
 function drawAll() {
   if (!data || !targets.length) return;
   drawTimeline();
   if (playing) drawPlaying(playT);
-  else drawPlayfield("#pi-pf", true);
-  drawPlayfield("#pi-map-pf", false);
+  else {
+    drawPlayfield("#pi-pf", true);
+    drawPlayfield("#pi-map-pf", false);
+  }
+  drawRisk();
   drawKeys();
   drawTiming();
   drawNotePanel();
@@ -1281,6 +1330,254 @@ function playView(): Node[] {
   ];
 }
 
+// ---- Map analysis: the map as the model sees it ---------------------------------
+
+const KIND_NAMES: Record<string, string> = { aim: "Aim", ssaim: "Spaced-stream aim", tap: "Tapping", stream: "Stream", read: "Reading" };
+// Whose level a kind of miss is read at when "my levels" is chosen: the board whose main subject it is.
+const KIND_BOARD: Record<string, string> = { aim: "aim", ssaim: "spaced_streams", tap: "speed", stream: "streams", read: "reading" };
+
+const percent = (p: number) => (p >= 0.995 ? "100%" : p >= 0.1 ? `${Math.round(p * 100)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : "<0.1%");
+
+/** From green through orange to red as a miss gets likelier; full red at 30%. */
+function riskColour(p: number): string {
+  return p < 0.03 ? css("--hit-100") : p < 0.12 ? css("--hit-50") : css("--band-red");
+}
+
+/** The level a kind of miss is read at, in points: the player's own on that kind's board (General if they have none there), or the reference level. */
+function levelFor(kind: string): number | null {
+  if (levelFrom === "ref") return refLevel;
+  const boards = myLevels?.boards;
+  return boards?.[KIND_BOARD[kind]]?.level ?? boards?.general?.level ?? null;
+}
+
+/** A note's value in one of the model's per-note lists. */
+function modelValue(i: number, field: string): number | null {
+  const row = modelRow.get(targets[i].i);
+  const v = row === undefined ? undefined : model?.entry.notes?.[field]?.[row];
+  return typeof v === "number" ? v : null;
+}
+
+/** The chance of each kind of miss on a note at the chosen level, and of any miss at all. */
+function noteChances(i: number): { kinds: Record<string, number | null>; any: number } | null {
+  if (!model?.entry.notes) return null;
+  const kinds: Record<string, number | null> = {};
+  let none = 1;
+  let known = false;
+  for (const k of model.kinds) {
+    const hard = modelValue(i, `hard_${k}`);
+    const at = levelFor(k);
+    if (hard === null || at === null) {
+      kinds[k] = null;
+      continue;
+    }
+    const p = missChance(at, hard, model);
+    kinds[k] = p;
+    none *= 1 - p;
+    known = true;
+  }
+  return known ? { kinds, any: 1 - none } : null;
+}
+
+/** The strip of how likely a miss is on each note: one row per kind of miss, and one for any miss. */
+function drawRisk() {
+  const canvas = maybe<HTMLCanvasElement>("#pi-risk");
+  if (!canvas || !model?.entry.notes || !targets.length) return;
+  const kinds = model.kinds;
+  const rows = [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"];
+  const rh = 20;
+  const lw = 132;
+  const { g, W } = fit(canvas, rows.length * rh + 20);
+  const [t0, t1] = playSpan();
+  const X = (t: number) => lw + ((t - t0) / (t1 - t0)) * (W - lw - 4);
+  const cell = Math.max(1.5, Math.min(12, (W - lw) / targets.length));
+  g.font = "12px sans-serif";
+  g.textBaseline = "middle";
+  rows.forEach((name, r) => {
+    g.fillStyle = css("--muted");
+    g.fillText(name, 4, r * rh + rh / 2);
+    g.fillStyle = css("--hover");
+    g.fillRect(lw, r * rh + 2, W - lw - 4, rh - 4);
+  });
+  let expected = 0;
+  targets.forEach((o, i) => {
+    const c = noteChances(i);
+    if (!c) return;
+    expected += c.any;
+    const x = X(o.t);
+    [...kinds.map((k) => c.kinds[k]), c.any].forEach((p, r) => {
+      if (p === null || p < 0.003) return;
+      g.globalAlpha = Math.min(1, 0.25 + p / 0.3); // fully solid from a 30% chance up
+      g.fillStyle = riskColour(p);
+      g.fillRect(x - cell / 2, r * rh + 3, cell, rh - 6);
+    });
+  });
+  g.globalAlpha = 1;
+  const sx = X(targets[sel].t);
+  g.strokeStyle = css("--accent");
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(sx, 0);
+  g.lineTo(sx, rows.length * rh);
+  g.stroke();
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "top";
+  const real = (t1 - t0) / rate();
+  const step = real > 240_000 ? 60_000 : real > 90_000 ? 30_000 : 15_000;
+  for (let s = Math.ceil(t0 / rate() / step) * step; s * rate() <= t1; s += step) {
+    if (s >= 0) g.fillText(`${Math.floor(s / 60000)}:${pad(Math.floor(s / 1000) % 60)}`, X(s * rate()), rows.length * rh + 4);
+  }
+  canvas.onclick = (e) => {
+    const b = canvas.getBoundingClientRect();
+    const t = t0 + ((((e.clientX - b.left) / b.width) * W - lw) / (W - lw - 4)) * (t1 - t0);
+    let best = 0;
+    targets.forEach((o, i) => {
+      if (Math.abs(o.t - t) < Math.abs(targets[best].t - t)) best = i;
+    });
+    select(best);
+  };
+  const sum = maybe("#pi-risk-sum");
+  if (sum) sum.textContent = `About ${expected < 10 ? expected.toFixed(1) : Math.round(expected)} misses expected over the map at ${levelFrom === "ref" ? `a level of ${refLevel} points` : "your levels"}.`;
+}
+
+/** The selected note as the model sees it: how hard, and how likely a miss. */
+function drawModelNote() {
+  const box = maybe("#pi-model-note");
+  if (!box) return;
+  if (!model?.entry.notes) {
+    box.replaceChildren();
+    return;
+  }
+  const m = model;
+  const c = noteChances(sel);
+  const rows: [string, string][] = [];
+  for (const k of m.kinds) {
+    const hard = modelValue(sel, `hard_${k}`);
+    if (hard === null) continue;
+    const at = levelFor(k);
+    const p = c?.kinds[k];
+    rows.push([
+      `${KIND_NAMES[k] ?? k} miss`,
+      `${typeof p === "number" ? percent(p) : "—"}${at === null ? "" : ` at ${Math.round(at)} points`} · even odds at ${Math.round(toPoints(hard, m))}`,
+    ]);
+  }
+  if (c) rows.push(["Any miss", percent(c.any)]);
+  const timing = modelValue(sel, "timing_reading");
+  if (timing !== null) rows.push(["Timing", `even odds at ${Math.round(toPoints(timing, m))} points`]);
+  const bpm = modelValue(sel, "speed_bpm_held");
+  if (bpm !== null) rows.push(["Tap rate held", `${Math.round(bpm)} BPM`]);
+  if (modelValue(sel, "st_member")) rows.push(["Stream", "part of a stream"]);
+  const claims = m.board_list
+    .map((b) => [b.name, modelValue(sel, `claim_miss_${b.id}`)] as [string, number | null])
+    .filter(([, v]) => v !== null && v >= 0.05)
+    .sort((a, b) => (b[1] as number) - (a[1] as number))
+    .map(([name, v]) => `${name} ${Math.round((v as number) * 100)}%`);
+  if (claims.length) rows.push(["Whose note it is", claims.join(" · ")]);
+  box.replaceChildren(rowsTable(rows));
+  // every field of the note, as the model gives it
+  const row = modelRow.get(targets[sel].i);
+  const all = row === undefined ? [] : Object.entries(m.entry.notes!).map(([k, list]) => [k, fmt(list[row])] as [string, string]);
+  maybe("#pi-model-all")?.replaceChildren(rowsTable(all));
+}
+
+/** Load the model's view of the open play's map, and the player's levels, then show them. */
+async function loadModel() {
+  const p = play;
+  if (!p || model || modelProblem) return;
+  const run = loading;
+  try {
+    const player = currentPlayer();
+    const [m, l] = await Promise.all([loadMapModel(p.replay_hash), myLevels || !player ? Promise.resolve(myLevels) : loadLevels(player).catch(() => null)]);
+    if (run !== loading || play !== p) return;
+    model = m;
+    myLevels = l;
+    modelRow = new Map((m.entry.notes?.note_idx ?? []).map((idx, row) => [idx as number, row]));
+    if (!myLevels || !Object.values(myLevels.boards).some((b) => b.level !== null)) levelFrom = "ref"; // no levels of one's own yet
+  } catch (err) {
+    if (run !== loading || play !== p) return;
+    modelProblem = String(err);
+  }
+  if (sub === "map") build();
+}
+
+/** The map's level on each board, as cards. */
+function mapLevels(m: MapModel): HTMLElement {
+  return el("div", { class: "pi-cards" }, m.board_list.map((b) => {
+    const level = m.entry.map_level?.[b.id];
+    const counts = m.entry.counts?.[b.id];
+    const body: (Node | string)[] = [typeof level === "number" && counts ? String(Math.round(level)) : "—"];
+    const card = el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [b.name]), el("strong", {}, body)]);
+    if (!counts) card.title = "This board has too little on this map to count a play";
+    else if (m.entry.map_level_low_confidence?.[b.id]) card.append(el("span", { class: "sb-tag" }, ["low confidence"]));
+    return card;
+  }));
+}
+
+/** The choice of whose level the miss chances are read at. */
+function levelPicker(): HTMLElement {
+  const seg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "My levels" }), el("button", { type: "button", textContent: "A reference level" })]);
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "Whose level the miss chances are read at");
+  const mine = !!myLevels && Object.values(myLevels.boards).some((b) => b.level !== null);
+  (["mine", "ref"] as const).forEach((v, i) => {
+    const b = seg.children[i] as HTMLButtonElement;
+    b.setAttribute("aria-pressed", String(levelFrom === v));
+    if (v === "mine" && !mine) {
+      b.disabled = true;
+      b.title = "You have no levels yet";
+    }
+    b.addEventListener("click", () => {
+      levelFrom = v;
+      build();
+    });
+  });
+  const box = el("input", { type: "number", min: "0", max: "2300", step: "10", value: String(refLevel) });
+  box.className = "pi-level";
+  box.setAttribute("aria-label", "Reference level in points");
+  box.disabled = levelFrom !== "ref";
+  box.addEventListener("input", () => {
+    const v = Number(box.value);
+    if (!Number.isFinite(v) || box.value === "") return;
+    refLevel = Math.max(0, Math.min(2300, v));
+    drawRisk();
+    drawModelNote();
+    if (!playing) drawPlayfield("#pi-map-pf", false);
+  });
+  return el("div", { class: "pi-nav" }, [seg, el("label", { class: "hint" }, ["Level ", box, " points"])]);
+}
+
+/** The model's section of Map analysis. */
+function modelSection(): HTMLElement {
+  if (modelProblem) return el("section", { class: "ci-sub" }, [el("h2", {}, ["The map as the model sees it"]), el("p", { class: "empty" }, [`Not available: ${modelProblem}`])]);
+  if (!model) return el("section", { class: "ci-sub" }, [el("h2", {}, ["The map as the model sees it"]), el("p", { class: "empty" }, ["Working the map out… (up to a few seconds)"])]);
+  const m = model;
+  if (!m.entry.scored || !m.entry.notes) {
+    const why = (m.entry.reasons ?? []).join(", ") || "no reason given";
+    return el("section", { class: "ci-sub" }, [el("h2", {}, ["The map as the model sees it"]), el("p", { class: "empty" }, [`The model can't score this map (${why}).`])]);
+  }
+  const mine = levelFrom === "mine" && myLevels;
+  const levelsLine = mine
+    ? m.kinds.map((k) => `${KIND_NAMES[k] ?? k} ${levelFor(k) === null ? "—" : Math.round(levelFor(k)!)}`).join(" · ")
+    : "";
+  return el("section", { class: "ci-sub" }, [
+    el("h2", {}, ["The map's level on each board"]),
+    mapLevels(m),
+    el("p", { class: "hint" }, [
+      "In ",
+      termLink("oops-level", "oO!ps points"),
+      `, with this play's mods (${m.entry.key?.[1] ?? "NM"}${m.entry.key?.[2] ? `, ${m.entry.key[2]}` : ""}). A map's level is the value of a play that loses nothing on it. A dash means the board has too little on this map; "low confidence" means the level is above anything the model has seen played.`,
+    ]),
+    el("h2", {}, ["Chance of a miss on each note"]),
+    levelPicker(),
+    ...(levelsLine ? [el("p", { class: "hint" }, [`Read at your levels: ${levelsLine}. Each kind of miss is read at your level on the board it mainly belongs to.`])] : []),
+    el("canvas", { id: "pi-risk" }),
+    el("p", { class: "hint", id: "pi-risk-sum" }),
+    el("p", { class: "hint" }, [
+      "One mark per note and kind of miss: green a small chance, orange a real one, red a likely one (solid from 30%). Click to go to a note. These are the model's chances read clean, with no carry-over from earlier mistakes, so the total is a little under what the model expects for a whole play.",
+    ]),
+  ]);
+}
+
 /** Map analysis: the map itself, and every play of it. */
 function mapView(): Node[] {
   const p = play!;
@@ -1310,21 +1607,30 @@ function mapView(): Node[] {
   return [
     el("div", { class: "pi-grid" }, [
       el("div", { class: "pi-main" }, [
-        el("section", { class: "ci-sub" }, [
-          el("h2", {}, ["Note difficulty"]),
-          el("p", { class: "empty" }, [
-            "Not available yet. When the model's skill code is in the app, this will show how hard each note of the map is for each skill, and the result the model expects on each note at your level.",
-          ]),
-        ]),
+        modelSection(),
         el("section", { class: "ci-sub" }, [
           el("div", { class: "pi-nav" }, [
             el("strong", { id: "pi-note-head" }),
             el("span", { class: "pi-buttons" }, [button("← Note", () => select(sel - 1)), button("Note →", () => select(sel + 1)), spanInput()]),
           ]),
           seek,
-          el("canvas", { id: "pi-map-pf" }),
-          el("p", { class: "hint" }, [`The map as played with this play's mods (${modList(p).join(" ") || "none"}). The orange-ringed note is the selected one.`]),
-          el("details", {}, [el("summary", { class: "hint" }, ["Every map-side value of this note"]), el("div", { id: "pi-facts" })]),
+          el("div", {}, [el("canvas", { id: "pi-map-pf" })]), // its own box, so the playfield is sized to the room inside the section
+          el("div", { class: "pi-transport" }, [
+            button("⏪ 5 s", () => skip(-5), "Back 5 seconds"),
+            Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play the map from the selected note, or pause (Space)"), { id: "pi-play" }),
+            button("5 s ⏩", () => skip(5), "Forward 5 seconds"),
+            el("label", { class: "hint" }, ["Speed ", speedPicker()]),
+          ]),
+          el("p", { class: "hint" }, [
+            `The map as played with this play's mods (${modList(p).join(" ") || "none"}), without your cursor. The orange-ringed note is the selected one. Play runs the map at the speed of the play; each note leaves in the colour of its miss chance, with the chance written on it from 2% up.`,
+          ]),
+          el("h2", {}, ["This note, as the model sees it"]),
+          el("div", { id: "pi-model-note" }),
+          el("p", { class: "hint" }, [
+            "For each kind of miss: the chance at the level chosen above, then the level at which the miss would be even odds. For a single note that level is far below the map's own, often below zero: a whole map is hard because it has many notes. \"Whose note it is\" is the share of the note each board claims.",
+          ]),
+          el("details", {}, [el("summary", { class: "hint" }, ["Every number the model has for this note (raw)"]), el("div", { id: "pi-model-all" })]),
+          el("details", {}, [el("summary", { class: "hint" }, ["Every measured value of this note"]), el("div", { id: "pi-facts" })]),
         ]),
       ]),
       el("div", { class: "pi-side" }, [
@@ -1354,6 +1660,7 @@ function build() {
     const b = tabs.children[i] as HTMLButtonElement;
     b.setAttribute("aria-pressed", String(sub === v));
     b.addEventListener("click", () => {
+      stopPlaying(); // playback belongs to the view it was started in
       sub = v;
       build();
     });
@@ -1367,6 +1674,7 @@ function build() {
     root.replaceChildren(head, el("p", { class: "empty" }, [`This play can't be judged note by note (${why}).${data!.header.error ? ` ${data!.header.error}` : ""}`]));
     return;
   }
+  if (sub === "map") void loadModel(); // shows itself when it arrives
   root.replaceChildren(head, ...(sub === "play" ? playView() : mapView()));
   showPlayButton(); // playback may be running while the screen is rebuilt
   drawAll();
@@ -1379,6 +1687,7 @@ export async function inspect(p: Play, keepView = false) {
   const run = ++loading;
   play = p;
   data = null;
+  [model, modelProblem, modelRow] = [null, "", new Map()];
   root.replaceChildren(el("h1", {}, ["Play inspector"]), el("p", { class: "empty" }, [`Reading ${mapName(p)}…`]));
   try {
     const got = await inspectPlay(p.replay_hash);
@@ -1406,6 +1715,20 @@ export function initInspector(panel: HTMLElement) {
   document.addEventListener("oops:text-size", () => {
     if (!root.hidden) drawAll();
   });
+  // levels move with new plays: read them again, quietly, if Map analysis has used them
+  const again = () => {
+    const player = currentPlayer();
+    if (!myLevels || !player) return void (myLevels = null);
+    loadLevels(player)
+      .then((l) => {
+        myLevels = l;
+      })
+      .catch(() => {});
+  };
+  document.addEventListener("oops:plays-updated", again);
+  document.addEventListener("oops:player-changed", () => {
+    myLevels = null;
+  });
   document.addEventListener("oops:tab-shown", () => {
     if (root.hidden) stopPlaying(); // leaving the tab pauses playback
     if (!root.hidden) drawAll();
@@ -1413,14 +1736,14 @@ export function initInspector(panel: HTMLElement) {
   // Space plays and pauses even when a button was just clicked: without this,
   // the button that has the focus would be pressed again when Space is let go.
   window.addEventListener("keyup", (e) => {
-    if (root.hidden || !data || sub !== "play" || e.key !== " ") return;
+    if (root.hidden || !data || e.key !== " ") return;
     if ((e.target as HTMLElement | null)?.tagName === "BUTTON") e.preventDefault();
   });
   window.addEventListener("keydown", (e) => {
     if (root.hidden || !data || e.ctrlKey || e.altKey || e.metaKey) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (e.key === " " && sub === "play") {
+    if (e.key === " ") {
       e.preventDefault();
       if (playing) stopPlaying();
       else startPlaying();

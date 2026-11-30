@@ -308,6 +308,7 @@ def run(argv):
     mp = sub.add_parser("map", help="one map under one mod combination, with every per-note field (for Map analysis)")
     mp.add_argument("--map", required=True)
     mp.add_argument("--mods", default="[]")
+    mp.add_argument("--replay", help="take the mods from this replay instead of --mods")
     mp.add_argument("--cache", required=True)
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
@@ -341,8 +342,20 @@ def run(argv):
     if args.command == "map":
         import oops
 
-        entry = oops.score_map(Path(args.map).read_bytes(), _mods_list(args.mods), "", release(), notes="all")
-        return {"ok": True, "stamp": stamp(), "entry": entry}
+        osu_bytes = Path(args.map).read_bytes()
+        rel = release()
+        if args.replay:
+            key = oops.replay_key(Path(args.replay).read_bytes(), osu_bytes)
+            if key is None:
+                raise ValueError("the replay could not be read")
+            entry = oops.score_map(osu_bytes, key[1], key[2], rel, notes="all")
+        else:
+            entry = oops.score_map(osu_bytes, _mods_list(args.mods), "", rel, notes="all")
+        boards = rel["boards"]
+        # what the screens need to turn the entry's levels into points and chances; all of it from the release
+        return {"ok": True, "stamp": stamp(), "entry": entry, "points": boards["points"], "kinds": list(rel["rulers"]["kinds"]),
+                "kinds_of_board": {b["id"]: boards["kinds_of_board"].get(b["name"], []) for b in boards["boards"]},
+                "board_list": [{"id": b["id"], "name": b["name"]} for b in boards["boards"] if b.get("shown", True)]}
 
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}

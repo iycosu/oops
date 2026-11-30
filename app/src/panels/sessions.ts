@@ -34,7 +34,21 @@ import { termLink } from "../data/glossary";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
-type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "pp" | "ur" | "bpm" | "length";
+// "b:<board id>" sorts by a play's value on one board (the nine columns of the oO!ps "All" choice)
+type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "pp" | "ur" | "bpm" | "length" | `b:${string}`;
+
+// The model's nine boards, with short names for column headings. The ids are the core's own.
+const BOARDS: { id: string; name: string; short: string }[] = [
+  { id: "general", name: "General", short: "Gen" },
+  { id: "aim", name: "Aim", short: "Aim" },
+  { id: "aim_control", name: "Aim control", short: "AimC" },
+  { id: "speed", name: "Speed", short: "Spd" },
+  { id: "streams", name: "Streams", short: "Str" },
+  { id: "spaced_streams", name: "Spaced streams", short: "SpStr" },
+  { id: "finger_control", name: "Finger control", short: "FC" },
+  { id: "reading", name: "Reading", short: "Read" },
+  { id: "slider_tech", name: "Slider tech", short: "Sld" },
+];
 
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
@@ -62,6 +76,7 @@ let chosen: string | null = null; // the play last opened in the inspector
 let judgeRun = 0; // bumped to stop an older judging loop
 let judging = false;
 let worth: "pp" | "oops" = "pp"; // what the worth column shows: pp, or the play's oO!ps value (General)
+let oopsShow: "general" | "top3" | "all" = "general"; // with oO!ps chosen: one board, the play's best three, or all nine
 let ppRun = 0; // bumped to stop an older pp loop
 let ppBusy: Promise<void> = Promise.resolve(); // the pp step in flight, so judging can wait for it
 
@@ -117,30 +132,49 @@ function oopsText(p: Play): string {
 }
 
 /** Why a play has no oO!ps value, for the cell's hover text. */
-function oopsWhy(p: Play): string {
-  if (boardValue(p, "general") !== null) return "";
+function oopsWhy(p: Play, board = "general"): string {
+  if (boardValue(p, board) !== null) return "";
   const st = storedStats(p);
   if (!st) return "";
   const reasons = (st.reasons ?? []).map((r) => LEFT_OUT_REASONS[r] ?? r);
   if (reasons.length) return `No value: ${reasons.join(", ")}`;
-  return boardValues(p) ? "The map has too little for the General board" : "No value";
+  return boardValues(p) ? `The map has too little for the ${BOARDS.find((b) => b.id === board)?.name ?? board} board` : "No value";
 }
 
 // ---- the table -------------------------------------------------------------
 
-const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
-  { key: "date", label: "Time" },
-  { key: "map", label: "Map" },
-  { key: "mods", label: "Mods" },
-  { key: "grade", label: "Grade" },
-  { key: "acc", label: "Accuracy", numeric: true },
-  { key: "combo", label: "Combo", numeric: true },
-  { key: "miss", label: "300 / 100 / 50 / miss", numeric: true },
-  { key: "pp", label: "pp", numeric: true }, // the heading follows the pp / oO!ps choice
-  { key: "ur", label: "UR", numeric: true },
-  { key: "bpm", label: "BPM", numeric: true },
-  { key: "length", label: "Length", numeric: true },
-];
+type Column = { key: SortKey; label: string; numeric?: boolean; title?: string };
+
+/** The columns shown, which follow the pp / oO!ps choice. */
+function columns(): Column[] {
+  const first: Column[] = [
+    { key: "date", label: "Time" },
+    { key: "map", label: "Map" },
+    { key: "mods", label: "Mods" },
+    { key: "grade", label: "Grade" },
+    { key: "acc", label: "Accuracy", numeric: true },
+  ];
+  const hitsCol: Column = { key: "miss", label: "300 / 100 / 50 / miss", numeric: true };
+  const ur: Column = { key: "ur", label: "UR", numeric: true };
+  if (worth === "oops" && oopsShow === "all") {
+    // nine board columns need the room: combo, BPM and length step aside
+    return [...first, hitsCol, ...BOARDS.map((b) => ({ key: `b:${b.id}` as SortKey, label: b.short, numeric: true, title: `The play's oO!ps value on the ${b.name} board` })), ur];
+  }
+  const worthCol: Column =
+    worth === "pp"
+      ? { key: "pp", label: "pp", numeric: true }
+      : oopsShow === "top3"
+        ? { key: "pp", label: "Top 3 boards", numeric: true, title: "The play's three highest oO!ps values, and on which boards" }
+        : { key: "pp", label: "General", numeric: true, title: "The play's oO!ps value on the General board" };
+  return [...first, { key: "combo", label: "Combo", numeric: true }, hitsCol, worthCol, ur, { key: "bpm", label: "BPM", numeric: true }, { key: "length", label: "Length", numeric: true }];
+}
+
+/** A play's counted board values, highest first. */
+function bestBoards(p: Play): { board: (typeof BOARDS)[number]; value: number }[] {
+  return BOARDS.map((board) => ({ board, value: boardValue(p, board.id) }))
+    .filter((x): x is { board: (typeof BOARDS)[number]; value: number } => x.value !== null)
+    .sort((a, b) => b.value - a.value);
+}
 
 function sortValue(p: Play, key: SortKey): number | string {
   switch (key) {
@@ -151,10 +185,11 @@ function sortValue(p: Play, key: SortKey): number | string {
     case "acc": return p.accuracy ?? -1;
     case "combo": return p.max_combo ?? -1;
     case "miss": return hits(p).miss;
-    case "pp": return (worth === "pp" ? p.pp : boardValue(p, "general")) ?? -1;
+    case "pp": return (worth === "pp" ? p.pp : oopsShow === "top3" ? bestBoards(p)[0]?.value : boardValue(p, "general")) ?? -1;
     case "ur": return storedStats(p)?.unstable_rate ?? -1;
     case "bpm": return bpm(p) ?? -1;
     case "length": return mapLength(p) ?? -1;
+    default: return boardValue(p, key.slice(2)) ?? -1; // "b:<board id>"
   }
 }
 
@@ -204,30 +239,42 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   row.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target === row) choose();
   });
-  row.append(...[
-    el("td", { class: "n" }, [withDay ? `${day(p.date)} ${clock(p.date)}` : clock(p.date)]),
-    name,
-    el("td", {}, [modList(p).join(" ")]),
-    g,
-    el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
-    el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
-    el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
-    worth === "pp"
-      ? el("td", { class: "n", title: p.pp_why ? (NO_PP_REASONS[p.pp_why] ?? "") : "" }, [ppText(p)])
-      : el("td", { class: "n", title: oopsWhy(p) }, [oopsText(p)]),
-    el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
-    el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
-    el("td", { class: "n" }, [lengthText(p)]),
-  ]);
+  const cells: Record<string, () => HTMLElement> = {
+    date: () => el("td", { class: "n" }, [withDay ? `${day(p.date)} ${clock(p.date)}` : clock(p.date)]),
+    map: () => name,
+    mods: () => el("td", {}, [modList(p).join(" ")]),
+    grade: () => g,
+    acc: () => el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
+    combo: () => el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
+    miss: () => el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
+    pp: () => {
+      if (worth === "pp") return el("td", { class: "n", title: p.pp_why ? (NO_PP_REASONS[p.pp_why] ?? "") : "" }, [ppText(p)]);
+      if (oopsShow !== "top3") return el("td", { class: "n", title: oopsWhy(p) }, [oopsText(p)]);
+      const best = bestBoards(p).slice(0, 3);
+      if (!best.length) return el("td", { class: "n", title: oopsWhy(p) }, [st ? "—" : ""]);
+      return el("td", { class: "n sb-top3" }, best.flatMap((x, i) => [i ? " · " : "", el("span", { class: "sb-board" }, [x.board.name]), ` ${Math.round(x.value)}`]));
+    },
+    ur: () => el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
+    bpm: () => el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
+    length: () => el("td", { class: "n" }, [lengthText(p)]),
+  };
+  for (const c of columns()) {
+    if (cells[c.key]) row.append(cells[c.key]());
+    else {
+      // one board's value: a number when the board counts the play, a dash when it doesn't, nothing while waiting
+      const v = boardValue(p, c.key.slice(2));
+      row.append(el("td", { class: "n", title: v === null ? oopsWhy(p, c.key.slice(2)) : "" }, [v !== null ? String(Math.round(v)) : st ? "—" : ""]));
+    }
+  }
   return row;
 }
 
 
 function table(list: Play[], withDay: boolean): HTMLElement {
   const head = el("tr");
-  for (const c of COLUMNS) {
+  for (const c of columns()) {
     const th = el("th", { class: c.numeric ? "n" : "" });
-    const b = el("button", { type: "button", class: "sb-sort", textContent: c.key === "pp" && worth === "oops" ? "oO!ps" : c.label });
+    const b = el("button", { type: "button", class: "sb-sort", textContent: c.label, title: c.title ?? "" });
     if (c.key === sortKey) {
       b.append(sortDown ? " ▾" : " ▴");
       th.setAttribute("aria-sort", sortDown ? "descending" : "ascending");
@@ -310,6 +357,9 @@ function allView(): HTMLElement {
 function paint() {
   root.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
   root.querySelectorAll<HTMLButtonElement>("[data-worth]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.worth === worth)));
+  root.querySelectorAll<HTMLButtonElement>("[data-oops]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.oops === oopsShow)));
+  q("#sb-oops").hidden = worth !== "oops"; // the board choice shows only with oO!ps chosen
+  if (!columns().some((c) => c.key === sortKey)) [sortKey, sortDown] = ["date", true]; // the sorted column went away
   q("#sb-search").hidden = view !== "all";
   q("#sb-body").replaceChildren(view === "sessions" ? sessionsView() : allView());
 }
@@ -598,6 +648,22 @@ export function initSessions(panel: HTMLElement) {
       paint();
     });
   });
+  const oopsSeg = el("div", { class: "ci-seg", id: "sb-oops", hidden: true }, [
+    el("button", { type: "button", textContent: "General" }),
+    el("button", { type: "button", textContent: "Top 3" }),
+    el("button", { type: "button", textContent: "All" }),
+  ]);
+  oopsSeg.setAttribute("role", "group");
+  oopsSeg.setAttribute("aria-label", "Which boards each play shows");
+  (["general", "top3", "all"] as const).forEach((v, i) => {
+    const b = oopsSeg.children[i] as HTMLButtonElement;
+    b.dataset.oops = v;
+    b.title = v === "general" ? "Each play's value on the General board" : v === "top3" ? "Each play's three highest board values, named" : "Each play's value on all nine boards";
+    b.addEventListener("click", () => {
+      oopsShow = v;
+      paint();
+    });
+  });
   const searchBox = el("input", { type: "search", id: "sb-search", placeholder: "Search artist, title, difficulty or mod", hidden: true });
   searchBox.setAttribute("aria-label", "Search plays");
   searchBox.addEventListener("input", () => {
@@ -614,7 +680,7 @@ export function initSessions(panel: HTMLElement) {
   const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
   ppLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthSeg, searchBox, refresh]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthSeg, oopsSeg, searchBox, refresh]),
     statusLine,
     judgeLine,
     ppLine,

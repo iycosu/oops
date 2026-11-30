@@ -1362,3 +1362,28 @@ td.none {
   width: 100%;
   margin-top: 6px;
 }
+
+/* ---- play inspector: map analysis ---- */
+
+#pi-risk {
+  width: 100%;
+  cursor: pointer;
+}
+
+.pi-level {
+  width: 84px;
+}
+
+.pi-card .sb-tag {
+  display: block;
+  margin: 4px 0 0;
+  width: fit-content;
+}
+
+.sb-top3 {
+  white-space: nowrap;
+}
+
+.sb-board {
+  color: var(--muted);
+}
