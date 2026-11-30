@@ -265,6 +265,58 @@ async fn skill_stats(app: tauri::AppHandle, user_id: i64, groups: Value, levels:
     oops_core_runner::skill_stats(&scoring_core(&app)?, &open_db(&app)?, user_id, &groups, &levels, &data.join("work"))
 }
 
+/// The trainer: bring the list of maps in lazer's library up to date, and say
+/// how much of it still waits to be scored under these mod combinations.
+#[tauri::command]
+async fn library_sync(app: tauri::AppHandle, mods: Vec<String>) -> Result<Value, String> {
+    use oops_lazer_reader as lazer_data;
+    let osu = lazer::osu_folder(&app)?;
+    let copy = lazer_data::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
+    let mut conn = open_db(&app)?;
+    oops_db::sync_library(&mut conn, &lazer_data::beatmaps(&copy)?)?;
+    serde_json::to_value(oops_core_runner::library_waiting(&scoring_core(&app)?, &conn, &mods)?).map_err(|e| e.to_string())
+}
+
+/// The trainer: score a few more maps of the library. Called repeatedly, like `judge_step`.
+#[tauri::command]
+async fn library_step(app: tauri::AppHandle, mods: Vec<String>, limit: i64, workers: Option<usize>) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    let step = oops_core_runner::library_step(
+        &scoring_core(&app)?,
+        &open_db(&app)?,
+        &[&osu, &archive],
+        &data.join("work"),
+        &mods,
+        limit.clamp(1, 400),
+        workers.unwrap_or(1),
+        now(),
+    )?;
+    serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
+/// The trainer: the maps to choose from, and which were suggested in the last days.
+#[tauri::command]
+async fn trainer_data(app: tauri::AppHandle, user_id: i64, recent_days: i64) -> Result<Value, String> {
+    let conn = open_db(&app)?;
+    let mut data = oops_core_runner::trainer_data(&scoring_core(&app)?, &conn)?;
+    data["recent"] = serde_json::json!(oops_db::suggested_since(&conn, user_id, now() - recent_days.clamp(0, 365) * 86_400)?);
+    Ok(data)
+}
+
+/// The trainer: what the player can expect from the chosen maps, and a note that they were suggested.
+#[tauri::command]
+async fn trainer_estimate(app: tauri::AppHandle, user_id: i64, picks: Vec<(String, String)>, levels: Value, log: bool) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    if log {
+        oops_db::log_suggested(&open_db(&app)?, user_id, &picks, now())?;
+    }
+    oops_core_runner::trainer_estimate(&scoring_core(&app)?, &[&osu, &archive], &data.join("work"), &picks, &levels)
+}
+
 /// The chosen player's level on each board, as the model's core gives it.
 /// Stored levels are returned when nothing has changed since they were
 /// made; otherwise they are worked out anew (well under a second).
@@ -329,6 +381,10 @@ pub fn run() {
             judge_step,
             levels,
             skill_stats,
+            library_sync,
+            library_step,
+            trainer_data,
+            trainer_estimate,
             pp_waiting,
             pp_step,
             plays_sync,

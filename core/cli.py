@@ -151,6 +151,54 @@ def score_many(items, cache):
     return {"stamp": stamp(), "results": results, "maps": list(maps.values())}
 
 
+def trainer_summary(entry):
+    """The few numbers of a map entry the trainer chooses by: the map's level on each board, the boards a full play
+    would not count on, and the boards whose level is marked low confidence."""
+    if not entry.get("scored"):
+        return {"scored": False, "reasons": list(entry.get("reasons") or [])}
+    counts = entry.get("counts") or {}
+    low = entry.get("map_level_low_confidence") or {}
+    return {
+        "scored": True,
+        "lv": {b: round(float(v), 1) for b, v in (entry.get("map_level") or {}).items() if v is not None},
+        "no": sorted(b for b, c in counts.items() if not c),
+        "lc": sorted(b for b, c in low.items() if c),
+    }
+
+
+def score_maps(items):
+    """Score maps the player may not have played, for the trainer. items: [{"id", "map", "mods"}] with mods as
+    text ("" or "HDDT"). Nothing is put in the cache: only the small summary is kept, by the app."""
+    import oops
+
+    rel = release()
+    out = []
+    for item in items:
+        try:
+            entry = oops.score_map(Path(item["map"]).read_bytes(), item.get("mods") or "", "", rel)
+            out.append({"id": item["id"], "summary": trainer_summary(entry)})
+        except Exception as e:  # noqa: BLE001 - one bad map must not stop the rest
+            out.append({"id": item.get("id"), "summary": {"scored": False, "reasons": ["unreadable"], "error": f"{type(e).__name__}: {e}"[:200]}})
+    return {"stamp": stamp(), "results": out}
+
+
+def estimate_maps(data):
+    """What the player can expect from each map: the core's estimate at the player's levels.
+    data: {"items": [{"id", "map", "mods"}], "levels": {board id: points}}."""
+    import oops
+
+    rel = release()
+    out = []
+    for item in data.get("items") or []:
+        try:
+            entry = oops.score_map(Path(item["map"]).read_bytes(), item.get("mods") or "", "", rel)
+            got = oops.estimate(entry, data.get("levels") or {}, rel)
+            out.append({"id": item["id"], "scored": bool(got.get("scored")), "boards": got.get("boards") or {}, "map": entry.get("map")})
+        except Exception as e:  # noqa: BLE001
+            out.append({"id": item.get("id"), "scored": False, "boards": {}, "error": f"{type(e).__name__}: {e}"[:200]})
+    return {"stamp": stamp(), "results": out}
+
+
 def _mods_list(mods):
     """lazer's stored mods as the list form the core takes: ["HD", {"acronym": "DT", "settings": {...}}]."""
     if isinstance(mods, str):
@@ -325,6 +373,10 @@ def run(argv):
     mp.add_argument("--cache", required=True)
     ss = sub.add_parser("skill-stats", help="the numbers for the skill pages' graphs, from stored stats blocks")
     ss.add_argument("--input", required=True, help='a JSON file: {"blocks": {...}, "groups": [...], "levels": {...}}')
+    sm = sub.add_parser("score-maps", help="the trainer: each map's level on the boards, for maps not played")
+    sm.add_argument("--list", required=True, help="a JSON file: [{id, map, mods}]")
+    em = sub.add_parser("estimate-maps", help="the trainer: what the player can expect from each map")
+    em.add_argument("--input", required=True, help="a JSON file: {items: [{id, map, mods}], levels: {board: points}}")
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
     rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
@@ -375,6 +427,10 @@ def run(argv):
     if args.command == "skill-stats":
         return {"ok": True, **skill_stats(json.loads(Path(args.input).read_text(encoding="utf-8")))}
 
+    if args.command == "score-maps":
+        return {"ok": True, **score_maps(json.loads(Path(args.list).read_text(encoding="utf-8")))}
+    if args.command == "estimate-maps":
+        return {"ok": True, **estimate_maps(json.loads(Path(args.input).read_text(encoding="utf-8")))}
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}
 

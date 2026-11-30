@@ -424,6 +424,122 @@ pub fn judge_step(
     })
 }
 
+/// How far the trainer's scoring of the library has come.
+#[derive(Debug, serde::Serialize, PartialEq)]
+pub struct LibraryProgress {
+    pub done_now: i64,
+    pub remaining: i64,
+    pub total: i64,
+}
+
+/// How many (map, mods) pairs of the library the trainer has no level for yet.
+pub fn library_waiting(core: &Core, conn: &oops_db::Connection, mods: &[String]) -> Result<LibraryProgress, String> {
+    let (remaining, total) = oops_db::library_remaining(conn, &core_stamp(core)?, mods)?;
+    Ok(LibraryProgress { done_now: 0, remaining, total })
+}
+
+/// Score up to `limit` more maps of the library for the trainer (each under
+/// one of `mods`, no mod first), shared between `workers` runs of the core at
+/// the lowest priority. Only the map's level on each board is kept. A map
+/// whose file is gone is stored as such, so it isn't tried again.
+pub fn library_step(
+    core: &Core,
+    conn: &oops_db::Connection,
+    folders: &[&Path],
+    work_folder: &Path,
+    mods: &[String],
+    limit: i64,
+    workers: usize,
+    now: i64,
+) -> Result<LibraryProgress, String> {
+    let stamp = core_stamp(core)?;
+    let waiting = oops_db::library_to_score(conn, &stamp, mods, limit)?;
+    let workers = workers.clamp(1, 16).min(waiting.len().max(1));
+    let mut shares: Vec<Vec<Value>> = vec![Vec::new(); workers];
+    for (i, (hash, m)) in waiting.iter().enumerate() {
+        let file = folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file());
+        match file {
+            Some(file) => shares[i % workers].push(serde_json::json!({ "id": [hash, m], "map": file, "mods": m })),
+            None => oops_db::save_trainer_map(conn, hash, m, &stamp, r#"{"scored":false,"reasons":["map_gone"]}"#, now)?,
+        }
+    }
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let background = core.in_background();
+    let answers: Vec<Result<Value, String>> = std::thread::scope(|scope| {
+        let runs: Vec<_> = shares
+            .into_iter()
+            .enumerate()
+            .filter(|(_, share)| !share.is_empty())
+            .map(|(i, share)| {
+                let background = &background;
+                scope.spawn(move || {
+                    let list_file = work_folder.join(format!("library-list-{i}.json"));
+                    std::fs::write(&list_file, Value::Array(share).to_string())
+                        .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
+                    let answer = background.run(&["score-maps".into(), "--list".into(), list_file.clone().into()]);
+                    let _ = std::fs::remove_file(&list_file);
+                    answer
+                })
+            })
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap_or_else(|_| Err("a run of the scoring core stopped unexpectedly".into()))).collect()
+    });
+    let mut failed = None;
+    for answer in answers {
+        let answer = match answer {
+            Ok(a) => a,
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
+        };
+        for item in answer["results"].as_array().into_iter().flatten() {
+            if let (Some(hash), Some(m)) = (item["id"][0].as_str(), item["id"][1].as_str()) {
+                oops_db::save_trainer_map(conn, hash, m, &stamp, &item["summary"].to_string(), now)?;
+            }
+        }
+    }
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    let (remaining, total) = oops_db::library_remaining(conn, &stamp, mods)?;
+    Ok(LibraryProgress { done_now: waiting.len() as i64, remaining, total })
+}
+
+/// Everything the trainer's screens choose from: the counting maps of the
+/// library, and each (map, mods) the core has scored, with its summary.
+pub fn trainer_data(core: &Core, conn: &oops_db::Connection) -> Result<Value, String> {
+    let (library, maps) = oops_db::trainer_rows(conn, &core_stamp(core)?)?;
+    let maps: Vec<Value> = maps
+        .into_iter()
+        .filter_map(|(hash, mods, summary)| {
+            let s: Value = serde_json::from_str(&summary).ok()?;
+            (s["scored"].as_bool() == Some(true)).then(|| serde_json::json!([hash, mods, s["lv"], s["no"], s["lc"]]))
+        })
+        .collect();
+    Ok(serde_json::json!({ "library": library, "maps": maps }))
+}
+
+/// What the player can expect from a few maps (the core's estimate at the
+/// player's levels). `picks` are [map hash, mods]. Each map is scored again
+/// for this (a quarter second each), since only its summary is kept.
+pub fn trainer_estimate(core: &Core, folders: &[&Path], work_folder: &Path, picks: &[(String, String)], levels: &Value) -> Result<Value, String> {
+    let items: Vec<Value> = picks
+        .iter()
+        .filter_map(|(hash, m)| {
+            let file = folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file())?;
+            Some(serde_json::json!({ "id": [hash, m], "map": file, "mods": m }))
+        })
+        .collect();
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let file = work_folder.join("trainer-estimate.json");
+    std::fs::write(&file, serde_json::json!({ "items": items, "levels": levels }).to_string())
+        .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let answer = core.run(&["estimate-maps".into(), "--input".into(), file.clone().into()]);
+    let _ = std::fs::remove_file(&file);
+    Ok(answer?["results"].clone())
+}
+
 /// Work the player's levels out anew from every valued play, and store them.
 /// The two facts that decide whether a play counts but aren't in its files
 /// (the map's online status, signed in or not) are passed as the app knows
@@ -803,5 +919,59 @@ mod tests {
             full["objects"].as_array().unwrap().len(),
             full["facts"].as_array().unwrap().len()
         );
+    }
+
+    #[test]
+    fn the_trainer_scores_library_maps_and_estimates_them() {
+        let Some(data) = std::env::var_os("OOPS_TEST_DATA").map(PathBuf::from) else {
+            return eprintln!("skipped: OOPS_TEST_DATA is not set");
+        };
+        let dir = std::env::temp_dir().join(format!("oops-trainer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = oops_db::open(&dir.join("oops.db")).unwrap();
+        // a small library: the maps of the picked plays (their files are in the test data), and one whose file is gone
+        let picks: Value = serde_json::from_slice(&std::fs::read(data.join("picks.json")).unwrap()).unwrap();
+        let mut hashes: Vec<String> = picks.as_array().unwrap().iter().map(|p| p["map_file"].as_str().unwrap().rsplit('/').next().unwrap().to_string()).collect();
+        hashes.sort();
+        hashes.dedup();
+        hashes.retain(|h| data.join(oops_lazer_reader::store_path(h)).is_file());
+        assert!(hashes.len() >= 3);
+        let map = |hash: &str| oops_lazer_reader::Beatmap {
+            map_hash: hash.into(),
+            map_md5: None,
+            beatmap_id: Some(1),
+            difficulty_name: None,
+            artist: None,
+            title: None,
+            bpm: None,
+            length_ms: None,
+            status: Some(1),
+            stars: None,
+        };
+        let mut library: Vec<_> = hashes.iter().map(|h| map(h)).collect();
+        library.push(map("0000gone"));
+        oops_db::sync_library(&mut conn, &library).unwrap();
+        let core = core();
+        let mods = vec!["".to_string(), "HDDT".to_string()];
+        let total = library.len() as i64 * 2;
+        assert_eq!(library_waiting(&core, &conn, &mods).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
+        let mut left = total;
+        while left > 0 {
+            let p = library_step(&core, &conn, &[&data], &dir, &mods, 4, 2, 9).unwrap();
+            assert!(p.done_now > 0 && p.remaining < left);
+            left = p.remaining;
+        }
+        let got = trainer_data(&core, &conn).unwrap();
+        assert_eq!(got["library"].as_array().unwrap().len(), library.len());
+        let maps = got["maps"].as_array().unwrap();
+        assert_eq!(maps.len(), hashes.len() * 2, "the map whose file is gone has no level");
+        let of = |mods: &str| maps.iter().find(|m| m[0] == hashes[0].as_str() && m[1] == mods).unwrap()[2]["general"].as_f64().unwrap();
+        assert!(of("HDDT") > of("") + 50.0, "Double Time makes the map harder: {} against {}", of("HDDT"), of(""));
+        let levels = serde_json::json!({ "general": 600, "aim": 600 });
+        let est = trainer_estimate(&core, &[&data], &dir, &[(hashes[0].clone(), "HDDT".into())], &levels).unwrap();
+        let general = &est[0]["boards"]["general"];
+        assert!(general["value_clean"].as_f64().unwrap() > general["value_as_expected"].as_f64().unwrap());
+        assert!((general["map_level"].as_f64().unwrap() - of("HDDT")).abs() < 0.1);
     }
 }

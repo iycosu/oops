@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -245,7 +245,206 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 9 {
+        // The trainer: every map of the lazer library, each map's level on
+        // the boards under each mod combination, and what was suggested when.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE library (
+               map_hash        TEXT PRIMARY KEY,
+               map_md5         TEXT,
+               beatmap_id      INTEGER,
+               artist          TEXT,
+               title           TEXT,
+               difficulty_name TEXT,
+               bpm             REAL,
+               length_ms       REAL,
+               status          INTEGER,
+               stars           REAL,
+               in_lazer        INTEGER NOT NULL DEFAULT 1   -- 0 once the map is no longer in lazer
+             );
+             CREATE TABLE trainer_maps (
+               map_hash TEXT NOT NULL,
+               mods     TEXT NOT NULL,        -- '' for no mod, else as the trainer names them: HD, HDDT ...
+               stamp    TEXT NOT NULL,
+               summary  TEXT NOT NULL,        -- JSON from the core: the map's level on each board and so on
+               at       INTEGER NOT NULL,
+               PRIMARY KEY (map_hash, mods)
+             );
+             CREATE TABLE suggested (
+               owner_id INTEGER NOT NULL,
+               map_hash TEXT NOT NULL,
+               mods     TEXT NOT NULL,
+               at       INTEGER NOT NULL
+             );
+             CREATE INDEX suggested_owner ON suggested(owner_id, at);
+             PRAGMA user_version = 9;
+             COMMIT;",
+        )?;
+    }
     Ok(())
+}
+
+/// A map of the library as the trainer's screens get it.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct LibraryRow {
+    pub map_hash: String,
+    pub beatmap_id: Option<i64>,
+    pub artist: Option<String>,
+    pub title: Option<String>,
+    pub difficulty_name: Option<String>,
+    pub bpm: Option<f64>,
+    pub length_ms: Option<f64>,
+    pub status: Option<i64>,
+    pub stars: Option<f64>,
+}
+
+/// Statuses whose plays count toward levels (ranked, approved): the trainer only looks at these maps.
+const TRAINER_STATUSES: &str = "(1, 2)";
+
+/// Bring the list of maps in lazer's library up to date. Maps no longer in
+/// lazer are kept but marked. Returns how many maps lazer has now.
+pub fn sync_library(conn: &mut Connection, maps: &[oops_lazer_reader::Beatmap]) -> Result<i64, String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("UPDATE library SET in_lazer = 0", []).map_err(|e| e.to_string())?;
+    {
+        let mut put = tx
+            .prepare(
+                "INSERT INTO library (map_hash, map_md5, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars, in_lazer)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)
+                 ON CONFLICT(map_hash) DO UPDATE SET map_md5 = ?2, beatmap_id = ?3, artist = ?4, title = ?5, difficulty_name = ?6,
+                   bpm = ?7, length_ms = ?8, status = ?9, stars = ?10, in_lazer = 1",
+            )
+            .map_err(|e| e.to_string())?;
+        for m in maps {
+            put.execute(rusqlite::params![m.map_hash, m.map_md5, m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.status, m.stars])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(maps.len() as i64)
+}
+
+/// Up to `limit` (map, mods) pairs the trainer has no level for yet under
+/// this stamp: every map under the first mod combination before any map
+/// under the second, so no-mod suggestions are ready first.
+pub fn library_to_score(conn: &Connection, stamp: &str, mods: &[String], limit: i64) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    let mut find = conn
+        .prepare(&format!(
+            "SELECT l.map_hash FROM library l
+             WHERE l.in_lazer = 1 AND l.status IN {TRAINER_STATUSES}
+               AND NOT EXISTS (SELECT 1 FROM trainer_maps t WHERE t.map_hash = l.map_hash AND t.mods = ?1 AND t.stamp = ?2)
+             LIMIT ?3"
+        ))
+        .map_err(|e| e.to_string())?;
+    for m in mods {
+        let left = limit - out.len() as i64;
+        if left <= 0 {
+            break;
+        }
+        let rows = find
+            .query_map(rusqlite::params![m, stamp, left], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for hash in rows {
+            out.push((hash.map_err(|e| e.to_string())?, m.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// How many (map, mods) pairs wait for the trainer, and how many there are in all.
+pub fn library_remaining(conn: &Connection, stamp: &str, mods: &[String]) -> Result<(i64, i64), String> {
+    let maps: i64 = conn
+        .query_row(&format!("SELECT COUNT(*) FROM library WHERE in_lazer = 1 AND status IN {TRAINER_STATUSES}"), [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let mut done = 0;
+    for m in mods {
+        let n: i64 = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM trainer_maps t JOIN library l ON l.map_hash = t.map_hash
+                     WHERE l.in_lazer = 1 AND l.status IN {TRAINER_STATUSES} AND t.mods = ?1 AND t.stamp = ?2"
+                ),
+                rusqlite::params![m, stamp],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        done += n;
+    }
+    let total = maps * mods.len() as i64;
+    Ok((total - done, total))
+}
+
+pub fn save_trainer_map(conn: &Connection, map_hash: &str, mods: &str, stamp: &str, summary_json: &str, now: i64) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO trainer_maps (map_hash, mods, stamp, summary, at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(map_hash, mods) DO UPDATE SET stamp = ?3, summary = ?4, at = ?5",
+        rusqlite::params![map_hash, mods, stamp, summary_json, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The trainer's maps: every counting map still in lazer, and each (map, mods, summary) scored under this stamp.
+pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, Vec<(String, String, String)>), String> {
+    let mut q = conn
+        .prepare(&format!(
+            "SELECT map_hash, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars FROM library
+             WHERE in_lazer = 1 AND status IN {TRAINER_STATUSES}"
+        ))
+        .map_err(|e| e.to_string())?;
+    let library = q
+        .query_map([], |r| {
+            Ok(LibraryRow {
+                map_hash: r.get(0)?,
+                beatmap_id: r.get(1)?,
+                artist: r.get(2)?,
+                title: r.get(3)?,
+                difficulty_name: r.get(4)?,
+                bpm: r.get(5)?,
+                length_ms: r.get(6)?,
+                status: r.get(7)?,
+                stars: r.get(8)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let mut q = conn
+        .prepare(&format!(
+            "SELECT t.map_hash, t.mods, t.summary FROM trainer_maps t JOIN library l ON l.map_hash = t.map_hash
+             WHERE l.in_lazer = 1 AND l.status IN {TRAINER_STATUSES} AND t.stamp = ?1"
+        ))
+        .map_err(|e| e.to_string())?;
+    let maps = q
+        .query_map([stamp], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok((library, maps))
+}
+
+/// Note that these maps were suggested to the player now.
+pub fn log_suggested(conn: &Connection, owner_id: i64, picks: &[(String, String)], now: i64) -> Result<(), String> {
+    for (hash, mods) in picks {
+        conn.execute("INSERT INTO suggested (owner_id, map_hash, mods, at) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![owner_id, hash, mods, now])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The maps suggested to the player since a moment.
+pub fn suggested_since(conn: &Connection, owner_id: i64, since: i64) -> Result<Vec<String>, String> {
+    let mut q = conn
+        .prepare("SELECT DISTINCT map_hash FROM suggested WHERE owner_id = ?1 AND at >= ?2")
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map(rusqlite::params![owner_id, since], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -1175,5 +1374,47 @@ mod tests {
             .filter(|p| p.archived == 1)
             .count();
         assert_eq!(kept, 12);
+    }
+
+    #[test]
+    fn the_trainer_keeps_the_library_and_scores_it_one_mod_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("oops-db-trainer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = open(&dir.join("oops.db")).unwrap();
+        let map = |hash: &str, status: i64| oops_lazer_reader::Beatmap {
+            map_hash: hash.into(),
+            map_md5: None,
+            beatmap_id: Some(7),
+            difficulty_name: Some("Insane".into()),
+            artist: Some("a".into()),
+            title: Some("t".into()),
+            bpm: Some(180.0),
+            length_ms: Some(90000.0),
+            status: Some(status),
+            stars: Some(5.1),
+        };
+        assert_eq!(sync_library(&mut conn, &[map("aa", 1), map("bb", 2), map("cc", 4)]).unwrap(), 3);
+        let mods = vec!["".to_string(), "HD".to_string()];
+        // the loved map is not scored; no mod comes before HD
+        assert_eq!(library_remaining(&conn, "s1", &mods).unwrap(), (4, 4));
+        let first = library_to_score(&conn, "s1", &mods, 3).unwrap();
+        assert_eq!(first.len(), 3);
+        assert_eq!(first.iter().filter(|(_, m)| m.is_empty()).count(), 2);
+        for (hash, m) in &first {
+            save_trainer_map(&conn, hash, m, "s1", "{}", 5).unwrap();
+        }
+        assert_eq!(library_remaining(&conn, "s1", &mods).unwrap(), (1, 4));
+        assert_eq!(library_to_score(&conn, "s1", &mods, 9).unwrap().len(), 1);
+        // a new stamp means every pair again
+        assert_eq!(library_remaining(&conn, "s2", &mods).unwrap(), (4, 4));
+        // a map that left lazer drops out; coming back, its scores are still there
+        sync_library(&mut conn, &[map("aa", 1)]).unwrap();
+        let (library, maps) = trainer_rows(&conn, "s1").unwrap();
+        assert_eq!((library.len(), maps.iter().all(|(h, _, _)| h == "aa")), (1, true));
+        log_suggested(&conn, 1, &[("aa".into(), "HD".into())], 100).unwrap();
+        assert_eq!(suggested_since(&conn, 1, 50).unwrap(), vec!["aa".to_string()]);
+        assert!(suggested_since(&conn, 1, 150).unwrap().is_empty());
+        assert!(suggested_since(&conn, 2, 0).unwrap().is_empty());
     }
 }

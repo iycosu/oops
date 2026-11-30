@@ -343,6 +343,67 @@ pub fn users(realm_copy: &Path) -> Result<Vec<User>, String> {
     })
 }
 
+/// One osu!standard beatmap (one difficulty) in the player's lazer library.
+#[derive(Debug, Clone, Serialize)]
+pub struct Beatmap {
+    pub map_hash: String,
+    pub map_md5: Option<String>,
+    pub beatmap_id: Option<i64>,
+    pub difficulty_name: Option<String>,
+    pub artist: Option<String>,
+    pub title: Option<String>,
+    pub bpm: Option<f64>,
+    pub length_ms: Option<f64>,
+    /// lazer's own number for the map's status on the osu! website (1 ranked, 2 approved, 4 loved ...)
+    pub status: Option<i64>,
+    /// the star rating lazer last worked out for the map without mods, if it has one
+    pub stars: Option<f64>,
+}
+
+/// Every osu!standard beatmap in the library, for the trainer. Maps of other
+/// game modes and maps hidden in lazer are left out.
+pub fn beatmaps(realm_copy: &Path) -> Result<Vec<Beatmap>, String> {
+    read(realm_copy, |t| {
+        let mut out = Vec::new();
+        if !t.beatmap.has("Ruleset") {
+            return out; // without the mode there is no telling which maps are osu!standard
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (_, m) in t.beatmap.rows() {
+            let ruleset = t.beatmap.int(m, "Ruleset");
+            if !t.is_osu(ruleset) {
+                continue;
+            }
+            if t.beatmap.has("Hidden") && t.beatmap.int(m, "Hidden") != 0 {
+                continue;
+            }
+            let Some(hash) = t.beatmap.str(m, "Hash").filter(|h| !h.is_empty()) else { continue };
+            if !seen.insert(hash.clone()) {
+                continue;
+            }
+            let mut b = Beatmap {
+                map_hash: hash,
+                map_md5: t.beatmap.str(m, "MD5Hash"),
+                beatmap_id: Some(t.beatmap.int(m, "OnlineID")).filter(|id| *id > 0),
+                difficulty_name: t.beatmap.str(m, "DifficultyName"),
+                artist: None,
+                title: None,
+                bpm: Some(t.beatmap.dbl(m, "BPM")),
+                length_ms: Some(t.beatmap.dbl(m, "Length")),
+                status: t.beatmap.has("Status").then(|| t.beatmap.int(m, "Status")),
+                stars: t.beatmap.has("StarRating").then(|| t.beatmap.dbl(m, "StarRating")).filter(|s| *s > 0.0),
+            };
+            let meta_link = t.beatmap.int(m, "Metadata");
+            if let Some(r) = t.meta.linked(meta_link) {
+                b.artist = t.meta.str(r, "Artist");
+                b.title = t.meta.str(r, "Title");
+            }
+            out.push(b);
+        }
+        out
+    })
+}
+
 /// The user's osu!standard scores that have a saved replay, oldest first.
 ///
 /// With `osu_folder` (the osu! folder, or any folder holding a copy of its
@@ -610,5 +671,23 @@ mod tests {
                 p["label"]
             );
         }
+    }
+
+    #[test]
+    fn the_library_lists_osu_standard_beatmaps() {
+        let Some(data) = std::env::var_os("OOPS_TEST_DATA").map(PathBuf::from) else {
+            return eprintln!("skipped: OOPS_TEST_DATA is not set");
+        };
+        let maps = beatmaps(&data.join("client.realm")).unwrap();
+        assert!(maps.len() > 500, "only {} maps", maps.len());
+        let hashes: std::collections::HashSet<_> = maps.iter().map(|m| &m.map_hash).collect();
+        assert_eq!(hashes.len(), maps.len(), "a map is listed once");
+        // every map a score of the player points at, and that is still in the library, is listed
+        let scores = scores(&data.join("client.realm"), 4049894, None).unwrap();
+        let linked = scores.iter().filter(|s| s.beatmap_in_database).count();
+        let found = scores.iter().filter(|s| s.beatmap_in_database && s.map_hash.as_ref().is_some_and(|h| hashes.contains(h))).count();
+        assert!(found * 100 >= linked * 95, "{found} of {linked}");
+        assert!(maps.iter().filter(|m| m.status == Some(1)).count() > 100, "ranked maps carry their status");
+        assert!(maps.iter().any(|m| m.stars.is_some() && m.title.is_some()));
     }
 }
