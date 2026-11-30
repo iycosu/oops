@@ -2,7 +2,7 @@
 // by the map's level on each skill against the player's level on it.
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
-import { beatmapInGame, openLink } from "../data/links";
+import { osuButton, osuLegend } from "../osu-link";
 import { loadLevels, type Levels } from "../data/plays";
 import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppTotal, rankByGain, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
@@ -21,7 +21,33 @@ let scoring = false;
 let scoreRun = 0;
 let set: Pick[] = [];
 let estimates = new Map<string, Record<string, BoardEstimate>>();
-let skipped = new Set<string>(); // maps skipped since the set was made
+// Maps the player skipped: hidden from both trainers until the time stored for each (24 hours after the skip).
+const HIDE_MS = 24 * 3600 * 1000;
+const HIDDEN = "oops.trainer.hidden";
+let hiddenUntil: Record<string, number> = {};
+try {
+  const v = JSON.parse(localStorage.getItem(HIDDEN) ?? "{}") as Record<string, number>;
+  if (v && typeof v === "object") hiddenUntil = v;
+} catch {
+  // nothing hidden
+}
+/** The maps hidden right now; ones whose 24 hours are over are dropped. */
+function hiddenNow(): string[] {
+  const now = Date.now();
+  for (const [hash, until] of Object.entries(hiddenUntil)) if (!(until > now)) delete hiddenUntil[hash];
+  return Object.keys(hiddenUntil);
+}
+function saveHidden() {
+  try {
+    localStorage.setItem(HIDDEN, JSON.stringify(hiddenUntil));
+  } catch {
+    // it holds while the app is open
+  }
+}
+function hide(mapHash: string) {
+  hiddenUntil[mapHash] = Date.now() + HIDE_MS;
+  saveHidden();
+}
 let note = "";
 let busy = false;
 
@@ -107,10 +133,10 @@ const myLevels = (): Record<string, number> => {
   return out;
 };
 
-/** Maps not to suggest: played or suggested in the last days, in the set already, or skipped just now. */
+/** Maps not to suggest: played or suggested in the last days, in the set already, or skipped in the last 24 hours. */
 function notNow(): Set<string> {
   const since = Date.now() / 1000 - TRAINER.no_repeat_days * 86400;
-  const out = new Set<string>([...(data?.recent ?? []), ...skipped, ...set.map((p) => p.candidate.map_hash)]);
+  const out = new Set<string>([...(data?.recent ?? []), ...hiddenNow(), ...set.map((p) => p.candidate.map_hash)]);
   for (const p of allPlays()) if (p.date >= since && p.map_hash) out.add(p.map_hash);
   return out;
 }
@@ -120,7 +146,7 @@ const ask = (): Ask => ({ mode, chosen, mods, count, lighter: sore().length > 0,
 async function suggest() {
   const player = currentPlayer();
   if (!player || !levels || !data || busy) return;
-  [set, skipped, note] = [[], new Set(), ""];
+  [set, note] = [[], ""];
   const boards = levels.board_list.map((b) => b.id);
   set = buildSet(ask(), myLevels(), boards, data.candidates, notNow());
   if (!set.length) note = "No map in your library fits right now. Allow more mods, or let more of the library be scored.";
@@ -132,7 +158,7 @@ async function skip(i: number) {
   const player = currentPlayer();
   if (!player || !levels || !data || busy) return;
   const old = set[i];
-  skipped.add(old.candidate.map_hash);
+  hide(old.candidate.map_hash);
   const next = pickFor(old.board, myLevels()[old.board], data.candidates, ask(), notNow());
   if (!next) {
     note = `No other map fits ${boardName(old.board)} right now, so this one stays.`;
@@ -163,11 +189,10 @@ const boardName = (id: string) => levels?.board_list.find((b) => b.id === id)?.n
 function card(p: Pick, i: number, library: Map<string, LibraryMap>): HTMLElement {
   const m = library.get(p.candidate.map_hash);
   const est = estimates.get(`${p.candidate.map_hash}:${p.candidate.mods}`)?.[p.board];
-  const link = beatmapInGame(m?.beatmap_id ?? null);
-  const title = el("button", { type: "button", class: "tr-title", textContent: `${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`, title: link ? "Open this map in osu!" : "This map has no number on the osu! website, so it can't be opened from here" });
-  title.disabled = !link;
-  if (link) title.addEventListener("click", () => openLink(link).catch((err) => ((note = String(err)), paint())));
-  const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Another map for the same skill" });
+  const title = el("span", { class: "tr-title" }, [`${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`]);
+  const inGame = osuButton(m?.beatmap_id ?? null, (err) => ((note = err), paint()));
+  if (inGame) title.append(inGame);
+  const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Swap this map for another for the same skill, and hide it from the trainers for 24 hours" });
   again.disabled = busy;
   again.addEventListener("click", () => skip(i));
   const facts = [m?.stars ? `${m.stars.toFixed(2)} stars without mods` : "", m?.bpm ? `${Math.round(m.bpm)} BPM` : "", length(m?.length_ms ?? null)].filter(Boolean).join(" · ");
@@ -209,7 +234,8 @@ async function findPp() {
   paint();
   try {
     ppAccuracy = usualAccuracy();
-    ppList = rankByGain(await mapsPp(pool, ppAccuracy), bestPp());
+    const hidden = new Set(hiddenNow());
+    ppList = rankByGain(await mapsPp(pool.filter((c) => !hidden.has(c.map_hash)), ppAccuracy), bestPp());
     if (!ppList.length) ppNote = "None of the maps within reach would add pp to what you already hold.";
   } catch (err) {
     ppNote = `pp could not be worked out: ${err}`;
@@ -220,12 +246,12 @@ async function findPp() {
 
 function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLElement {
   const m = library.get(p.candidate.map_hash);
-  const link = beatmapInGame(m?.beatmap_id ?? null);
-  const title = el("button", { type: "button", class: "tr-title", textContent: `${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`, title: link ? "Open this map in osu!" : "This map has no number on the osu! website, so it can't be opened from here" });
-  title.disabled = !link;
-  if (link) title.addEventListener("click", () => openLink(link).catch((err) => ((ppNote = String(err)), paint())));
-  const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Drop this map and show the next best" });
+  const title = el("span", { class: "tr-title" }, [`${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`]);
+  const inGame = osuButton(m?.beatmap_id ?? null, (err) => ((ppNote = err), paint()));
+  if (inGame) title.append(inGame);
+  const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Show the next best map, and hide this one from the trainers for 24 hours" });
   again.addEventListener("click", () => {
+    hide(p.candidate.map_hash);
     ppList.splice(ppAt + i, 1);
     paint();
   });
@@ -256,6 +282,26 @@ function targetBox(): HTMLElement {
   return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}. Raise it for harder maps.`])]);
 }
 
+/** How Skip works, said plainly, with the count of hidden maps and a way to bring them back. */
+function skipNote(): HTMLElement {
+  const n = hiddenNow().length;
+  const line = el("p", { class: "hint tr-skip-note" }, [
+    el("strong", {}, ["Skip"]),
+    " swaps a map for the next one and hides the skipped map from both trainers for 24 hours. After that it can be suggested again. ",
+    n ? `${n} ${n === 1 ? "map is" : "maps are"} hidden now. ` : "No map is hidden now.",
+  ]);
+  if (n) {
+    const back = el("button", { type: "button", class: "sb-link", textContent: "Show them again" });
+    back.addEventListener("click", () => {
+      hiddenUntil = {};
+      saveHidden();
+      paint();
+    });
+    line.append(back);
+  }
+  return line;
+}
+
 function libraryBox(): HTMLElement {
   const box = el("section", { class: "ci-sub" }, [el("h2", {}, ["Your library"])]);
   if (!progress) return box.append(el("p", { class: "hint" }, ["Reading your osu!lazer library…"])), box;
@@ -276,7 +322,7 @@ function libraryBox(): HTMLElement {
 function paint() {
   if (!root || root.hidden) return;
   const player = currentPlayer();
-  const head = el("h1", {}, ["Training"]);
+  const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Training"]), osuLegend()]);
   if (!player) return root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
   if (problem) return root.replaceChildren(head, el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
   const children: (Node | string)[] = [head];
@@ -327,8 +373,9 @@ function paint() {
     if (ppList.length) {
       const library = new Map(data.library.map((m) => [m.map_hash, m]));
       children.push(el("div", { class: "tr-set" }, ppList.slice(ppAt, ppAt + TRAINER.pp_shown).map((p, i) => ppCard(p, i, library))));
-      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} within reach would add pp. Skip drops a map and shows the next best.`]));
+      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} within reach would add pp.`]));
     }
+    children.push(skipNote());
     return root.replaceChildren(...children);
   }
   const go = el("button", { type: "button", class: "set-button tr-go", textContent: set.length ? "New set" : "Suggest maps" });
@@ -353,6 +400,7 @@ function paint() {
   if (set.length) {
     const library = new Map(data.library.map((m) => [m.map_hash, m]));
     children.push(el("div", { class: "tr-set" }, set.map((p, i) => card(p, i, library))));
+    children.push(skipNote());
     children.push(el("p", { class: "hint" }, ["A map's level is what a play that loses nothing on it is worth, so it sits well above your own level. \"As expected\" is what the model expects of you there; a play worth more than your level moves the level up."]));
   }
   root.replaceChildren(...children);
