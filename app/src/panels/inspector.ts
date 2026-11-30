@@ -1216,6 +1216,7 @@ function drawCursor() {
   const lw = 92;
   const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
   const [i0, i1] = [Math.max(0, firstAtLeast(trace.t_real_ms, from) - 1), Math.min(trace.t_real_ms.length, firstAtLeast(trace.t_real_ms, to) + 1)];
+  const [s0, s1] = [firstAtLeast(trace.t_real_ms, centre - 10000), firstAtLeast(trace.t_real_ms, centre + 10000)];
   bands.forEach((band, b) => {
     const top = b * bh + 2;
     const h = bh - 8;
@@ -1223,8 +1224,9 @@ function drawCursor() {
     g.fillRect(lw, top, W - lw - 4, h);
     const list = band.list ?? [];
     // the scale is set by the bulk of the values (19 in 20), so one spike doesn't flatten everything else; a spike runs off the edge
+    // ... and it is read from 20 seconds around the moment shown, not only the 2 seconds drawn, so it holds steady from note to note
     const sizes: number[] = [];
-    for (let i = i0; i < i1; i++) if (typeof list[i] === "number") sizes.push(Math.abs(list[i] as number));
+    for (let i = s0; i < s1; i++) if (typeof list[i] === "number") sizes.push(Math.abs(list[i] as number));
     sizes.sort((a, b) => a - b);
     const peak = (sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(sizes.length * 0.95))] * 1.25 : 0) || 1;
     const Y = (v: number) => (band.signed ? top + h / 2 - (v / peak) * (h / 2 - 2) : top + h - 2 - (v / peak) * (h - 4));
@@ -1497,7 +1499,7 @@ function playView(): Node[] {
           el("h2", { class: "pi-gap" }, ["The cursor around this note"]),
           el("div", { id: "pi-cursor-rows" }),
           el("canvas", { id: "pi-cursor" }),
-          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Speeds are in circle radii per second. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
+          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Each graph's scale is set by the 20 seconds around the note, so it stays steady as you step through. Speeds are in circle radii per second. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; while playing, ← and → skip 5 seconds."]),
