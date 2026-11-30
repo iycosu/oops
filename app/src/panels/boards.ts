@@ -3,7 +3,7 @@
 import { css, fit } from "../draw";
 import { termLink } from "../data/glossary";
 import { beatmapInGame, openLink } from "../data/links";
-import { BoardPlay, Levels, boardPlays, decayingSum, decayingSumOverTime, grade, hits, loadLevels, mapName, modList, storedStats } from "../data/plays";
+import { Levels, Play, grade, hits, loadLevels, mapName, modList, storedStats } from "../data/plays";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -64,8 +64,8 @@ function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: numb
   g.fillText(day(points[points.length - 1].date), W - right, H - bottom + 6);
 }
 
-function playRow(rank: number, p: BoardPlay, inSum: boolean): HTMLTableRowElement {
-  const play = p.play;
+/** One entry of the board's ranked list: a play, its value there, and what it adds to the sum. */
+function playRow(rank: number, play: Play, value: number, adds: number): HTMLTableRowElement {
   const name = el("td", { class: "sb-map" });
   const page = beatmapInGame(play.title ? play.beatmap_id : null);
   if (page) {
@@ -76,12 +76,12 @@ function playRow(rank: number, p: BoardPlay, inSum: boolean): HTMLTableRowElemen
     });
     name.append(link);
   } else name.append(mapName(play));
-  if (!inSum) name.append(el("span", { class: "sb-tag", title: "A better play of the same map is higher up" }, ["not your best of this map"]));
   const st = storedStats(play);
   const h = hits(play);
   const row = el("tr", { class: "sb-row", tabIndex: 0 }, [
     el("td", { class: "n" }, [String(rank)]),
-    el("td", { class: "n" }, [el("strong", {}, [num(p.value)])]),
+    el("td", { class: "n" }, [el("strong", {}, [num(value)])]),
+    el("td", { class: "n", title: "What this play adds to the sum: its value, counted less the lower it ranks" }, [adds >= 10 ? num(adds) : adds.toFixed(1)]),
     name,
     el("td", {}, [modList(play).join(" ")]),
     el("td", {}, [grade(play)]),
@@ -120,37 +120,32 @@ function paint() {
   head.append(pick);
 
   const name = l.board_list.find((b) => b.id === board)?.name ?? board;
-  const rule = l.leaderboard ?? null;
-  const counted = boardPlays(allPlays(), l, board, rule?.value_field ?? "value");
   const level = l.boards[board];
+  const sum = level?.leaderboard ?? null; // the core's own number; null when the release doesn't define it
   const nodes: (Node | string)[] = [head];
 
   // the number at the top, and how it moved
   const canvas = el("canvas", { class: "bd-line" });
-  if (rule) {
-    const over = decayingSumOverTime(counted, rule);
+  const series = level?.series ?? [];
+  if (sum) {
     nodes.push(
       el("section", { class: "ci-sub" }, [
         el("h2", {}, [`${name}: decaying sum`]),
-        el("strong", { class: "bd-big" }, [counted.length ? num(decayingSum(counted, rule)) : "—"]),
+        el("strong", { class: "bd-big" }, [sum.total === null ? "—" : num(sum.total)]),
         el("p", { class: "hint" }, [
-          `Your best play on each map, ranked; each counts ${Math.round((1 - rule.decay) * 100)}% less than the one above it. It only goes up. `,
-          level?.level != null ? `Your level on this board (it moves with recent plays): ${num(level.level)}.` : "",
+          `Your best play on each of ${num(sum.entries)} ${sum.entries === 1 ? "map" : "maps"} (a map with other mods counts as another map), ranked; each counts ${Math.round((1 - sum.decay) * 100)}% less than the one above it. It only goes up as you play. It is a sum, so it is far above the scale of levels and play values and can't be compared with them.`,
         ]),
         canvas,
         el("p", { class: "hint" }, ["The sum after each counted play, worked back over your whole history. Plays are spaced evenly, not by date."]),
       ]),
     );
-    requestAnimationFrame(() => drawLine(canvas, over.map((p) => ({ date: p.date, value: p.sum }))));
+    requestAnimationFrame(() => drawLine(canvas, series.filter((p) => typeof p.leaderboard === "number").map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
   } else {
-    const series = level?.series ?? [];
     nodes.push(
       el("section", { class: "ci-sub" }, [
         el("h2", {}, [`${name}: level`]),
         el("strong", { class: "bd-big" }, [level?.level != null ? num(level.level) : "—"]),
-        el("p", { class: "cs-warn" }, [
-          "The decaying sum is not shown yet: the model's release does not define it (how fast plays decay, and what counts as one map). It will appear here, with its history, as soon as a release does. Until then this is your level on the board, which moves with recent plays.",
-        ]),
+        el("p", { class: "cs-warn" }, ["The decaying sum is not shown: this model release does not define it. This is your level on the board instead, which moves with recent plays."]),
         canvas,
         el("p", { class: "hint" }, ["Your level after each counted play. Plays are spaced evenly, not by date."]),
       ]),
@@ -158,25 +153,22 @@ function paint() {
     requestAnimationFrame(() => drawLine(canvas, series.map((p) => ({ date: p.played_at_unix, value: p.level }))));
   }
 
-  // the best plays on the board
-  const ranked = [...counted].sort((a, b) => b.value - a.value);
-  const seen = new Set<string>();
-  const rows = ranked.slice(0, TOP).map((p, i) => {
-    // "one map" as the release's rule has it; until a release says, a map with its mods
-    const key = rule?.best_play_per === "map" ? p.mapHash : rule?.best_play_per === "play" ? p.play.replay_hash : p.mapKey;
-    const first = !seen.has(key);
-    seen.add(key);
-    return playRow(i + 1, p, first);
+  // the best plays on the board: the core's own ranked list (the best play per map), with what each adds
+  const byHash = new Map(allPlays().map((p) => [p.replay_hash, p]));
+  const ranked = (sum?.ranked ?? []).slice(0, TOP);
+  const rows = ranked.flatMap((e) => {
+    const play = byHash.get(e.replay_sha256);
+    return play ? [playRow(e.rank, play, e.value, e.adds)] : [];
   });
   nodes.push(
     el("section", { class: "ci-sub" }, [
-      el("h2", {}, [`Your best ${Math.min(TOP, ranked.length)} plays on ${name}`]),
-      ranked.length
+      el("h2", {}, [`Your best ${ranked.length} plays on ${name}`]),
+      rows.length
         ? el("div", { class: "ci-tablewrap" }, [
             el("table", { class: "sb-table" }, [
               el("thead", {}, [
                 el("tr", {}, [
-                  ...["#", "Value"].map((h) => el("th", { class: "n" }, [h])),
+                  ...["#", "Value", "Adds"].map((h) => el("th", { class: "n" }, [h])),
                   ...["Map", "Mods", "Grade"].map((h) => el("th", {}, [h])),
                   ...["Accuracy", "Misses", "UR", "Date"].map((h) => el("th", { class: "n" }, [h])),
                 ]),
@@ -186,9 +178,9 @@ function paint() {
           ])
         : el("p", { class: "empty" }, ["No counted plays on this board yet."]),
       el("p", { class: "hint" }, [
-        `${num(ranked.length)} of your plays count on this board. Value is the play's `,
+        "Your best play of each map, best first; a second play of the same map and mods is not listed. Value is the play's ",
         termLink("oops-level", "oO!ps value"),
-        " on the board, in points. Click a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector.",
+        " on the board, in points; Adds is what it puts into the sum. Click a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector.",
       ]),
     ]),
   );

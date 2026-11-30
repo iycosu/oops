@@ -104,8 +104,16 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert general["plays_counted"] >= 1 and general["level"] > 100
     assert len(general["series"]) == general["plays_counted"]
     assert general["enough"] is False and lv["min_plays"] == 20
-    # the leaderboard number's settings come from the release, or not at all
-    assert "leaderboard" in lv and lv["leaderboard"] == json.loads((ROOT / "core" / "release" / "fit-v13" / "boards.json").read_text()).get("leaderboard")
+    # the leaderboard number (the decaying sum) is the core's own, with its settings from the release
+    board = general["leaderboard"]
+    rule = json.loads((ROOT / "core" / "release" / "fit-v13" / "boards.json").read_text())["leaderboard"]
+    assert (board["decay"], board["best_play_per"], board["value_field"]) == (rule["decay"], rule["best_play_per"], rule["value_field"])
+    assert board["entries"] == len(board["ranked"]) >= 1
+    assert abs(board["total"] - sum(e["adds"] for e in board["ranked"])) < 1e-6
+    assert [e["rank"] for e in board["ranked"]] == list(range(1, board["entries"] + 1))
+    # its history comes with the level's: the total after each counted play, never going down
+    totals = [p["leaderboard"] for p in general["series"]]
+    assert totals == sorted(totals) and abs(totals[-1] - board["total"]) < 1e-6
 
 
 @pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")

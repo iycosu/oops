@@ -105,34 +105,6 @@ describe("the model's numbers on the screens", () => {
   });
 });
 
-describe("the leaderboard number", () => {
-  it("takes the best play per map and mods, ranks them and lets each count less than the one above", async () => {
-    const { boardPlays, decayingSum, decayingSumOverTime } = await import("../src/data/plays");
-    const play = (id: string, date: number, map: string, mods: string, value: number, counts = true) =>
-      ({ replay_hash: id, date, map_hash: map, scored: JSON.stringify({ map_key: [map, mods, ""], boards: { aim: { value, value_before_rule: value + 5, counts } } }) }) as Play;
-    const plays = [
-      play("a", 1, "m1", "NM", 400),
-      play("b", 2, "m1", "NM", 500), // a better play of the same map and mods replaces the first
-      play("c", 3, "m1", "DT", 300), // other mods: its own entry
-      play("d", 4, "m2", "NM", 600),
-      play("e", 5, "m3", "NM", 900, false), // the board doesn't count it
-      play("f", 6, "m4", "NM", 999), // left out of levels (say, a loved map)
-    ];
-    const levels = { reasons: { f: ["map_status"] } } as never;
-    const counted = boardPlays(plays, levels, "aim");
-    expect(counted.map((p) => p.play.replay_hash)).toEqual(["a", "b", "c", "d"]);
-    const rule = { decay: 0.5, best_play_per: "map_and_mods", value_field: "value" } as const;
-    expect(decayingSum(counted, rule)).toBeCloseTo(600 + 500 * 0.5 + 300 * 0.25, 9);
-    // one entry per map whatever the mods
-    expect(decayingSum(counted, { ...rule, best_play_per: "map" })).toBeCloseTo(600 + 500 * 0.5, 9);
-    // worked back over time: it never goes down, and ends at the same number
-    const over = decayingSumOverTime(counted, rule).map((p) => p.sum);
-    expect(over).toEqual([400, 500, 500 + 300 * 0.5, 600 + 500 * 0.5 + 300 * 0.25]);
-    // the other value field
-    expect(boardPlays(plays, levels, "aim", "value_before_rule")[0].value).toBe(405);
-  });
-});
-
 describe("the pp / oO!ps choice", () => {
   it("names the columns for each choice and puts a play's best boards first", async () => {
     const w = await import("../src/data/worth");

@@ -1,6 +1,6 @@
 # oO!ps core: every field the three calls return
 
-Model `fit v13`, core version `1.0.5`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
+Model `fit v13`, core version `1.0.6`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
 
 Units used below
 - **points**: the scale shown to players. points = 144.27 x (level - (-4.1414)). About 144 points per model level.
@@ -167,5 +167,9 @@ These are estimates from the map alone. A play's real value comes from `score_pl
 | `boards.<board>.plays_counted` | | plays that moved the level |
 | `boards.<board>.enough` | | 20 or more plays counted |
 | `boards.<board>.sureness` | | larger = the level moves less per play |
-| `boards.<board>.series` | | one record per counted play in play order: `replay_sha256`, `played_at_unix`, `level` after it |
+| `boards.<board>.series` | | one record per counted play in play order: `replay_sha256`, `played_at_unix`, `level` after it, `leaderboard` (the leaderboard total after it; absent when the release has no leaderboard block) |
+| `boards.<board>.leaderboard.total` | points, summed | the leaderboard number now **(iyc 2026-11-29: a sum like pp)**: the best play per map and mod combination among the counted plays, ranked by `value`, each times decay^(rank - 1), added up. null with no counted play; the whole `leaderboard` is null when the release has no `leaderboard` block. Not on the level scale: at decay 0.95 it is at most 20 times the best play's value |
+| `boards.<board>.leaderboard.entries` | | how many maps (map and mod combinations) are in the sum |
+| `boards.<board>.leaderboard.decay`, `.best_play_per`, `.value_field` | | the settings used, from the release (`boards.json` `leaderboard`): 0.95, `map_and_mods` (or `map`, `play`), `value` (or `value_before_rule`) |
+| `boards.<board>.leaderboard.ranked` | | every entry, best first: `rank`, `replay_sha256`, `value`, `weight` (decay^(rank - 1)), `adds` (value x weight). Two plays of one map: the higher value is in, a tie keeps the earlier play |
 | `reasons` | | per replay hash, the reasons it was left out (the play's own and those from the facts passed in) |

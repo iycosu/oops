@@ -90,7 +90,24 @@ export interface BoardLevel {
   plays_counted: number;
   enough: boolean;
   sureness: number | null;
-  series: { replay_sha256: string; played_at_unix: number; level: number }[];
+  /** after each counted play, in the order played: the level, and the leaderboard total when the release defines one */
+  series: { replay_sha256: string; played_at_unix: number; level: number; leaderboard?: number }[];
+  /** the leaderboard number (a decaying sum of the best play per map), worked out by the core; null when the release doesn't define it */
+  leaderboard?: Leaderboard | null;
+}
+
+/** A board's leaderboard number as the core gives it. */
+export interface Leaderboard {
+  /** the number now; null with no counted play */
+  total: number | null;
+  /** how many maps (with their mods) are in it */
+  entries: number;
+  /** each play counts this much of the one ranked above it */
+  decay: number;
+  best_play_per: string;
+  value_field: string;
+  /** every entry, best first, with what it adds to the total */
+  ranked: { rank: number; replay_sha256: string; value: number; weight: number; adds: number }[];
 }
 
 export interface Levels {
@@ -100,87 +117,6 @@ export interface Levels {
   boards: Record<string, BoardLevel>;
   /** per replay, why it was left out */
   reasons: Record<string, string[]>;
-  /** how the leaderboard number is made, when the model's release defines it; null or missing when it doesn't */
-  leaderboard?: LeaderboardRule | null;
-}
-
-/** The release's rule for the leaderboard number: a decaying sum of a player's best plays on a board. */
-export interface LeaderboardRule {
-  /** each play counts this much less than the one ranked above it (0.95 = 5% less) */
-  decay: number;
-  /** only a player's best play of each of these goes in */
-  best_play_per: "map_and_mods" | "map" | "play";
-  /** which of a play's board numbers is summed */
-  value_field: "value" | "value_before_rule";
-}
-
-/** A play as a board sees it: when, what it is worth there, and which map (and mods) it was on. */
-export interface BoardPlay {
-  play: Play;
-  value: number;
-  /** the core's map key as text, or the map's hash */
-  mapKey: string;
-  mapHash: string;
-}
-
-/** The player's plays that count on a board, as the model's levels counted them: oldest first. */
-export function boardPlays(plays: Play[], levels: Levels, board: string, field: "value" | "value_before_rule" = "value"): BoardPlay[] {
-  const out: BoardPlay[] = [];
-  for (const play of plays) {
-    if (levels.reasons?.[play.replay_hash]?.length) continue; // left out of levels: failed, not ranked, signed out, ...
-    const b = boardValues(play)?.[board];
-    if (!b || !b.counts) continue;
-    const value = b[field];
-    if (typeof value !== "number") continue;
-    let key: string[] = [];
-    try {
-      key = (JSON.parse(play.scored ?? "{}") as { map_key?: string[] }).map_key ?? [];
-    } catch {
-      key = [];
-    }
-    out.push({ play, value, mapKey: JSON.stringify(key), mapHash: key[0] ?? play.map_hash ?? play.replay_hash });
-  }
-  return out.sort((a, b) => a.play.date - b.play.date);
-}
-
-/** The leaderboard number from a set of plays: the best play per map (as the rule says), ranked, each weighted by decay to the power of its rank. */
-export function decayingSum(plays: BoardPlay[], rule: LeaderboardRule): number {
-  const best = new Map<string, number>();
-  for (const p of plays) {
-    const key = rule.best_play_per === "map" ? p.mapHash : rule.best_play_per === "play" ? p.play.replay_hash : p.mapKey;
-    if (p.value > (best.get(key) ?? -Infinity)) best.set(key, p.value);
-  }
-  let weight = 1;
-  let sum = 0;
-  for (const v of [...best.values()].sort((a, b) => b - a)) {
-    sum += v * weight;
-    weight *= rule.decay;
-    if (weight < 1e-9) break;
-  }
-  return sum;
-}
-
-/** The leaderboard number after each play, in the order played: how it grew. It never goes down. */
-export function decayingSumOverTime(plays: BoardPlay[], rule: LeaderboardRule): { date: number; sum: number }[] {
-  const out: { date: number; sum: number }[] = [];
-  const best = new Map<string, number>();
-  let sum = 0;
-  for (const p of plays) {
-    const key = rule.best_play_per === "map" ? p.mapHash : rule.best_play_per === "play" ? p.play.replay_hash : p.mapKey;
-    if (p.value > (best.get(key) ?? -Infinity)) {
-      best.set(key, p.value);
-      // only a new best changes the sum, so only then is it added up again
-      let weight = 1;
-      sum = 0;
-      for (const v of [...best.values()].sort((a, b) => b - a)) {
-        sum += v * weight;
-        weight *= rule.decay;
-        if (weight < 1e-9) break;
-      }
-    }
-    out.push({ date: p.play.date, sum });
-  }
-  return out;
 }
 
 /** The player's level on each board, from every valued play. */
@@ -192,7 +128,16 @@ export async function loadLevels(player: Player): Promise<Levels> {
     const count = i === 5 ? 7 : 40 + i * 9;
     let level = 380 + i * 14;
     const series = Array.from({ length: count }, (_, k) => ({ replay_sha256: `d${k}`, played_at_unix: 1.79e9 + k * 86400, level: (level += Math.sin(k * 1.7 + i) * 6 + 1.6) }));
-    boards[n.toLowerCase().replace(/ /g, "_")] = { level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series };
+    // a made-up leaderboard: every sixth play is a new best on its map
+    const best = series.filter((_, k) => k % 6 === 0).map((p, k) => ({ replay_sha256: `demo${k * 3 + i}`, value: p.level + 120 - k * 7 }));
+    best.sort((a, b) => b.value - a.value);
+    const ranked = best.map((e, k) => ({ rank: k + 1, ...e, weight: 0.95 ** k, adds: e.value * 0.95 ** k }));
+    const total = ranked.reduce((a, e) => a + e.adds, 0);
+    const withTotal = series.map((p, k) => ({ ...p, leaderboard: (total * (k + 1)) / series.length }));
+    boards[n.toLowerCase().replace(/ /g, "_")] = {
+      level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series: withTotal,
+      leaderboard: { total, entries: ranked.length, decay: 0.95, best_play_per: "map_and_mods", value_field: "value", ranked },
+    };
   });
   return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
 }

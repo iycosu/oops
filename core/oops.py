@@ -14,7 +14,7 @@ import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.5'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.6'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share']   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -120,6 +120,21 @@ def estimate(map_entry, player_levels, release):
         val = lambda lost: _f(max(float(fl), x) if fl is not None else x) if (x := expect.value_from_table(tb, lost, B['evidence_fraction'][b['name']], B)) is not None else None
         out[bid] = dict(counts=map_entry.get('counts', {}).get(bid), map_level=map_entry['map_level'][bid], low_confidence=map_entry.get('map_level_low_confidence', {}).get(bid, False), player_level=_f(float(lv)), expected_marks_lost=_f(E), value_as_expected=val(E), value_half_the_marks=val(E / 2), value_clean=val(0.0))
     return _stamp(release, key=map_entry['key'], scored=True, boards=out)
+def _leaderboard(counted, B):
+    """The leaderboard number of one board (decided by iyc 2026-11-29: a sum like pp; its settings are release data, boards.json 'leaderboard'): the best play per map
+    and mod combination among the counted plays, ranked by value, each weighted decay^(rank - 1), added up. counted: (play, its board record) in play order. Returns the
+    total now, the ranked entries, and the total after each counted play (put into the board's series by levels; it never goes down as plays are added). None when the release has no leaderboard block."""
+    S = B.get('leaderboard')
+    if not S: return None
+    d = float(S['decay']); per = S.get('best_play_per', 'map_and_mods'); fld = S.get('value_field', 'value'); best = {}; series = []; tot = 0.0; n = len(counted); W = d ** np.arange(n + 1); neg = np.empty(n + 1); m = 0
+    for p, x in counted:   # neg[:m] holds minus the best values, smallest first (= the ranking); one insertion per new best, and the sum again only then
+        h = p['header']['replay_sha256']; k = tuple(p['map_key']) if per == 'map_and_mods' else p['map_key'][0] if per == 'map' else h; val = float(x[fld]); o = best.get(k)
+        if o is None or val > o[0]:   # a tie keeps the earlier play
+            if o is not None: i = int(np.searchsorted(neg[:m], -o[0], side='left')); neg[i:m - 1] = neg[i + 1:m]; m -= 1
+            i = int(np.searchsorted(neg[:m], -val, side='right')); neg[i + 1:m + 1] = neg[i:m]; neg[i] = -val; m += 1; best[k] = (val, h, p); tot = float(-(neg[:m] @ W[:m]))
+        series.append(tot)
+    rk = sorted(best.values(), key=lambda t: (-t[0], t[1])); ranked = [dict(rank=i + 1, replay_sha256=t[1], value=t[0], weight=float(W[i]), adds=t[0] * float(W[i])) for i, t in enumerate(rk)]
+    return dict(total=tot if ranked else None, entries=len(ranked), decay=d, best_play_per=per, value_field=fld, ranked=ranked, series=series)
 def levels(plays, tables, release, facts=None, as_of=None):
     """The display level per board (decided by iyc 2026-11-29: Elo-like; also the level the trainer uses), worked out anew from the whole list every time it is called.
     plays: stored score_play results (header, map_key, boards; the notes are not needed), in any order, repeats allowed (a replay counts once).
@@ -127,7 +142,7 @@ def levels(plays, tables, release, facts=None, as_of=None):
     facts: optional {replay_sha256: {'map_status': 'ranked' | 'loved' | ... or lazer's own number (1 = ranked ...), 'signed_in': True | False}} as the app knows them NOW;
     which statuses count is release data. When facts are passed, a play whose map status is None or missing gets the reason 'map_status_unknown' and does not
     count until it is known (iyc). With facts=None no status reason is added at all (for checks; the app always passes facts).
-    as_of: a time (unix seconds); only plays up to it are used. Returns per board: the level after every counted play, the level now, how many plays count, enough or not."""
+    as_of: a time (unix seconds); only plays up to it are used. Returns per board: the level after every counted play, the level now, how many plays count, enough or not, and 'leaderboard' (the pp-like sum of the best plays, see _leaderboard)."""
     B = release['boards']; DL = B['display_level']; Q = DL['speed_q']; DOWN = DL['down']; P0 = DL['start_unsureness_P0']; g = B['level_grid']; G = np.arange(g['low'], g['high'] + 0.01, g['step']); PTS = B['points']['per_level']; REF = B['points']['reference_level']; EF = B['evidence_fraction']
     okst = set(B.get('counting_map_statuses', ['ranked', 'approved'])); need = B.get('display_level_min_plays', 20); ps = sorted((p for p in plays if p.get('boards') and (as_of is None or p['header']['played_at_unix'] <= as_of)), key=lambda p: (p['header']['played_at_unix'], p['header']['replay_sha256'])); out = {}; why = {}; seen = set()
     ps = [p for p in ps if not (p['header']['replay_sha256'] in seen or seen.add(p['header']['replay_sha256']))]   # the same replay passed twice counts once; equal play times are ordered by hash, so the order passed in never matters
@@ -141,14 +156,18 @@ def levels(plays, tables, release, facts=None, as_of=None):
         if tuple(p['map_key']) not in tables: r.append('no_table')   # the caller did not pass this play's map table: left out, and said so
         why[p['header']['replay_sha256']] = r
     for b in B['boards']:
-        bid = b['id']; f = EF[b['name']]; v = None; P = P0; series = []
+        bid = b['id']; f = EF[b['name']]; v = None; P = P0; series = []; lbp = []
         for p in ps:
             x = p['boards'].get(bid)
             if x is None or not x['counts'] or why[p['header']['replay_sha256']]: continue
+            lbp.append((p, x))
             lw = np.log(np.maximum(np.asarray(tables[tuple(p['map_key'])][bid], float), 1e-12)); vp = x['value_before_rule'] / PTS + REF
             if v is None: v = vp
             j = int(np.clip(np.searchsorted(G, v), 1, len(G) - 1)); fr = (v - G[j - 1]) / g['step']; E = float(np.exp(lw[j - 1] + fr * (lw[j] - lw[j - 1]))); s = max(float(-(lw[j] - lw[j - 1]) / g['step']), 1e-3); gr = f * (E - x['marks_lost']) * s; I = f * E * s * s
             if gr < 0: gr *= DOWN
             nv = v + P * gr / (1 + P * I); nv = min(nv, max(v, vp)) if nv > v else max(nv, min(v, vp)); P = P / (1 + P * I) + Q; v = nv; series.append(dict(replay_sha256=p['header']['replay_sha256'], played_at_unix=p['header']['played_at_unix'], level=PTS * (v - REF)))
-        out[bid] = dict(level=series[-1]['level'] if series else None, plays_counted=len(series), enough=len(series) >= need, sureness=None if not series else 1.0 / P, series=series)
+        lb = _leaderboard(lbp, B)
+        if lb is not None:
+            for rec, t in zip(series, lb.pop('series')): rec['leaderboard'] = t   # the leaderboard total after that play, beside the level after it
+        out[bid] = dict(level=series[-1]['level'] if series else None, plays_counted=len(series), enough=len(series) >= need, sureness=None if not series else 1.0 / P, series=series, leaderboard=lb)
     return _stamp(release, as_of=as_of, boards=out, reasons={k: v for k, v in why.items() if v})
