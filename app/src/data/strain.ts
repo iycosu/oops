@@ -10,6 +10,7 @@ export const STRAIN_WARNING = [
   "This is in no way medical advice. It cannot tell you whether you are hurt, about to be hurt, or safe to keep playing.",
   "Use it consciously or not at all: a number here is no reason to play through pain, and no reason to ignore how your hands and arms feel.",
   "It is only a tool to estimate how much you played, better than a count of plays does.",
+  "It only sees plays that left a replay. Retries, quits and most failed attempts leave none, so on a day of retry spam or fail spam what your hands really did can be much higher than the number shown.",
 ];
 
 export const STRAIN = {

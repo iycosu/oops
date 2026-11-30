@@ -10,6 +10,8 @@ describe("strain", () => {
     expect(all).toContain("in no way medical advice");
     expect(all).toContain("consciously or not at all");
     expect(all).toContain("better than a count of plays");
+    expect(all).toContain("only sees plays that left a replay");
+    expect(all).toContain("can be much higher");
   });
   it("a minute at the limit is about ninety points; easy volume adds little", () => {
     const hard = playStrain(flat(60, 12, 6, 1000), limits);

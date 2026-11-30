@@ -183,7 +183,7 @@ export async function initSettings(panel: HTMLElement) {
   }
   const strainWhat = document.createElement("p");
   strainWhat.className = "hint";
-  strainWhat.textContent = "The Strain tab estimates, from your replays, how much your tapping hand and your aiming hand were asked for in each session and day, against your own recent limits. Switching it on adds the tab and measures your plays once in the background (a minute or two for a long history).";
+  strainWhat.textContent = "The Strain tab estimates, from your replays, how much your tapping hand and your aiming hand were asked for in each session and day, against your own recent limits. Nothing is measured while it is off. Switching it on adds the tab and then measures your plays, the ones from before included, in the background (a minute or two for a long history).";
   const strainRow = document.createElement("div");
   strainRow.className = "ci-seg";
   strainRow.setAttribute("role", "group");
