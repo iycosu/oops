@@ -65,6 +65,14 @@ export interface Ask {
   count: number;
   /** a body area is at 7 or above today: easier maps */
   lighter: boolean;
+  /** how far above the player's level a map's level should sit, in points (the player sets it) */
+  target: number;
+}
+
+/** The zone a map's level must be in, as points above the player's level. */
+export function zone(ask: { target: number; lighter: boolean }): [number, number] {
+  const mid = ask.target + (ask.lighter ? TRAINER.lighter_shift_points : 0);
+  return [mid - TRAINER.zone_half_width_points, mid + TRAINER.zone_half_width_points];
 }
 
 /** Which skill each of the set's maps is for, in order. */
@@ -98,13 +106,12 @@ export function focusBoards(ask: Ask, levels: Record<string, number | null>, boa
 
 /**
  * One map for one skill: a map whose level on that skill is inside the zone
- * above the player's own level, that counts on the skill, and that isn't in
+ * around the player's target above their own level, that counts on the skill, and that isn't in
  * `not` (played or suggested lately, or already in the set). When nothing is
  * inside the zone, the zone is widened once to twice its width.
  */
 export function pickFor(board: string, level: number, candidates: Candidate[], ask: Ask, not: Set<string>, rng: () => number = Math.random): Candidate | null {
-  const shift = ask.lighter ? TRAINER.lighter_shift_points : 0;
-  const [low, high] = [TRAINER.zone_low_points + shift, TRAINER.zone_high_points + shift];
+  const [low, high] = zone(ask);
   for (const widen of [0, (high - low) / 2]) {
     const pool = candidates.filter((c) => {
       const lv = c.levels[board];
@@ -128,6 +135,70 @@ export function buildSet(ask: Ask, levels: Record<string, number | null>, boards
     out.push({ candidate: c, board });
   }
   return out;
+}
+
+// ---- the pp trainer ---------------------------------------------------------------------
+
+/** A pp total the way osu! adds one up: best first, each worth 95% of the one before. */
+export function ppTotal(list: number[]): number {
+  return [...list].sort((a, b) => b - a).reduce((sum, pp, i) => sum + pp * 0.95 ** i, 0);
+}
+
+/** How much a play worth `pp` on a map would add to the total, given the best pp held on each map now. */
+export function ppGain(best: Map<string, number>, mapHash: string, pp: number): number {
+  if (pp <= (best.get(mapHash) ?? 0)) return 0;
+  const after = new Map(best);
+  after.set(mapHash, pp);
+  return ppTotal([...after.values()]) - ppTotal([...best.values()]);
+}
+
+/**
+ * The maps worth working pp out for: under an allowed mod, counting on
+ * General, and no further above the player's General level than the top of
+ * the zone. The hardest of them first, at most `limit`.
+ */
+export function ppPool(candidates: Candidate[], general: number, ask: { mods: string[]; target: number; lighter: boolean }, limit: number): Candidate[] {
+  const top = general + zone(ask)[1];
+  return candidates
+    .filter((c) => ask.mods.includes(c.mods) && typeof c.levels.general === "number" && c.levels.general <= top && !c.not_counting.includes("general") && !c.low_confidence.includes("general"))
+    .sort((a, b) => b.levels.general - a.levels.general)
+    .slice(0, limit);
+}
+
+export interface PpPick {
+  candidate: Candidate;
+  /** pp of a full combo at the accuracy asked */
+  pp: number;
+  /** the star rating under these mods */
+  stars: number | null;
+  /** what it would add to the player's local pp total */
+  gain: number;
+  /** the player's best pp on the map now, if any */
+  held: number | null;
+}
+
+/** The pool ranked by what each map would add to the total; one entry per map (its best mod choice). */
+export function rankByGain(pool: { candidate: Candidate; pp: number | null; stars: number | null }[], best: Map<string, number>): PpPick[] {
+  const perMap = new Map<string, PpPick>();
+  for (const x of pool) {
+    if (typeof x.pp !== "number") continue;
+    const gain = ppGain(best, x.candidate.map_hash, x.pp);
+    const was = perMap.get(x.candidate.map_hash);
+    if (gain > 0 && (!was || gain > was.gain)) perMap.set(x.candidate.map_hash, { candidate: x.candidate, pp: x.pp, stars: x.stars, gain, held: best.get(x.candidate.map_hash) ?? null });
+  }
+  return [...perMap.values()].sort((a, b) => b.gain - a.gain);
+}
+
+/** pp of a full combo at `accuracy` on each candidate, by osu!'s formula. */
+export async function mapsPp(list: Candidate[], accuracy: number): Promise<{ candidate: Candidate; pp: number | null; stars: number | null }[]> {
+  if (!list.length) return [];
+  if (!isTauri()) return list.map((c) => ({ candidate: c, pp: Math.round((c.levels.general / 6) ** 1.25) / 1, stars: c.levels.general / 110 }));
+  const got = (await invoke("trainer_pp", { picks: list.map((c) => [c.map_hash, c.mods]), accuracy })) as { id: [string, string]; pp: number | null; stars?: number }[];
+  const by = new Map((got ?? []).filter((r) => Array.isArray(r.id)).map((r) => [`${r.id[0]}:${r.id[1]}`, r]));
+  return list.map((c) => {
+    const r = by.get(`${c.map_hash}:${c.mods}`);
+    return { candidate: c, pp: r?.pp ?? null, stars: r?.stars ?? null };
+  });
 }
 
 // ---- talking to the app ---------------------------------------------------------------

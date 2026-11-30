@@ -540,6 +540,26 @@ pub fn trainer_estimate(core: &Core, folders: &[&Path], work_folder: &Path, pick
     Ok(answer?["results"].clone())
 }
 
+/// The pp trainer: pp of a full combo at `accuracy` on each of `picks`
+/// ([map hash, mods]), by osu!'s published formula. A few hundredths of a
+/// second per map; nothing is stored.
+pub fn trainer_pp(core: &Core, folders: &[&Path], work_folder: &Path, picks: &[(String, String)], accuracy: f64) -> Result<Value, String> {
+    let items: Vec<Value> = picks
+        .iter()
+        .filter_map(|(hash, m)| {
+            let file = folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file())?;
+            Some(serde_json::json!({ "id": [hash, m], "map": file, "mods": m }))
+        })
+        .collect();
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let file = work_folder.join("trainer-pp.json");
+    std::fs::write(&file, serde_json::json!({ "items": items, "accuracy": accuracy }).to_string())
+        .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let answer = core.in_background().run(&["pp-maps".into(), "--input".into(), file.clone().into()]);
+    let _ = std::fs::remove_file(&file);
+    Ok(answer?["results"].clone())
+}
+
 /// Work the player's levels out anew from every valued play, and store them.
 /// The two facts that decide whether a play counts but aren't in its files
 /// (the map's online status, signed in or not) are passed as the app knows
@@ -973,5 +993,9 @@ mod tests {
         let general = &est[0]["boards"]["general"];
         assert!(general["value_clean"].as_f64().unwrap() > general["value_as_expected"].as_f64().unwrap());
         assert!((general["map_level"].as_f64().unwrap() - of("HDDT")).abs() < 0.1);
+        // the pp trainer: Double Time is worth more than no mod, and 99% more than 95%
+        let pp = |mods: &str, acc: f64| trainer_pp(&core, &[&data], &dir, &[(hashes[0].clone(), mods.into())], acc).unwrap()[0]["pp"].as_f64().unwrap();
+        assert!(pp("DT", 0.98) > pp("", 0.98) * 1.5);
+        assert!(pp("", 0.99) > pp("", 0.95) && pp("", 0.95) > 20.0);
     }
 }

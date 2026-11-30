@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { TRAINER, buildSet, focusBoards, pickFor, type Ask, type Candidate } from "./data/trainer";
+import { TRAINER, buildSet, focusBoards, pickFor, ppGain, ppPool, ppTotal, rankByGain, zone, type Ask, type Candidate } from "./data/trainer";
 
 const boards = ["general", "aim", "aim_control", "speed", "streams", "spaced_streams", "finger_control", "reading", "slider_tech"];
 const levels: Record<string, number | null> = { general: 600, aim: 500, aim_control: 520, speed: 540, streams: 700, spaced_streams: 710, finger_control: 720, reading: 730, slider_tech: 740 };
-const ask = (more: Partial<Ask> = {}): Ask => ({ mode: "weak", chosen: [], mods: [""], count: 6, lighter: false, ...more });
+const ask = (more: Partial<Ask> = {}): Ask => ({ mode: "weak", chosen: [], mods: [""], count: 6, lighter: false, target: 150, ...more });
 // a random number source that repeats, so a test gives the same answer every time
 const rng = (seed = 7) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 const cand = (hash: string, mods: string, level: number, more: Partial<Candidate> = {}): Candidate => ({ map_hash: hash, mods, levels: Object.fromEntries(boards.map((b) => [b, level])), not_counting: [], low_confidence: [], ...more });
@@ -26,30 +26,62 @@ describe("the trainer's choice of skills", () => {
 });
 
 describe("the trainer's choice of a map", () => {
-  const zoneMid = 500 + (TRAINER.zone_low_points + TRAINER.zone_high_points) / 2;
+  const [low, high] = zone(ask());
+  const mid = 500 + (low + high) / 2;
+  it("the zone sits around the target the player set", () => {
+    expect(zone(ask({ target: 150 }))).toEqual([150 - TRAINER.zone_half_width_points, 150 + TRAINER.zone_half_width_points]);
+    expect(zone(ask({ target: 300 }))[0]).toBe(300 - TRAINER.zone_half_width_points);
+    expect(zone(ask({ lighter: true }))[0]).toBe(low + TRAINER.lighter_shift_points);
+  });
   it("takes a map inside the zone above the player's level, under an allowed mod", () => {
-    const list = [cand("easy", "", 500 + TRAINER.zone_low_points - 300), cand("fits", "", zoneMid), cand("hard", "", 500 + TRAINER.zone_high_points + 400), cand("dt", "DT", zoneMid)];
+    const list = [cand("easy", "", 500 + low - 300), cand("fits", "", mid), cand("hard", "", 500 + high + 400), cand("dt", "DT", mid)];
     for (let i = 0; i < 20; i++) expect(pickFor("aim", 500, list, ask(), new Set(), rng(i + 1))?.map_hash).toBe("fits");
     expect(pickFor("aim", 500, list, ask({ mods: ["DT"] }), new Set(), rng())?.map_hash).toBe("dt");
+    expect(pickFor("aim", 500, list, ask({ target: 150 + 400 }), new Set(), rng())?.map_hash).toBe("hard");
   });
   it("skips maps that don't count on the skill, low-confidence levels, and maps played or suggested lately", () => {
-    const list = [cand("a", "", zoneMid, { not_counting: ["aim"] }), cand("b", "", zoneMid, { low_confidence: ["aim"] }), cand("c", "", zoneMid), cand("d", "", zoneMid)];
+    const list = [cand("a", "", mid, { not_counting: ["aim"] }), cand("b", "", mid, { low_confidence: ["aim"] }), cand("c", "", mid), cand("d", "", mid)];
     expect(pickFor("aim", 500, list, ask(), new Set(["c"]), rng())?.map_hash).toBe("d");
     expect(pickFor("aim", 500, list, ask(), new Set(["c", "d"]), rng())).toBeNull();
   });
   it("widens the zone once when nothing is inside it, and goes easier on a sore day", () => {
-    const width = TRAINER.zone_high_points - TRAINER.zone_low_points;
-    const near = cand("near", "", 500 + TRAINER.zone_high_points + width / 4);
-    const far = cand("far", "", 500 + TRAINER.zone_high_points + width * 2);
+    const width = high - low;
+    const near = cand("near", "", 500 + high + width / 4);
+    const far = cand("far", "", 500 + high + width * 2);
     expect(pickFor("aim", 500, [near, far], ask(), new Set(), rng())?.map_hash).toBe("near");
     expect(pickFor("aim", 500, [far], ask(), new Set(), rng())).toBeNull();
-    const low = cand("low", "", 500 + TRAINER.zone_low_points + TRAINER.lighter_shift_points + 1);
-    expect(pickFor("aim", 500, [low], ask({ lighter: true }), new Set(), rng())?.map_hash).toBe("low");
+    const lowMap = cand("low", "", 500 + low + TRAINER.lighter_shift_points + 1);
+    expect(pickFor("aim", 500, [lowMap], ask({ lighter: true }), new Set(), rng())?.map_hash).toBe("low");
   });
   it("a set never holds the same map twice, even under another mod", () => {
-    const list = [cand("only", "", 700), cand("only", "HD", 720), cand("other", "", 700)];
+    const list = [cand("only", "", 650), cand("only", "HD", 660), cand("other", "", 650)];
     const all = Object.fromEntries(boards.map((b) => [b, 500]));
     const set = buildSet(ask({ mode: "balanced", mods: ["", "HD"], count: 6 }), all, boards, list, new Set(), rng());
     expect(set.map((p) => p.candidate.map_hash).sort()).toEqual(["only", "other"]);
+  });
+});
+
+describe("the pp trainer", () => {
+  it("adds pp up like osu!: best first, each worth 95% of the one before", () => {
+    expect(ppTotal([100, 200])).toBeCloseTo(200 + 95);
+    expect(ppTotal([])).toBe(0);
+  });
+  it("a play adds what the total rises by, and nothing when the map already holds more", () => {
+    const best = new Map([["a", 200], ["b", 100]]);
+    expect(ppGain(best, "b", 90)).toBe(0);
+    expect(ppGain(best, "b", 150)).toBeCloseTo(50 * 0.95);
+    expect(ppGain(best, "c", 300)).toBeCloseTo(300 + 190 + 90.25 - 295);
+  });
+  it("looks only at maps within reach on General, under allowed mods, hardest first", () => {
+    const top = 600 + zone(ask())[1];
+    const list = [cand("reach", "", top - 10), cand("easy", "", 400), cand("beyond", "", top + 10), cand("dt", "DT", top - 20), cand("nocount", "", top - 5, { not_counting: ["general"] })];
+    expect(ppPool(list, 600, ask(), 10).map((c) => c.map_hash)).toEqual(["reach", "easy"]);
+    expect(ppPool(list, 600, ask({ mods: ["", "DT"] }), 2).map((c) => c.map_hash)).toEqual(["reach", "dt"]);
+  });
+  it("ranks by what each map would add, one entry per map", () => {
+    const best = new Map([["held", 250]]);
+    const got = rankByGain([{ candidate: cand("held", "", 700), pp: 240, stars: 6 }, { candidate: cand("new", "", 700), pp: 200, stars: 6 }, { candidate: cand("new", "HD", 710), pp: 220, stars: 6.3 }, { candidate: cand("bad", "", 700), pp: null, stars: null }], best);
+    expect(got.map((p) => [p.candidate.map_hash, p.candidate.mods])).toEqual([["new", "HD"]]);
+    expect(got[0].gain).toBeCloseTo(220 * 0.95);
   });
 });
