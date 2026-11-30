@@ -1,7 +1,8 @@
 // The Skills tab: a sidebar of skills, a time range, and a page of graphs per
 // skill. General's page is every skill's level over time. Every number on the
 // skill pages is worked out by the model's core; this file only draws.
-import { drawLanding, drawRows, drawShares, drawTime, type TimeSeries } from "../charts";
+import { drawLanding, drawRows, drawShares, drawTime, type Spot, type TimeSeries } from "../charts";
+import { keepPlace, recordPlace } from "../nav";
 import { css } from "../draw";
 import { termLink } from "../data/glossary";
 import { LEFT_OUT_REASONS, checkCore, loadLevels, loadSkillStats, sessions, type BoardLevel, type Levels, type SkillStats } from "../data/plays";
@@ -36,7 +37,8 @@ interface Graph {
   title: string;
   /** one or two plain sentences under the graph */
   note: string;
-  draw: (canvas: HTMLCanvasElement, height: number, ctx: Ctx) => void;
+  /** may give back where each session's point was drawn, which makes the points clickable */
+  draw: (canvas: HTMLCanvasElement, height: number, ctx: Ctx) => Spot[] | void;
 }
 
 let root: HTMLElement;
@@ -118,7 +120,7 @@ function overTime(id: string, title: string, note: string, lines: { name: string
           return v === null ? [] : [{ t: s.t, v: v * (line.scale ?? 1) }];
         }),
       }));
-      drawTime(canvas, height, series, ctx.from, ctx.to, fmt);
+      return drawTime(canvas, height, series, ctx.from, ctx.to, fmt);
     },
   };
 }
@@ -169,7 +171,7 @@ function gapGraph(board: string, name: string): Graph {
 
 // ---- the graphs of each skill -------------------------------------------------------
 
-const usual = "One point per session, with a line through them.";
+const usual = "One point per session, with a line through them; click a point to open that session.";
 const pooled = "From every play in the time range, added together.";
 
 function graphsOf(board: string, name: string): Graph[] {
@@ -281,7 +283,7 @@ function graphsOf(board: string, name: string): Graph[] {
                 return lost === null || !notes ? [] : [{ t: s.t, v: lost / notes }];
               }),
             });
-            drawTime(canvas, height, [line("funky", "funky", 0), line("plain", "plain", 1)], ctx.from, ctx.to, pct);
+            return drawTime(canvas, height, [line("funky", "funky", 0), line("plain", "plain", 1)], ctx.from, ctx.to, pct);
           },
         },
       ];
@@ -336,7 +338,28 @@ function tile(g: Graph, ctx: Ctx, onOpen?: () => void): HTMLElement {
     body.addEventListener("click", onOpen);
   }
   // drawn once the tile has its size, so the graph fills the room it was given
-  requestAnimationFrame(() => g.draw(canvas, Math.max(170, body.clientHeight), ctx));
+  requestAnimationFrame(() => {
+    const spots = g.draw(canvas, Math.max(170, body.clientHeight), ctx);
+    if (!spots || !spots.length) return;
+    // a session's point under the pointer: the nearest one within a few pixels
+    const under = (e: MouseEvent) => {
+      const r = canvas.getBoundingClientRect();
+      const k = r.width ? canvas.clientWidth / r.width : 1; // the text-size setting scales the page
+      const [x, y] = [(e.clientX - r.left) * k, (e.clientY - r.top) * k];
+      let best: Spot | null = null;
+      for (const s of spots) if (Math.hypot(s.x - x, s.y - y) <= 9 && (!best || Math.hypot(s.x - x, s.y - y) < Math.hypot(best.x - x, best.y - y))) best = s;
+      return best;
+    };
+    canvas.addEventListener("mousemove", (e) => {
+      const s = under(e);
+      canvas.style.cursor = s ? "pointer" : "";
+      canvas.title = s ? `Open the session of ${new Date(s.t * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : "";
+    });
+    canvas.addEventListener("click", (e) => {
+      const s = under(e);
+      if (s) document.dispatchEvent(new CustomEvent("oops:open-session", { detail: s.t }));
+    });
+  });
   return box;
 }
 
@@ -444,6 +467,7 @@ function paint() {
 
 function open(id: string) {
   page = id;
+  recordPlace();
   paint();
   if (page !== "general") refreshStats();
   root.scrollTop = 0;
@@ -507,6 +531,12 @@ async function refresh() {
 
 export function initSkills(panel: HTMLElement) {
   root = panel;
+  keepPlace("skills", () => page, (was) => {
+    if (typeof was !== "string" || was === page) return;
+    page = was;
+    paint();
+    refreshStats();
+  });
   paint();
   checkCore()
     .then((v) => {

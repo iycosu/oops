@@ -1,6 +1,7 @@
 // The Plays tab: every play of the chosen player, as one list or by session.
 // Clicking a play opens it in the Play inspector.
 
+import { keepPlace, recordPlace } from "../nav";
 import type { Player } from "../data/player";
 import {
   OFF_BOARDS_REASONS,
@@ -267,6 +268,7 @@ function sessionsView(): HTMLElement {
     item.setAttribute("aria-selected", String(i === picked));
     item.addEventListener("click", () => {
       picked = i;
+      recordPlace();
       paint();
     });
     list.append(item);
@@ -565,8 +567,37 @@ export async function refreshPlays() {
   else offerJudging(player);
 }
 
+/** Open the session that holds a moment (seconds), in the By session view. */
+export function openSession(time: number) {
+  const inside = grouped.findIndex((s) => s.start <= time && time <= s.end);
+  // no session holds it exactly: the nearest one by its start
+  const near = grouped.reduce((best, s, i) => (Math.abs(s.start - time) < Math.abs((grouped[best]?.start ?? Infinity) - time) ? i : best), 0);
+  showSession(inside >= 0 ? inside : near);
+  recordPlace();
+}
+
+function showSession(i: number) {
+  view = "sessions";
+  [sortKey, sortDown, shown] = ["date", false, PAGE];
+  picked = Math.max(0, i);
+  paint();
+}
+
 export function initSessions(panel: HTMLElement) {
   root = panel;
+  keepPlace(
+    "sessions",
+    () => (view === "sessions" ? { view, start: grouped[picked]?.start ?? null } : { view }),
+    (state) => {
+      const was = state as { view: View; start?: number | null } | null;
+      if (was?.view === "sessions") showSession(grouped.findIndex((s) => s.start === was.start));
+      else if (view !== "all") {
+        view = "all";
+        [sortKey, sortDown, shown] = ["date", true, PAGE];
+        paint();
+      }
+    },
+  );
   const seg = el("div", { class: "ci-seg" }, [
     el("button", { type: "button", textContent: "All plays" }),
     el("button", { type: "button", textContent: "By session" }),
@@ -579,6 +610,7 @@ export function initSessions(panel: HTMLElement) {
     b.addEventListener("click", () => {
       view = v;
       [sortKey, sortDown, shown] = ["date", v === "all", PAGE];
+      recordPlace();
       paint();
     });
   });

@@ -27,6 +27,7 @@ import { termLink } from "../data/glossary";
 import { currentPlayer } from "./player";
 import { css, fit, zoom } from "../draw";
 import { allPlays } from "./sessions";
+import { recordPlace } from "../nav";
 
 let root: HTMLElement;
 let play: Play | null = null;
@@ -1692,7 +1693,13 @@ function build() {
 }
 
 /** Open a play in the inspector. From the Plays tab it opens on "This play". */
+/** The play that is open, if any. */
+export function inspectedPlay(): Play | null {
+  return play;
+}
+
 export async function inspect(p: Play, keepView = false) {
+  recordPlace();
   stopPlaying();
   if (!keepView) sub = "play";
   const run = ++loading;
