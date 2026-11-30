@@ -19,3 +19,18 @@ describe("the app's page", () => {
     }
   });
 });
+
+describe("the stylesheet", () => {
+  it("closes every block it opens", async () => {
+    // an unclosed block swallows every rule after it without any error
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    let depth = 0;
+    for (const ch of css) {
+      if (ch === "{") depth++;
+      if (ch === "}") depth--;
+      expect(depth).toBeGreaterThanOrEqual(0);
+    }
+    expect(depth).toBe(0);
+  });
+});
