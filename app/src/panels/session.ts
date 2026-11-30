@@ -4,7 +4,8 @@
 // saves it, so nothing here changes during a map.
 
 import { BODY_AREAS, Checkin, areasAtThreshold, bodyBand, latestCheckin, loadCheckins, today } from "../data/checkins";
-import { Play, Session, grade, hits, mapName, modList, ppText, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
+import { Play, Session, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
+import { boardCell, worthCell, worthColumns, worthPicker } from "../data/worth";
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -138,6 +139,8 @@ function checkinBox(): HTMLElement {
   return el("section", { class: "ci-sub" }, children);
 }
 
+let picker: HTMLElement | null = null; // the pp / oO!ps choice: made once and kept, so repainting doesn't pile up listeners
+
 function playsTable(list: Play[]): HTMLElement {
   const rows = [...list].reverse().map((p) => {
     const h = hits(p);
@@ -149,7 +152,7 @@ function playsTable(list: Play[]): HTMLElement {
       el("td", {}, [grade(p)]),
       el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
       el("td", { class: "n" }, [el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
-      el("td", { class: "n" }, [ppText(p)]),
+      ...worthColumns().map((c) => (c.board ? boardCell(p, c.board) : worthCell(p))),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     ]);
     const open = () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: p }));
@@ -166,7 +169,11 @@ function playsTable(list: Play[]): HTMLElement {
           "tr",
           {},
           // number columns are right-aligned, heading and values alike
-          (["Time", "Map", "Mods", "Grade", "Accuracy", "Misses", "pp", "UR"] as const).map((h) => el("th", { class: ["Time", "Accuracy", "Misses", "pp", "UR"].includes(h) ? "n" : "" }, [h])),
+          [
+            ...(["Time", "Map", "Mods", "Grade", "Accuracy", "Misses"] as const).map((h) => el("th", { class: ["Time", "Accuracy", "Misses"].includes(h) ? "n" : "" }, [h])),
+            ...worthColumns().map((c) => el("th", { class: "n", title: c.title }, [c.label])), // pp, or the oO!ps boards chosen
+            el("th", { class: "n" }, ["UR"]),
+          ],
         ),
       ]),
       el("tbody", {}, rows),
@@ -225,7 +232,7 @@ function paint() {
       el("canvas", { id: "cs-acc" }),
       el("p", { class: "hint" }, ["One dot per play, in the order played. Lower UR is steadier timing."]),
     ]),
-    el("section", { class: "ci-sub" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first. Click a play to open it in the Play inspector."])]),
+    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (picker ??= worthPicker())]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first. Click a play to open it in the Play inspector."])]),
   );
   drawCharts();
 }
@@ -244,6 +251,7 @@ export function initSession(panel: HTMLElement) {
   paint();
   refreshCheckins();
   document.addEventListener("oops:plays-updated", paint);
+  document.addEventListener("oops:worth-changed", paint);
   document.addEventListener("oops:player-changed", paint);
   document.addEventListener("oops:checkin-saved", refreshCheckins);
   document.addEventListener("oops:text-size", drawCharts);

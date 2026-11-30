@@ -132,3 +132,24 @@ describe("the leaderboard number", () => {
     expect(boardPlays(plays, levels, "aim", "value_before_rule")[0].value).toBe(405);
   });
 });
+
+describe("the pp / oO!ps choice", () => {
+  it("names the columns for each choice and puts a play's best boards first", async () => {
+    const w = await import("../src/data/worth");
+    const play = { stats: JSON.stringify({ judged: true, reasons: [] }), pp: 200.4, pp_why: null, scored: JSON.stringify({ boards: {
+      general: { value: 500, counts: true }, aim: { value: 640.6, counts: true }, speed: { value: 700, counts: false }, reading: { value: 610, counts: true }, streams: { value: 300, counts: true },
+    } }) } as Play;
+    expect(w.worthColumns().map((c) => c.label)).toEqual(["pp"]);
+    w.setWorth("oops");
+    expect(w.worthColumns().map((c) => c.label)).toEqual(["General"]);
+    w.setOopsShow("top3");
+    // Speed doesn't count this play, so it is not among the best three
+    expect(w.bestBoards(play).map((x) => x.board.id)).toEqual(["aim", "reading", "general", "streams"]);
+    w.setOopsShow("all");
+    expect(w.worthColumns().map((c) => c.board)).toEqual(w.BOARDS.map((b) => b.id));
+    expect(w.oopsText(play)).toBe("500");
+    expect(w.oopsWhy(play, "speed")).toContain("too little for the Speed board");
+    w.setWorth("pp");
+    w.setOopsShow("general");
+  });
+});

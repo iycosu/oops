@@ -1405,4 +1405,10 @@ td.none {
 
 #boards .sb-head .ci-seg {
   flex-wrap: wrap;
+
+.worth-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
