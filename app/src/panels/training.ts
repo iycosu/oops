@@ -4,7 +4,7 @@ import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } fr
 import { termLink } from "../data/glossary";
 import { beatmapInGame, openLink } from "../data/links";
 import { loadLevels, type Levels } from "../data/plays";
-import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, modName, pickFor, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Progress, type TrainerData } from "../data/trainer";
+import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppTotal, rankByGain, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -30,9 +30,17 @@ let mode: Mode = "weak";
 let chosen: string[] = [];
 let mods: string[] = [""];
 let count = TRAINER.set_sizes[1];
+let target = TRAINER.zone_target_points; // how far above the player's level a map's level should sit
+let view: "skills" | "pp" = "skills";
+let ppList: PpPick[] = []; // the pp trainer's maps, best first
+let ppAt = 0; // how many of them were skipped past
+let ppAccuracy = 0;
+let ppNote = "";
 const SAVED = "oops.trainer";
 try {
-  const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number };
+  const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number; target?: number; view?: string };
+  if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500) target = v.target;
+  if (v.view === "pp") view = "pp";
   if (v.mode === "weak" || v.mode === "balanced" || v.mode === "chosen") mode = v.mode;
   if (Array.isArray(v.chosen)) chosen = v.chosen;
   if (Array.isArray(v.mods) && v.mods.some((m) => TRAINER.mods.includes(m))) mods = v.mods.filter((m) => TRAINER.mods.includes(m));
@@ -42,7 +50,7 @@ try {
 }
 const remember = () => {
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count }));
+    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, view }));
   } catch {
     // it holds while the app is open
   }
@@ -107,7 +115,7 @@ function notNow(): Set<string> {
   return out;
 }
 
-const ask = (): Ask => ({ mode, chosen, mods, count, lighter: sore().length > 0 });
+const ask = (): Ask => ({ mode, chosen, mods, count, lighter: sore().length > 0, target });
 
 async function suggest() {
   const player = currentPlayer();
@@ -177,6 +185,77 @@ function card(p: Pick, i: number, library: Map<string, LibraryMap>): HTMLElement
   ]);
 }
 
+/** The player's best pp on each map, from the plays oO!ps has. */
+function bestPp(): Map<string, number> {
+  const best = new Map<string, number>();
+  for (const p of allPlays()) if (p.map_hash && typeof p.pp === "number" && p.pp > (best.get(p.map_hash) ?? 0)) best.set(p.map_hash, p.pp);
+  return best;
+}
+
+/** The accuracy the pp trainer assumes: the middle accuracy of the player's best pp plays. */
+function usualAccuracy(): number {
+  const top = allPlays().filter((p) => typeof p.pp === "number" && typeof p.accuracy === "number").sort((a, b) => (b.pp as number) - (a.pp as number)).slice(0, TRAINER.pp_top_plays).map((p) => p.accuracy as number).sort((a, b) => a - b);
+  return top.length ? top[Math.floor(top.length / 2)] : 0.97;
+}
+
+async function findPp() {
+  if (!levels || !data || busy) return;
+  const general = myLevels().general;
+  [ppList, ppAt, ppNote] = [[], 0, ""];
+  if (typeof general !== "number") return (ppNote = "You have no General level yet, so there is no telling which maps are within reach."), paint();
+  const pool = ppPool(data.candidates, general, ask(), TRAINER.pp_pool);
+  if (!pool.length) return (ppNote = "No rated map of your library is within reach under the mods you allow."), paint();
+  busy = true;
+  paint();
+  try {
+    ppAccuracy = usualAccuracy();
+    ppList = rankByGain(await mapsPp(pool, ppAccuracy), bestPp());
+    if (!ppList.length) ppNote = "None of the maps within reach would add pp to what you already hold.";
+  } catch (err) {
+    ppNote = `pp could not be worked out: ${err}`;
+  }
+  busy = false;
+  paint();
+}
+
+function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLElement {
+  const m = library.get(p.candidate.map_hash);
+  const link = beatmapInGame(m?.beatmap_id ?? null);
+  const title = el("button", { type: "button", class: "tr-title", textContent: `${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`, title: link ? "Open this map in osu!" : "This map has no number on the osu! website, so it can't be opened from here" });
+  title.disabled = !link;
+  if (link) title.addEventListener("click", () => openLink(link).catch((err) => ((ppNote = String(err)), paint())));
+  const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Drop this map and show the next best" });
+  again.addEventListener("click", () => {
+    ppList.splice(ppAt + i, 1);
+    paint();
+  });
+  const facts = [p.stars ? `${p.stars.toFixed(2)} stars` : "", m?.bpm ? `${Math.round(m.bpm)} BPM` : "", length(m?.length_ms ?? null)].filter(Boolean).join(" · ");
+  const rows: [string, string][] = [
+    [`Full combo at ${(ppAccuracy * 100).toFixed(1)}%`, `${Math.round(p.pp)} pp`],
+    ["Your best on this map", p.held ? `${Math.round(p.held)} pp` : "not played"],
+    ["Adds to your total", `+${p.gain.toFixed(1)} pp`],
+    ["Map's General level against yours", `${pts(p.candidate.levels.general)} / ${pts(myLevels().general)}`],
+  ];
+  return el("section", { class: "tr-card" }, [
+    el("div", { class: "tr-head" }, [el("span", { class: "tr-n" }, [String(i + 1)]), el("div", { class: "tr-name" }, [title, el("span", { class: "tr-facts" }, [facts])]), el("span", { class: "tr-mods" }, [modName(p.candidate.mods)]), again]),
+    el("dl", { class: "tr-rows" }, rows.flatMap(([k, v]) => [el("dt", {}, [k]), el("dd", {}, [v])])),
+  ]);
+}
+
+/** The setting both trainers share: how far above the player's level a map's level should sit. */
+function targetBox(): HTMLElement {
+  const input = el("input", { type: "number", class: "tr-target", value: String(target), step: "10", min: "-500", max: "1500" });
+  input.setAttribute("aria-label", "Level difference in points");
+  input.addEventListener("change", () => {
+    const v = Number(input.value);
+    if (Number.isFinite(v)) target = Math.max(-500, Math.min(1500, Math.round(v)));
+    remember();
+    paint();
+  });
+  const [low, high] = zone(ask());
+  return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}. Raise it for harder maps.`])]);
+}
+
 function libraryBox(): HTMLElement {
   const box = el("section", { class: "ci-sub" }, [el("h2", {}, ["Your library"])]);
   if (!progress) return box.append(el("p", { class: "hint" }, ["Reading your osu!lazer library…"])), box;
@@ -210,15 +289,9 @@ function paint() {
   if (!skills.some((b) => typeof levels?.boards[b.id]?.level === "number")) {
     return root.replaceChildren(...children, el("p", { class: "empty" }, ["You have no level on any skill yet (see the Skills tab), so there is nothing to choose by."]));
   }
-  const go = el("button", { type: "button", class: "set-button tr-go", textContent: set.length ? "New set" : "Suggest maps" });
-  go.disabled = busy || !data.candidates.some((c) => mods.includes(c.mods));
-  go.addEventListener("click", suggest);
-  const controls = el("section", { class: "ci-sub tr-controls" }, [
-    el("h2", {}, ["What to train"]),
-    seg<Mode>("What to train", [{ id: "weak", text: "Weak skills" }, { id: "balanced", text: "Balanced" }, { id: "chosen", text: "Chosen skills" }], mode, (id) => ((mode = id), remember(), paint())),
-    el("p", { class: "hint" }, [mode === "weak" ? `About half of the maps are for your ${TRAINER.weak_skills} lowest skills, the rest for the others.` : mode === "balanced" ? "Every skill in turn." : "Only the skills you pick below."]),
-    ...(mode === "chosen" ? [chips("Skills", skills.map((b) => ({ id: b.id, text: b.name })), chosen, (id) => ((chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]), remember(), paint()))] : []),
-    el("h2", {}, ["Mods allowed"]),
+  const views = seg<"skills" | "pp">("Which trainer", [{ id: "skills", text: "Skill trainer" }, { id: "pp", text: "pp trainer" }], view, (id) => ((view = id), remember(), paint()));
+  children.splice(1, 0, views);
+  const modChips = () =>
     chips("Mods allowed", TRAINER.mods.map((m) => ({ id: m, text: modName(m) })), mods, (id) => {
       const next = mods.includes(id) ? mods.filter((x) => x !== id) : [...mods, id];
       if (next.length) mods = next; // at least one stays on
@@ -228,7 +301,48 @@ function paint() {
       librarySync(allowed())
         .then((p) => ((progress = p), paint()))
         .catch(() => {});
-    }),
+    });
+  if (view === "pp") {
+    children.splice(2, 1); // the skill trainer's own introduction
+    const find = el("button", { type: "button", class: "set-button tr-go", textContent: ppList.length ? "Look again" : "Find pp maps" });
+    find.disabled = busy || !data.candidates.some((c) => mods.includes(c.mods));
+    find.addEventListener("click", findPp);
+    children.push(
+      el("section", { class: "ci-sub tr-controls" }, [
+        el("h2", {}, ["The pp trainer"]),
+        el("p", { class: "hint" }, [
+          `Looks for the maps in your library that would add the most pp, ${TRAINER.pp_shown} at a time. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula; whether a map is within reach is judged by its General level against yours. `,
+          el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
+          `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
+        ]),
+        el("h2", {}, ["How hard"]),
+        targetBox(),
+        el("h2", {}, ["Mods allowed"]),
+        modChips(),
+        find,
+      ]),
+    );
+    if (busy) children.push(el("p", { class: "hint" }, ["Working pp out for the maps within reach…"]));
+    if (ppNote) children.push(el("p", { class: "cs-warn" }, [ppNote]));
+    if (ppList.length) {
+      const library = new Map(data.library.map((m) => [m.map_hash, m]));
+      children.push(el("div", { class: "tr-set" }, ppList.slice(ppAt, ppAt + TRAINER.pp_shown).map((p, i) => ppCard(p, i, library))));
+      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} within reach would add pp. Skip drops a map and shows the next best.`]));
+    }
+    return root.replaceChildren(...children);
+  }
+  const go = el("button", { type: "button", class: "set-button tr-go", textContent: set.length ? "New set" : "Suggest maps" });
+  go.disabled = busy || !data.candidates.some((c) => mods.includes(c.mods));
+  go.addEventListener("click", suggest);
+  const controls = el("section", { class: "ci-sub tr-controls" }, [
+    el("h2", {}, ["What to train"]),
+    seg<Mode>("What to train", [{ id: "weak", text: "Weak skills" }, { id: "balanced", text: "Balanced" }, { id: "chosen", text: "Chosen skills" }], mode, (id) => ((mode = id), remember(), paint())),
+    el("p", { class: "hint" }, [mode === "weak" ? `About half of the maps are for your ${TRAINER.weak_skills} lowest skills, the rest for the others.` : mode === "balanced" ? "Every skill in turn." : "Only the skills you pick below."]),
+    ...(mode === "chosen" ? [chips("Skills", skills.map((b) => ({ id: b.id, text: b.name })), chosen, (id) => ((chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]), remember(), paint()))] : []),
+    el("h2", {}, ["How hard"]),
+    targetBox(),
+    el("h2", {}, ["Mods allowed"]),
+    modChips(),
     el("h2", {}, ["Maps in the set"]),
     seg<number>("Maps in the set", TRAINER.set_sizes.map((n) => ({ id: n, text: String(n) })), count, (id) => ((count = id), remember(), paint())),
     go,
@@ -305,7 +419,7 @@ export function initTraining(panel: HTMLElement) {
     if (!root.hidden) refresh();
   });
   document.addEventListener("oops:player-changed", () => {
-    [levels, data, set, note] = [null, null, [], ""];
+    [levels, data, set, note, ppList, ppNote] = [null, null, [], "", [], ""];
     estimates = new Map();
     if (!root.hidden) refresh();
   });

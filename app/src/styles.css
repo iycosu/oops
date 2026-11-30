@@ -1841,3 +1841,20 @@ td.none {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.tr-target-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.tr-target {
+  width: 90px;
+  padding: 6px 8px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

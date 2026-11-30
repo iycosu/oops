@@ -199,6 +199,34 @@ def estimate_maps(data):
     return {"stamp": stamp(), "results": out}
 
 
+def pp_maps(data):
+    """The pp trainer: pp of a full combo at one accuracy on maps the player may not have played, by osu!'s
+    published formula. data: {"items": [{"id", "map", "mods"}], "accuracy": 0..1}; mods as text ("" or "HDDT").
+    The misses are none and every lost mark is a 100, which is how a full combo usually loses accuracy."""
+    import lazerpp
+
+    accuracy = min(1.0, max(0.0, float(data.get("accuracy") or 1.0)))
+    results = []
+    for item in data.get("items") or []:
+        out = {"id": item.get("id"), "pp": None}
+        try:
+            text = item.get("mods") or ""
+            mods = {text[i:i + 2]: {} for i in range(0, len(text), 2)}
+            attrs, playable = lazerpp.map_attributes(Path(item["map"]).read_bytes().decode("utf-8-sig", errors="replace"), mods)
+            n = int(attrs["hit_circle_count"]) + int(attrs["slider_count"]) + int(attrs["spinner_count"])
+            ok = min(n, int(round(n * (1.0 - accuracy) * 1.5)))  # a 100 costs two thirds of a note's marks
+            score = dict(accuracy=(300 * (n - ok) + 100 * ok) / (300 * n) if n else 1.0, max_combo=int(attrs["max_combo"]), great=n - ok, ok=ok, meh=0, miss=0,
+                         slider_tail_hit=int(attrs["slider_count"]), large_tick_miss=0, mods=mods, classic=False)
+            got = lazerpp.score_pp(attrs, playable, score)
+            if got is not None and math.isfinite(got["pp"]):
+                out["pp"] = round(got["pp"], 2)
+                out["stars"] = round(attrs["star_rating"], 2)
+        except Exception as e:  # noqa: BLE001 - one bad map must not stop the rest
+            out["error"] = f"{type(e).__name__}: {e}"[:200]
+        results.append(out)
+    return {"lazer_version": lazerpp.LAZER_VERSION, "accuracy": accuracy, "results": results}
+
+
 def _mods_list(mods):
     """lazer's stored mods as the list form the core takes: ["HD", {"acronym": "DT", "settings": {...}}]."""
     if isinstance(mods, str):
@@ -377,6 +405,8 @@ def run(argv):
     sm.add_argument("--list", required=True, help="a JSON file: [{id, map, mods}]")
     em = sub.add_parser("estimate-maps", help="the trainer: what the player can expect from each map")
     em.add_argument("--input", required=True, help="a JSON file: {items: [{id, map, mods}], levels: {board: points}}")
+    pm = sub.add_parser("pp-maps", help="the pp trainer: pp of a full combo at one accuracy on each map")
+    pm.add_argument("--input", required=True, help="a JSON file: {items: [{id, map, mods}], accuracy}")
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
     rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
@@ -431,6 +461,8 @@ def run(argv):
         return {"ok": True, **score_maps(json.loads(Path(args.list).read_text(encoding="utf-8")))}
     if args.command == "estimate-maps":
         return {"ok": True, **estimate_maps(json.loads(Path(args.input).read_text(encoding="utf-8")))}
+    if args.command == "pp-maps":
+        return {"ok": True, **pp_maps(json.loads(Path(args.input).read_text(encoding="utf-8")))}
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}
 

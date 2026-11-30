@@ -317,6 +317,15 @@ async fn trainer_estimate(app: tauri::AppHandle, user_id: i64, picks: Vec<(Strin
     oops_core_runner::trainer_estimate(&scoring_core(&app)?, &[&osu, &archive], &data.join("work"), &picks, &levels)
 }
 
+/// The pp trainer: pp of a full combo at one accuracy on the given maps.
+#[tauri::command]
+async fn trainer_pp(app: tauri::AppHandle, picks: Vec<(String, String)>, accuracy: f64) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let archive = data.join("archive");
+    let osu = lazer::osu_folder(&app)?;
+    oops_core_runner::trainer_pp(&scoring_core(&app)?, &[&osu, &archive], &data.join("work"), &picks, accuracy)
+}
+
 /// The chosen player's level on each board, as the model's core gives it.
 /// Stored levels are returned when nothing has changed since they were
 /// made; otherwise they are worked out anew (well under a second).
@@ -385,6 +394,7 @@ pub fn run() {
             library_step,
             trainer_data,
             trainer_estimate,
+            trainer_pp,
             pp_waiting,
             pp_step,
             plays_sync,
