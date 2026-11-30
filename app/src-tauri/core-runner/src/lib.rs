@@ -620,6 +620,17 @@ pub fn strain_data(core: &Core, conn: &oops_db::Connection, owner_id: i64, since
     ))
 }
 
+/// The measured plays whose strain is not fixed yet, oldest first, as [[replay hash, when played]].
+pub fn strain_unscored(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<Value, String> {
+    Ok(serde_json::json!(oops_db::strain_unscored(conn, owner_id, &strain_version(core)?)?))
+}
+
+/// The fixed strain of the player's plays since a moment, as [[replay hash, strain]].
+pub fn strain_scores(core: &Core, conn: &oops_db::Connection, owner_id: i64, since: i64) -> Result<Value, String> {
+    let rows = oops_db::strain_scores(conn, owner_id, &strain_version(core)?, since)?;
+    Ok(Value::Array(rows.into_iter().filter_map(|(hash, scored)| Some(serde_json::json!([hash, serde_json::from_str::<Value>(&scored).ok()?]))).collect()))
+}
+
 /// The pp trainer: pp of a full combo at `accuracy` on each of `picks`
 /// ([map hash, mods]), by osu!'s published formula. A few hundredths of a
 /// second per map; nothing is stored.
@@ -1055,6 +1066,17 @@ mod tests {
         assert!(tap.len() > 30 && tap.len() == finger.len() && tap.len() == aim.len());
         let most = |list: &Vec<Value>| list.iter().filter_map(|v| v.as_f64()).fold(0.0, f64::max);
         assert!(most(tap) > 3.0 && most(tap) < 30.0 && most(finger) <= most(tap) && most(aim) > 200.0, "{} {} {}", most(tap), most(finger), most(aim));
+        // a play's strain is fixed once and never counted again
+        let open = strain_unscored(&core, &conn, 4049894).unwrap();
+        let open = open.as_array().unwrap();
+        assert_eq!(open.len(), strain.len());
+        assert!(open[0][1].as_i64().unwrap() <= open[open.len() - 1][1].as_i64().unwrap(), "oldest first");
+        let first = open[0][0].as_str().unwrap();
+        oops_db::save_strain_score(&conn, first, r#"{"tap":10}"#).unwrap();
+        oops_db::save_strain_score(&conn, first, r#"{"tap":99}"#).unwrap();
+        let fixed = strain_scores(&core, &conn, 4049894, 0).unwrap();
+        assert_eq!(fixed, serde_json::json!([[first, { "tap": 10 }]]));
+        assert_eq!(strain_unscored(&core, &conn, 4049894).unwrap().as_array().unwrap().len(), strain.len() - 1);
         // the pp trainer's starting point: the highest pp plays, each with its map's level on the boards
         let top = top_pp_maps(&core, &conn, 4049894, 30).unwrap();
         let top = top.as_array().unwrap();

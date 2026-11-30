@@ -54,6 +54,56 @@ export function limitsFrom(loads: Load[]): Limits | null {
   return tap > 0 && finger > 0 && aim > 0 ? { tap, finger, aim, plays: loads.length } : null;
 }
 
+/** What decides whether a play is used to read limits from: when it was made, and whether it was a good play (passed, accurate enough). */
+export interface Dated {
+  hash: string;
+  date: number;
+  good: boolean;
+}
+
+/**
+ * The limits a play made on some day is counted against: what the busiest
+ * 1% of seconds reached on the good plays of the 28 days before that day.
+ * With too few of those, the good plays nearest in time are used instead
+ * (before or after: the best guess for the start of a history), and with no
+ * good plays at all, every measured play. `day` is the start of the day, in
+ * seconds. Null when nothing is measured.
+ */
+export function limitsOn(day: number, plays: Dated[], loads: Map<string, Load>): Limits | null {
+  const measured = plays.filter((p) => loads.has(p.hash));
+  const good = measured.filter((p) => p.good);
+  let from = good.filter((p) => p.date < day && p.date >= day - STRAIN.limit_days * 86400);
+  if (from.length < STRAIN.min_plays) from = [...good].sort((a, b) => Math.abs(a.date - day) - Math.abs(b.date - day)).slice(0, STRAIN.min_plays);
+  if (!from.length) from = measured;
+  return limitsFrom(from.map((p) => loads.get(p.hash) as Load));
+}
+
+/** A play's strain as it is kept: the numbers, and the limits they were counted against. */
+export interface Fixed extends PlayStrain {
+  limits: { tap: number; finger: number; aim: number };
+}
+
+/**
+ * Fix the strain of plays that have none yet. Each is counted against the
+ * limits of its own day (`limitsOn`) and then never again: limits that rise
+ * later do not make the strain it took to raise them any smaller. Plays of
+ * one day share their limits. `dayOf` gives the start of a play's day.
+ */
+export function fixStrain(open: Dated[], plays: Dated[], loads: Map<string, Load>, dayOf: (date: number) => number): [string, Fixed][] {
+  const out: [string, Fixed][] = [];
+  const byDay = new Map<number, Limits | null>();
+  for (const p of open) {
+    const load = loads.get(p.hash);
+    if (!load) continue;
+    const day = dayOf(p.date);
+    if (!byDay.has(day)) byDay.set(day, limitsOn(day, plays, loads));
+    const limits = byDay.get(day);
+    if (!limits) continue;
+    out.push([p.hash, { ...playStrain(load, limits), limits: { tap: limits.tap, finger: limits.finger, aim: limits.aim } }]);
+  }
+  return out;
+}
+
 export interface PlayStrain {
   tap: number;
   aim: number;
@@ -102,8 +152,31 @@ export async function strainStep(player: Player, limit: number): Promise<{ done_
   return { done_now: 0, remaining: 0 };
 }
 
-/** The stored demand of the player's plays of the last days, by replay hash. */
-export async function loadStrain(player: Player, hashes: string[]): Promise<Map<string, Load>> {
+/** The measured plays whose strain is not fixed yet, oldest first: [replay hash, when played]. */
+export async function strainOpen(player: Player): Promise<[string, number][]> {
+  if (isTauri()) return invoke("strain_unscored", { userId: player.user_id });
+  return demoOpen;
+}
+
+let demoOpen: [string, number][] = [];
+const demoFixed = new Map<string, Fixed>();
+
+/** Keep these plays' strain for good. */
+export async function strainFreeze(scores: [string, Fixed][]): Promise<void> {
+  if (isTauri()) return invoke("strain_freeze", { scores });
+  for (const [h, f] of scores) demoFixed.set(h, f);
+  demoOpen = [];
+}
+
+/** The fixed strain of the player's plays of the last days, by replay hash. */
+export async function loadFixed(player: Player, days: number): Promise<Map<string, Fixed>> {
+  if (!isTauri()) return new Map(demoFixed);
+  const got = (await invoke("strain_scores", { userId: player.user_id, days })) as [string, Fixed][];
+  return new Map(got ?? []);
+}
+
+/** The stored demand of the player's plays of the last `days` days, by replay hash (the example: of the plays given). */
+export async function loadStrain(player: Player, hashes: string[], days: number = STRAIN.days): Promise<Map<string, Load>> {
   const out = new Map<string, Load>();
   if (!isTauri()) {
     // the example: made-up demand for the example plays
@@ -116,9 +189,10 @@ export async function loadStrain(player: Player, hashes: string[]): Promise<Map<
         aim: Array.from({ length: n }, (_, s) => Math.round(wave(s, 14) * (900 + (k % 7) * 80))),
       });
     });
+    if (!demoFixed.size) demoOpen = hashes.map((h) => [h, 0]);
     return out;
   }
-  const got = (await invoke("strain_data", { userId: player.user_id, days: STRAIN.days })) as [string, number[], number[], number[]][];
+  const got = (await invoke("strain_data", { userId: player.user_id, days })) as [string, number[], number[], number[]][];
   for (const [hash, tap, finger, aim] of got ?? []) out.set(hash, { tap: tap ?? [], finger: finger ?? [], aim: aim ?? [] });
   return out;
 }

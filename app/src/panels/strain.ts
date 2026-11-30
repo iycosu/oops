@@ -3,15 +3,15 @@
 import { drawRows } from "../charts";
 import { css } from "../draw";
 import { sessions, type Play, type Session } from "../data/plays";
-import { STRAIN, STRAIN_WARNING, limitsFrom, loadStrain, playStrain, strainOn, strainStep, strainWaiting, type Limits, type Load, type PlayStrain } from "../data/strain";
+import { STRAIN, STRAIN_WARNING, fixStrain, limitsOn, loadFixed, loadStrain, strainFreeze, strainOn, strainOpen, strainStep, strainWaiting, type Dated, type Fixed, type Limits, type PlayStrain } from "../data/strain";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
 const BATCH = 40;
 
 let root: HTMLElement;
-let loads = new Map<string, Load>();
-let limits: Limits | null = null;
+let fixed = new Map<string, Fixed>(); // each play's strain as it was fixed, never counted again
+let limits: Limits | null = null; // the limits a play made today would be counted against
 let problem = "";
 let loaded = false;
 let working = ""; // what the background pass is doing, in words
@@ -56,20 +56,18 @@ function sum(list: PlayStrain[]): Sum {
   return out;
 }
 
-const strainOf = (p: Play): PlayStrain | null => {
-  const load = loads.get(p.replay_hash);
-  return load && limits ? playStrain(load, limits) : null;
-};
+const strainOf = (p: Play): PlayStrain | null => fixed.get(p.replay_hash) ?? null;
+
+const dated = (p: Play): Dated => ({ hash: p.replay_hash, date: p.date, good: p.rank !== -1 && (p.accuracy ?? 0) >= STRAIN.good_accuracy });
+
+/** The start of a play's day, by the player's own clock. */
+function dayStart(date: number): number {
+  const d = new Date(date * 1000);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime() / 1000;
+}
 
 const sessionSum = (s: Session): Sum => sum(s.plays.map(strainOf).filter((x): x is PlayStrain => !!x));
-
-/** The player's limits: from good plays of the last 28 days, or from every loaded play when those are too few. */
-function readLimits(plays: Play[]): Limits | null {
-  const since = Date.now() / 1000 - STRAIN.limit_days * 86400;
-  const good = plays.filter((p) => p.date >= since && p.rank !== -1 && (p.accuracy ?? 0) >= STRAIN.good_accuracy && loads.has(p.replay_hash));
-  const from = good.length >= STRAIN.min_plays ? good : plays.filter((p) => loads.has(p.replay_hash));
-  return limitsFrom(from.map((p) => loads.get(p.replay_hash) as Load));
-}
 
 function card(title: string, mine: number, usual: number | null, peak: number): HTMLElement {
   return el("div", { class: "st-card" }, [
@@ -91,7 +89,7 @@ function paint() {
   if (!loaded) return root.replaceChildren(...children, el("p", { class: "hint" }, ["Reading your plays…"]));
   const since = Date.now() / 1000 - STRAIN.days * 86400;
   const plays = allPlays().filter((p) => p.date >= since);
-  if (!limits) return root.replaceChildren(...children, el("p", { class: "empty" }, [`No plays of the last ${STRAIN.days} days have been measured yet, so there is nothing to show.`]));
+  if (!fixed.size) return root.replaceChildren(...children, el("p", { class: "empty" }, [working ? "Nothing to show until every play has been measured: each play is counted against the plays of the 28 days before it, so those have to be in first." : `No plays of the last ${STRAIN.days} days have been measured yet, so there is nothing to show.`]));
 
   children.push(
     el("section", { class: "ci-sub" }, [
@@ -100,7 +98,11 @@ function paint() {
         "For every second of a play, from the replay: how many keys you pressed and how far the cursor travelled, against your own limits. A second near your limit counts far more than an easy one (the share of the limit is cubed), and a hard second counts up to double when the seconds just before were hard too. One point is about one second at your limit while fresh. Tap strain and aim strain are counted apart; a break between plays counts as rest.",
       ]),
       el("p", { class: "hint" }, [
-        `Your limits now: ${limits.tap.toFixed(1)} key presses a second, ${limits.finger.toFixed(1)} on one key, ${num(limits.aim)} osu! pixels of cursor travel a second. They are what your busiest 1% of seconds reach on ${num(limits.plays)} plays (passed at ${Math.round(STRAIN.good_accuracy * 100)}% or better in the last ${STRAIN.limit_days} days, or every measured play when those are few). They are what you have done, not what is safe. When they move, every number here is counted again against the new ones.`,
+        limits
+          ? `Your limits now: ${limits.tap.toFixed(1)} key presses a second, ${limits.finger.toFixed(1)} on one key, ${num(limits.aim)} osu! pixels of cursor travel a second. They are what your busiest 1% of seconds reached on ${num(limits.plays)} plays passed at ${Math.round(STRAIN.good_accuracy * 100)}% or better in the last ${STRAIN.limit_days} days. They are what you have done, not what is safe. `
+          : "",
+        el("strong", {}, ["The scale is fixed."]),
+        ` A play is counted once, against the limits of its own day (the ${STRAIN.limit_days} days before it), and that number is kept: when your limits rise later, the strain it took to raise them does not get smaller. For plays from before you switched the tab on, the limits of their time are a best guess worked out the same way from the plays around them.`,
       ]),
     ]),
   );
@@ -192,13 +194,30 @@ function paint() {
   });
 }
 
-async function reload() {
+/** Fix the strain of measured plays that have none yet (oldest first), then read what the tab shows. */
+async function reload(fix: boolean) {
   const player = currentPlayer();
   if (!player) return;
-  const since = Date.now() / 1000 - STRAIN.days * 86400;
-  const plays = allPlays().filter((p) => p.date >= since);
-  loads = await loadStrain(player, plays.map((p) => p.replay_hash));
-  limits = readLimits(plays);
+  const all = allPlays();
+  // strain is only fixed once every play has been measured: a play's limits are read from the plays of the 28 days
+  // before it, and a number fixed while those were still missing would be wrong for good
+  const open = fix ? await strainOpen(player) : [];
+  if (open.length) {
+    // the demand of those plays and of the 28 days before the oldest of them: all that their limits are read from
+    const oldest = Math.min(...open.map(([, date]) => date));
+    const days = Math.ceil((Date.now() / 1000 - oldest) / 86400) + STRAIN.limit_days + 2;
+    const loads = await loadStrain(player, all.map((p) => p.replay_hash), days);
+    const wanted = new Set(open.map(([hash]) => hash));
+    const everyone = all.map(dated);
+    const scores = fixStrain(everyone.filter((p) => wanted.has(p.hash)).sort((a, b) => a.date - b.date), everyone, loads, dayStart);
+    for (let i = 0; i < scores.length; i += 500) await strainFreeze(scores.slice(i, i + 500));
+  }
+  fixed = await loadFixed(player, STRAIN.days);
+  // what a play made today would be counted against, for the line that names the limits
+  const recent = await loadStrain(player, all.map((p) => p.replay_hash), STRAIN.limit_days + 2);
+  const today = new Date();
+  today.setHours(24, 0, 0, 0);
+  limits = limitsOn(today.getTime() / 1000, all.map(dated), recent);
   loaded = true;
 }
 
@@ -209,7 +228,7 @@ async function refresh() {
   const mine = ++run;
   paint();
   try {
-    await reload();
+    await reload(false);
     paint();
     let remaining = await strainWaiting(player);
     const total = remaining;
@@ -219,12 +238,15 @@ async function refresh() {
       const step = await strainStep(player, BATCH);
       if (step.done_now === 0 && step.remaining >= remaining) break;
       remaining = step.remaining;
-      if ((total - remaining) % (BATCH * 5) === 0 || remaining === 0) await reload();
       await new Promise((r) => setTimeout(r, 200));
     }
     if (mine !== run) return;
+    if (remaining === 0) {
+      working = total > BATCH ? "Counting each play against the limits of its own time…" : "";
+      if (working) paint();
+      await reload(true);
+    }
     working = "";
-    await reload();
     problem = "";
   } catch (err) {
     if (mine !== run) return;
@@ -241,7 +263,7 @@ export function initStrain(panel: HTMLElement) {
   });
   document.addEventListener("oops:player-changed", () => {
     run++;
-    [loads, limits, loaded, working, problem] = [new Map(), null, false, "", ""];
+    [fixed, limits, loaded, working, problem] = [new Map(), null, false, "", ""];
     if (!root.hidden) refresh();
   });
   document.addEventListener("oops:plays-updated", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STRAIN_WARNING, limitsFrom, playStrain, type Load } from "./data/strain";
+import { STRAIN, STRAIN_WARNING, fixStrain, limitsFrom, limitsOn, playStrain, type Dated, type Load } from "./data/strain";
 
 const flat = (seconds: number, tap: number, finger: number, aim: number): Load => ({ tap: Array(seconds).fill(tap), finger: Array(seconds).fill(finger), aim: Array(seconds).fill(aim) });
 const limits = { tap: 12, finger: 8, aim: 1000, plays: 20 };
@@ -48,5 +48,43 @@ describe("strain", () => {
     expect(limitsFrom(loads)).toEqual({ tap: 14, finger: 9, aim: 1500, plays: 2 });
     expect(limitsFrom([])).toBeNull();
     expect(limitsFrom([flat(10, 0, 0, 0)])).toBeNull();
+  });
+});
+
+describe("strain is kept on a fixed scale", () => {
+  const DAY = 86400;
+  // a player who got faster: slow plays in the first weeks, fast ones later
+  const plays: Dated[] = [];
+  const loads = new Map<string, Load>();
+  for (let d = 0; d < 80; d++) {
+    const hash = `p${d}`;
+    plays.push({ hash, date: d * DAY + 100, good: true });
+    loads.set(hash, flat(60, d < 40 ? 8 : 12, d < 40 ? 5 : 7, d < 40 ? 800 : 1200));
+  }
+  const dayOf = (date: number) => Math.floor(date / DAY) * DAY;
+  it("a play is counted against the limits of the 28 days before its own day", () => {
+    expect(limitsOn(30 * DAY, plays, loads)?.tap).toBe(8);
+    expect(limitsOn(79 * DAY, plays, loads)?.tap).toBe(12);
+    // a play of the same day is not part of its own limits
+    expect(limitsOn(40 * DAY, plays, loads)?.tap).toBe(8);
+  });
+  it("the start of a history takes its best guess from the nearest good plays", () => {
+    const first = limitsOn(0, plays, loads);
+    expect(first?.tap).toBe(8);
+    expect(first?.plays).toBe(STRAIN.min_plays);
+    expect(limitsOn(0, [], loads)).toBeNull();
+  });
+  it("raising your limits later does not shrink the strain it took to raise them", () => {
+    const fixed = new Map(fixStrain(plays, plays, loads, dayOf));
+    const early = fixed.get("p30")!; // at the limit of its time
+    expect(early.limits.tap).toBe(8);
+    expect(early.peak_tap).toBeCloseTo(1);
+    expect(early.tap).toBeGreaterThan(85);
+    // the same play counted against today's higher limits would look far easier: that is what is not done
+    expect(playStrain(loads.get("p30")!, limitsOn(79 * DAY, plays, loads)!).tap).toBeLessThan(early.tap / 2.5);
+    // the first fast play, counted against the slow weeks before it, is over the limit
+    expect(fixed.get("p40")!.peak_tap).toBeCloseTo(1.5);
+    // only the plays asked for are fixed
+    expect(fixStrain([plays[5]], plays, loads, dayOf).map(([h]) => h)).toEqual(["p5"]);
   });
 });

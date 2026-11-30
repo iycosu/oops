@@ -427,7 +427,29 @@ async fn strain_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<
 /// Strain: the stored demand of the player's plays of the last `days` days.
 #[tauri::command]
 async fn strain_data(app: tauri::AppHandle, user_id: i64, days: i64) -> Result<Value, String> {
-    oops_core_runner::strain_data(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 3650) * 86_400)
+    oops_core_runner::strain_data(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 36500) * 86_400)
+}
+
+/// Strain: the measured plays whose strain is not fixed yet.
+#[tauri::command]
+async fn strain_unscored(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    oops_core_runner::strain_unscored(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// Strain: fix the strain of these plays ([replay hash, strain]). A play that has one already keeps it.
+#[tauri::command]
+async fn strain_freeze(app: tauri::AppHandle, scores: Vec<(String, Value)>) -> Result<(), String> {
+    let conn = open_db(&app)?;
+    for (hash, scored) in &scores {
+        oops_db::save_strain_score(&conn, hash, &scored.to_string())?;
+    }
+    Ok(())
+}
+
+/// Strain: the fixed strain of the player's plays of the last `days` days.
+#[tauri::command]
+async fn strain_scores(app: tauri::AppHandle, user_id: i64, days: i64) -> Result<Value, String> {
+    oops_core_runner::strain_scores(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 36500) * 86_400)
 }
 
 /// Where the app keeps its data, so the screens can tell the player.
@@ -465,6 +487,9 @@ pub fn run() {
             strain_waiting,
             strain_step,
             strain_data,
+            strain_unscored,
+            strain_freeze,
+            strain_scores,
             pp_waiting,
             pp_step,
             plays_sync,
