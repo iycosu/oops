@@ -337,7 +337,7 @@ async function keepAllFiles(player: Player, waiting: number) {
 // ---- judging plays in the background ----------------------------------------
 
 /** The bar that asks before a lot of plays are judged, and shows progress. */
-function judgeBar(text: string, button?: { label: string; act: () => void }) {
+function judgeBar(text: string, button?: { label: string; act: () => void }, short?: string) {
   const bar = q("#sb-judge");
   bar.hidden = !text;
   bar.replaceChildren(el("span", {}, [text]));
@@ -345,6 +345,16 @@ function judgeBar(text: string, button?: { label: string; act: () => void }) {
     const b = el("button", { type: "button", class: "set-button", textContent: button.label });
     b.addEventListener("click", button.act);
     bar.append(b);
+  }
+  // the same, in a few words, in the top bar of every tab; it leaves when there is nothing to say
+  const top = document.querySelector<HTMLElement>("#top-judge");
+  if (!top) return;
+  top.hidden = !text;
+  top.replaceChildren(el("span", {}, [short ?? text]));
+  if (button) {
+    const b = el("button", { type: "button", textContent: button.label, title: short ?? text });
+    b.addEventListener("click", button.act);
+    top.append(b);
   }
 }
 
@@ -358,7 +368,7 @@ async function offerJudging(player: Player) {
   try {
     waiting = await judgeWaiting(player);
   } catch (err) {
-    judgeBar(`Plays can't be judged on this install: ${err}`);
+    judgeBar(`Plays can't be judged on this install: ${err}`, undefined, "Plays can't be judged on this install");
     startPp(player); // pp doesn't need the model
     return;
   }
@@ -370,8 +380,9 @@ async function offerJudging(player: Player) {
   startPp(player); // pp doesn't need the judging, so it goes ahead while the player decides
   const minutes = Math.max(1, Math.round((waiting * 0.2) / 60));
   judgeBar(
-    `${num(waiting)} plays haven't been judged and valued yet (UR, slider breaks, and each play's oO!ps value). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
-    { label: "Judge them now", act: () => judgeAll(player, waiting) },
+    `${num(waiting)} plays haven't been judged and valued yet (UR, slider breaks, and each play's oO!ps value). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"} on one processor core (Settings, Judging speed, uses more), runs at the lowest priority, and can be paused.`,
+    { label: "Start judging", act: () => judgeAll(player, waiting) },
+    `${num(waiting)} plays waiting to be judged`,
   );
 }
 
@@ -425,12 +436,12 @@ async function judgeAll(player: Player, waiting: number) {
   const pause = () => {
     judgeRun++;
     judging = false;
-    judgeBar(`Paused with ${num(remaining)} plays still to judge.`, { label: "Carry on", act: () => judgeAll(player, remaining) });
+    judgeBar(`Paused with ${num(remaining)} plays still to judge.`, { label: "Carry on", act: () => judgeAll(player, remaining) }, `Judging paused: ${num(remaining)} waiting`);
     startPp(player);
   };
   try {
     while (remaining > 0 && run === judgeRun) {
-      if (total > JUDGE_WITHOUT_ASKING) judgeBar(`Judging your plays: ${num(total - remaining)} of ${num(total)}…`, { label: "Pause", act: pause });
+      if (total > JUDGE_WITHOUT_ASKING) judgeBar(`Judging your plays: ${num(total - remaining)} of ${num(total)}…`, { label: "Pause", act: pause }, `Judging ${num(total - remaining)} of ${num(total)}`);
       const step = await judgeStep(player, JUDGE_BATCH);
       if (step.done_now === 0 && step.remaining >= remaining) break; // nothing moved; don't spin
       sinceShown += step.done_now;
@@ -447,7 +458,7 @@ async function judgeAll(player: Player, waiting: number) {
   } catch (err) {
     if (run === judgeRun) {
       judging = false;
-      judgeBar(`Judging stopped: ${err}`, { label: "Try again", act: () => judgeAll(player, remaining) });
+      judgeBar(`Judging stopped: ${err}`, { label: "Try again", act: () => judgeAll(player, remaining) }, "Judging stopped");
       startPp(player);
     }
     return;
