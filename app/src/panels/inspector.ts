@@ -53,6 +53,7 @@ let missesOnly = true; // the mistakes list shows misses only, or every mistake
 let playing = false; // the play is running in the playfield
 let playT = 0; // where playback is, in the map's own ms
 let playSpeed = 1; // 1 is the speed the play was made at (DT and HT included)
+let resumeT: number | null = null; // where playback was paused; null once another note is picked
 let playFrame = 0; // the pending animation frame
 let playStamp = 0; // the clock at the last frame
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
@@ -815,10 +816,14 @@ function showPlayButton() {
 
 function startPlaying() {
   if (!data || !targets.length || playing) return;
-  // from just before the selected note appears; from the start again if the play had run out
-  const last = sel >= targets.length - 1;
-  if (last) sel = 0;
-  playT = targets[sel].t - preempt();
+  if (resumeT !== null && resumeT < playSpan()[1]) {
+    playT = resumeT; // carry on from exactly where it was paused
+  } else {
+    // from just before the selected note appears; from the start again if the play had run out
+    const last = sel >= targets.length - 1;
+    if (last) sel = 0;
+    playT = targets[sel].t - preempt();
+  }
   playing = true;
   playStamp = performance.now();
   showPlayButton();
@@ -828,6 +833,7 @@ function startPlaying() {
 function stopPlaying() {
   if (!playing) return;
   playing = false;
+  resumeT = playT;
   cancelAnimationFrame(playFrame);
   showPlayButton();
   if (data && targets.length && !root.hidden) drawAll(); // back to the still view of the note it stopped on
@@ -909,9 +915,13 @@ function drawKeys() {
   // scores 300, green 100, orange 50. A red line ends the range on each side:
   // a press beyond it is a miss.
   const H = rows.length * rh;
+  // Still: the bands sit on the selected note (where a press scores what).
+  // Playing: they sit on the playback line (what a press right now would
+  // score on a note inside each band), so they glide instead of jumping.
+  const mid = head ?? o.t;
   const band = (from: number, to: number, colour: string) => {
     g.fillStyle = css(colour);
-    g.fillRect(X(o.t + from), 0, X(o.t + to) - X(o.t + from), H);
+    g.fillRect(X(mid + from), 0, X(mid + to) - X(mid + from), H);
   };
   g.globalAlpha = 0.3;
   band(-w300, w300, "--hit-300");
@@ -921,8 +931,8 @@ function drawKeys() {
   band(w100, w50, "--hit-50");
   g.globalAlpha = 1;
   g.fillStyle = css("--band-red");
-  g.fillRect(X(o.t - w50) - 2, 0, 2, H);
-  g.fillRect(X(o.t + w50), 0, 2, H);
+  g.fillRect(X(mid - w50) - 2, 0, 2, H);
+  g.fillRect(X(mid + w50), 0, 2, H);
   g.save();
   g.beginPath();
   g.rect(lw, 0, W - lw - 4, H);
@@ -1149,6 +1159,7 @@ function drawAll() {
 
 function select(i: number) {
   sel = Math.max(0, Math.min(targets.length - 1, i));
+  resumeT = null; // a note was picked: Play starts from that note, not from where it was paused
   if (playing) playT = targets[sel].t - preempt(); // playback carries on from the note that was picked
   followSelection();
   drawAll();
@@ -1310,7 +1321,7 @@ function playView(): Node[] {
           ]),
           el("canvas", { id: "pi-keys" }),
           el("p", { class: "hint" }, [
-            "Keys held around the selected note, in real milliseconds from it. Each note's exact time is a thin line down through the key rows; the short bar at the top of a key row runs from that line to the press that was judged for the note, so its length is how early or late the press was. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss. The bands follow the map's OD, and DT or HT. + zooms in (or Shift and the mouse wheel).",
+            "Keys held around the selected note, in real milliseconds from it. Each note's exact time is a thin line down through the key rows; the short bar at the top of a key row runs from that line to the press that was judged for the note, so its length is how early or late the press was. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss. The bands follow the map's OD, and DT or HT. During playback they sit on the moving line instead: a note inside the blue band would score 300 if pressed at that moment. + zooms in (or Shift and the mouse wheel).",
           ]),
         ]),
         el("div", { class: "pi-side" }, [
@@ -1698,6 +1709,7 @@ export async function inspect(p: Play, keepView = false) {
     mistakes = targets.map((o, i) => (isMistake(noteOf.get(o.i)) ? i : -1)).filter((i) => i >= 0);
     sel = mistakes[0] ?? 0;
     [tlZoom, tlStart, keyZoom] = [1, 0, 1]; // a newly opened play starts unzoomed
+    resumeT = null;
     showPlayButton();
     build();
   } catch (err) {
