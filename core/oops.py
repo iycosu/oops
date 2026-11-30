@@ -10,11 +10,11 @@ state between calls, no player.
 Every output carries the model (release['model']), the code's version (core_version) and a format version. Cache under (model, core_version, key): a change of either
 makes stored entries stale, and score_play refuses an entry of another model or code version.
 No call raises on a bad file: a map or play that cannot be scored comes back with scored / judged False and a reason. Reason codes: see FIELDS.md."""
-import json, os, re
+import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.3'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.5'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share']   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -33,6 +33,17 @@ def _columns(rows):
     fields = list(dict.fromkeys(k for r in rows for k in r)); return {k: [_f(r.get(k)) for r in rows] for k in fields}
 def _records(cols):
     keys = list(cols); n = len(cols[keys[0]]) if keys else 0; return [{k: cols[k][i] for k in keys} for i in range(n)]
+def map_key(osu_bytes, mods='NM', mod_settings=''):
+    """The cache key of a map under mods, without scoring anything (a few thousandths of a second): [sha256 of the .osu bytes, key mods, key settings].
+    mods as for score_map: text, or lazer's own list. Raises ValueError('bad_mods ...') for mods in another form."""
+    return list(mapnotes.map_key(osu_bytes, mods, mod_settings))
+def replay_key(osr_bytes, osu_bytes):
+    """The same key for the map a replay was played on, read from the replay's own mods, without judging the play. None when the replay cannot be read."""
+    try: r = judge.read_osr(osr_bytes); md = judge._mods(r['extra'], r['mods'])
+    except Exception: return None
+    mods = ''.join(md) or 'NM'; ms = ' '.join(a + '(' + ','.join('%s=%s' % kv for kv in st.items()) + ')' for a, st in md.items() if st)
+    try: return [hashlib.sha256(osu_bytes).hexdigest(), judge.canon_mods(mods), judge.canon_settings(mods, ms)]
+    except ValueError: return None
 def score_map(osu_bytes, mods='NM', mod_settings='', release=None, notes='scoring'):
     """One beatmap under one mod combination. The slow call; its result depends on the map file, the mods and the release only, so it is computed once and kept.
     mods: text ('HDDT', with mod_settings 'DT(speed_change=1.3)') or lazer's own list form (see mapnotes.mods_text).
@@ -73,13 +84,15 @@ def _arrays(entry, B, REL):
     rd = dict(note_idx=idx, od=np.array([r['od_eff'] for r in N], np.float32), r10=np.array([r['knee_r10'] for r in N], float), claim_miss=np.array([[r['claim_miss_' + _bid(B, b)] for b in SKB] for r in N], float), claim_timing=np.array([[r['claim_timing_' + _bid(B, b)] for b in SKB] for r in N], float))
     sld = dict(note_idx=[r['note_idx'] for r in sl], tail_eta=np.array([r['tail_reading'] for r in sl], float), tick_eta=np.array([r['tick_reading'] for r in sl], float), ticks=np.array([r['ticks_and_repeats'] for r in sl], float))
     sk = dict(notes=[dict(note_idx=r['note_idx'], st_member=r['st_member'], split_share=r['split_share']) for r in N]); names = {b['id']: b['name'] for b in B['boards']}; return rd, sld, sk, dict(boards={names[k]: np.array(v, float) for k, v in entry['expected'].items()})
-def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True):
+def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True, keep_map_entry=False):
     """One play. Judges it, and values it on every board against the map entry (made here if none is passed; pass the cached one to keep this call fast).
     reasons: a list; empty = nothing in the two files stands against the play. Reasons that depend on facts outside the files are added by levels()."""
     REL, B = release['rulers'], release['boards']; J = judge.judge_play(osr_bytes, osu_bytes, release['mods']); h = J['header']; res = _stamp(release, header=h, boards={}, notes={})
     if not h['judged']: return res
     key = [h['map_sha256'], h['key_mods'], h['key_settings']]; res['map_key'] = key
-    if map_entry is None: map_entry = score_map(osu_bytes, h['key_mods'], h['key_settings'], release)
+    if map_entry is None:
+        map_entry = score_map(osu_bytes, h['key_mods'], h['key_settings'], release)
+        if keep_map_entry: res['map_entry'] = map_entry   # the entry this call had to make, handed back so the caller can store it
     if list(map_entry.get('key') or []) != key or map_entry.get('model') != release['model'] or map_entry.get('core_version') != CORE_VERSION: raise ValueError('the map entry is for another map, mod combination, model release or code version')
     if not map_entry.get('scored'): h['reasons'] += [r for r in map_entry.get('reasons', ['no_notes']) if r not in h['reasons']]; return res
     rd, sl, sk, table = _arrays(map_entry, B, REL); V = playmod.play_values(J, sk, rd, sl, table, REL, B); complete = V['complete']
@@ -111,15 +124,19 @@ def levels(plays, tables, release, facts=None, as_of=None):
     """The display level per board (decided by iyc 2026-11-29: Elo-like; also the level the trainer uses), worked out anew from the whole list every time it is called.
     plays: stored score_play results (header, map_key, boards; the notes are not needed), in any order, repeats allowed (a replay counts once).
     tables: {(map sha256, mods, settings): the map entry's 'expected'} for those plays; a play whose table is missing is left out with the reason 'no_table'.
-    facts: optional {replay_sha256: {'map_status': 'ranked' | 'loved' | ..., 'signed_in': True | False}} as the app knows them NOW; what counts is release data.
+    facts: optional {replay_sha256: {'map_status': 'ranked' | 'loved' | ... or lazer's own number (1 = ranked ...), 'signed_in': True | False}} as the app knows them NOW;
+    which statuses count is release data. When facts are passed, a play whose map status is None or missing gets the reason 'map_status_unknown' and does not
+    count until it is known (iyc). With facts=None no status reason is added at all (for checks; the app always passes facts).
     as_of: a time (unix seconds); only plays up to it are used. Returns per board: the level after every counted play, the level now, how many plays count, enough or not."""
     B = release['boards']; DL = B['display_level']; Q = DL['speed_q']; DOWN = DL['down']; P0 = DL['start_unsureness_P0']; g = B['level_grid']; G = np.arange(g['low'], g['high'] + 0.01, g['step']); PTS = B['points']['per_level']; REF = B['points']['reference_level']; EF = B['evidence_fraction']
     okst = set(B.get('counting_map_statuses', ['ranked', 'approved'])); need = B.get('display_level_min_plays', 20); ps = sorted((p for p in plays if p.get('boards') and (as_of is None or p['header']['played_at_unix'] <= as_of)), key=lambda p: (p['header']['played_at_unix'], p['header']['replay_sha256'])); out = {}; why = {}; seen = set()
     ps = [p for p in ps if not (p['header']['replay_sha256'] in seen or seen.add(p['header']['replay_sha256']))]   # the same replay passed twice counts once; equal play times are ordered by hash, so the order passed in never matters
     for p in ps:
         r = list(p['header']['reasons']); f = (facts or {}).get(p['header']['replay_sha256'])
+        if facts is not None and (f is None or f.get('map_status') is None): r.append('map_status_unknown')   # iyc 2026-11-29: a play does not count until its map's status is known
         if f is not None:
-            if f.get('map_status') is not None and f['map_status'] not in okst: r.append('map_status')
+            st = f.get('map_status'); st = B.get('map_status_names', {}).get(str(st), st) if isinstance(st, int) and not isinstance(st, bool) else st   # lazer's own number or the word
+            if st is not None and st not in okst: r.append('map_status')
             if f.get('signed_in') is False: r.append('signed_out')
         if tuple(p['map_key']) not in tables: r.append('no_table')   # the caller did not pass this play's map table: left out, and said so
         why[p['header']['replay_sha256']] = r

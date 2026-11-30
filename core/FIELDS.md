@@ -1,6 +1,6 @@
 # oO!ps core: every field the three calls return
 
-Model `fit v13`, core version `1.0.3`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
+Model `fit v13`, core version `1.0.5`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
 
 Units used below
 - **points**: the scale shown to players. points = 144.27 x (level - (-4.1414)). About 144 points per model level.
@@ -33,9 +33,15 @@ A play or map with any reason does not count. `reasons` is always a list.
 | `incomplete` | score_play | the play did not reach the end of the map; no board values |
 | `fun_mod` | score_play | a mod or setting the model does not read (`unmodelled_mods` names them) |
 | `too_short` | score_play | the map has fewer than 20 circles and sliders |
-| `map_status` | levels | the map's status passed in is not a counting one (ranked, approved) |
+| `map_status` | levels | the map's status passed in is not a counting one (ranked, approved). Pass the word or lazer's own number: -4 `edited_locally`, -3 `not_submitted`, -2 `graveyard`, -1 `wip`, 0 `pending`, 1 `ranked`, 2 `approved`, 3 `qualified`, 4 `loved`. |
+| `map_status_unknown` | levels | facts were passed and this play's map status is `None` or missing: the play does not count until the status is known **(iyc)**. It comes back by itself on the next call once the app passes a status |
 | `signed_out` | levels | the app says the play was made signed out |
 | `no_table` | levels | the play's map table was not passed to levels |
+
+## The key, without scoring
+- `map_key(osu_bytes, mods, mod_settings='')` gives the cache key of a map under mods (text or lazer's list) in a few thousandths of a second.
+- `replay_key(osr_bytes, osu_bytes)` gives the same key for the map a replay was played on, from the replay's own mods, without judging it; `None` when the replay cannot be read.
+- `score_play(..., keep_map_entry=True)` hands back, as `map_entry`, the entry it had to make when none was passed.
 
 ## score_map: the map entry
 | field | meaning |

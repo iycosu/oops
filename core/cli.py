@@ -111,10 +111,9 @@ def map_summary(entry):
 
 def map_entry(cache, osu_bytes, mods, settings=""):
     """A map's entry from the cache, or scored now and kept. Returns (entry, whether it was made now)."""
-    import mapnotes
     import oops
 
-    key = list(mapnotes.map_key(osu_bytes, mods, settings))
+    key = list(oops.map_key(osu_bytes, mods, settings))
     entry = load_entry(cache, key)
     if entry is not None:
         return entry, False
@@ -135,20 +134,13 @@ def score_many(items, cache):
         try:
             osr_bytes = Path(item["replay"]).read_bytes()
             osu_bytes = Path(item["map"]).read_bytes()
-            # the map's key needs the play's mods: first as lazer stored them, and if the replay turns out to say otherwise, as the replay says
+            # The map's key comes from the replay's own mods (the core's replay_key: no judging, a few
+            # thousandths of a second). A play whose map is in the cache never loads the map side at all.
             entry = None
-            try:
-                entry, new = map_entry(cache, osu_bytes, _mods_list(item.get("mods")))
-            except ValueError:
-                entry = None
-            try:
-                got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry if entry and entry.get("key") else None, notes=False)
-            except ValueError:
-                judged = oops.judge.judge_play(osr_bytes, osu_bytes, rel["mods"])["header"]
-                entry, new = map_entry(cache, osu_bytes, judged["key_mods"], judged["key_settings"])
-                got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry, notes=False)
-            if got.get("map_key") and (entry is None or list(entry.get("key") or []) != list(got["map_key"])):
-                entry, new = map_entry(cache, osu_bytes, got["map_key"][1], got["map_key"][2])
+            key = oops.replay_key(osr_bytes, osu_bytes)
+            if key is not None:
+                entry, _ = map_entry(cache, osu_bytes, key[1], key[2])
+            got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry if entry and entry.get("key") else None, notes=False)
             if entry is not None and entry.get("key"):
                 maps[json.dumps(entry["key"])] = map_summary(entry)
             results.append({"id": item["id"], "header": got["header"], "map_key": got.get("map_key"), "boards": got.get("boards") or {}})

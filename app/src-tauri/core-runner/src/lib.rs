@@ -316,26 +316,12 @@ pub fn judge_step(
     })
 }
 
-/// lazer's number for a map's online status, as the word the core's `levels` call takes.
-fn status_word(status: i64) -> &'static str {
-    match status {
-        -4 => "locally_modified",
-        -3 => "none",
-        -2 => "graveyard",
-        -1 => "wip",
-        0 => "pending",
-        1 => "ranked",
-        2 => "approved",
-        3 => "qualified",
-        4 => "loved",
-        _ => "unknown",
-    }
-}
-
 /// Work the player's levels out anew from every valued play, and store them.
 /// The two facts that decide whether a play counts but aren't in its files
 /// (the map's online status, signed in or not) are passed as the app knows
-/// them now. A map whose status lazer doesn't know is passed without one.
+/// them now. The status goes in as lazer's own number; a map whose status
+/// lazer doesn't know is passed without one, and the core then leaves the
+/// play out until the status is known (iyc, 2026-11-29).
 /// Returns the core's levels output.
 pub fn levels_update(
     core: &Core,
@@ -356,7 +342,7 @@ pub fn levels_update(
         plays.push(serde_json::json!({ "header": header, "map_key": scored["map_key"], "boards": scored["boards"] }));
         facts.insert(
             p.replay_hash.clone(),
-            serde_json::json!({ "map_status": p.map_status.map(status_word), "signed_in": p.signed_in }),
+            serde_json::json!({ "map_status": p.map_status, "signed_in": p.signed_in }),
         );
     }
     std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;

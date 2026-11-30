@@ -125,6 +125,7 @@ export const LEFT_OUT_REASONS: Record<string, string> = {
   too_few_hits: "too few notes hit",
   wrong_map: "the map was updated since the play",
   map_status: "map not ranked",
+  map_status_unknown: "map's status not known yet",
   signed_out: "played while signed out",
   no_table: "the map could not be scored",
   auto_mod: "Relax, Autopilot or Auto",

@@ -196,5 +196,16 @@
   },
   "note": "the highest counted play value among the fit's players on each board. A map level above it is the model's expectation with no play behind it: marked low confidence."
  },
- "value_floor_points": 0.0
+ "value_floor_points": 0.0,
+ "map_status_names": {
+  "-4": "edited_locally",
+  "-3": "not_submitted",
+  "-2": "graveyard",
+  "-1": "wip",
+  "0": "pending",
+  "1": "ranked",
+  "2": "approved",
+  "3": "qualified",
+  "4": "loved"
+ }
 }

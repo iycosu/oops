@@ -25,7 +25,7 @@ Goal: given one replay and its beatmap, return the play's value on each board an
 
 Every output of the core carries the model release, the code version and the output format. The app keeps results under those three plus numpy's major version (outputs differ in the last digits between numpy 1 and 2); when any of them changes, plays are done again.
 
-- A scored map (about 250 KB as JSON) is kept by `cli.py` as one compressed file per map and mod combination in the app's data folder (`model-cache/`), about 70 KB each. The map's key is always the core's own (`mapnotes.map_key`), never built by the app.
+- A scored map (about 250 KB as JSON) is kept by `cli.py` as one compressed file per map and mod combination in the app's data folder (`model-cache/`), about 70 KB each. The map's key is always the core's own (`oops.replay_key` / `oops.map_key`), never built by the app.
 - A play's header and board values are kept in the app's database. Its per-note record is made again when the play is opened (about a twentieth of a second).
 - Levels are worked out anew from all stored plays whenever a play is added.
 
@@ -35,7 +35,7 @@ The release comes with three reference plays and the exact outputs the three cal
 
 ## Where the model's core comes from
 
-The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.3, fit v13, copied 2026-11-29). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
+The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.5, fit v13, copied 2026-11-29). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
 
 ## Where `lazerpp/` comes from
 

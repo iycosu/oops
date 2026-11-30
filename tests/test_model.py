@@ -90,12 +90,16 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert [r.get("boards") for r in again["results"]] == [r.get("boards") for r in out["results"]]
     assert len(list(cache.rglob("*.json.gz"))) == len(files)
     # levels from the stored plays; a play on a map that isn't ranked is left out, with the reason
-    facts = {good[0]["id"]: {"map_status": "loved", "signed_in": True}}
+    # the status goes in as lazer's own number (1 ranked, 4 loved); a play with no known status waits
+    facts = {r["id"]: {"map_status": 1, "signed_in": True} for r in good}
+    facts[good[0]["id"]]["map_status"] = 4
+    facts[good[1]["id"]]["map_status"] = None
     (tmp_path / "plays.json").write_text(json.dumps({"plays": good, "facts": facts, "as_of": None}), encoding="utf-8")
     code, lv = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache))
     assert code == 0 and lv["ok"]
     assert [b["id"] for b in lv["board_list"]][0] == "general" and len(lv["board_list"]) == 9
     assert "map_status" in lv["reasons"][good[0]["id"]]
+    assert "map_status_unknown" in lv["reasons"][good[1]["id"]]
     general = lv["boards"]["general"]
     assert general["plays_counted"] >= 1 and general["level"] > 100
     assert len(general["series"]) == general["plays_counted"]
