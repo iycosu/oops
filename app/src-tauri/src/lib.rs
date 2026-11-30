@@ -323,6 +323,7 @@ async fn trainer_data(app: tauri::AppHandle, user_id: i64, recent_days: i64) -> 
     let conn = open_db(&app)?;
     let mut data = oops_core_runner::trainer_data(&scoring_core(&app)?, &conn)?;
     data["recent"] = serde_json::json!(oops_db::suggested_since(&conn, user_id, now() - recent_days.clamp(0, 365) * 86_400)?);
+    data["top_pp"] = oops_core_runner::top_pp_maps(&scoring_core(&app)?, &conn, user_id, 400)?;
     Ok(data)
 }
 

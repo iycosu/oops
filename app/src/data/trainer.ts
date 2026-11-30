@@ -40,6 +40,8 @@ export interface TrainerData {
   candidates: Candidate[];
   /** maps suggested in the last days */
   recent: string[];
+  /** the player's highest pp plays with their maps' levels, best first */
+  top_pp: PpSource[];
 }
 
 export interface Progress {
@@ -152,17 +154,68 @@ export function ppGain(best: Map<string, number>, mapHash: string, pp: number): 
   return ppTotal([...after.values()]) - ppTotal([...best.values()]);
 }
 
+/** One of the maps the player's pp comes from: a top pp play and its map's level on each board under the play's mods. */
+export interface PpSource {
+  replay_hash: string;
+  pp: number;
+  map_hash: string;
+  levels: Record<string, number>;
+}
+
+/** The player's highest pp plays, one per map, at most `count` of them. */
+export function ppProfile(top: PpSource[], count: number): PpSource[] {
+  const seen = new Set<string>();
+  const out: PpSource[] = [];
+  for (const s of [...top].sort((a, b) => b.pp - a.pp)) {
+    if (seen.has(s.map_hash)) continue;
+    seen.add(s.map_hash);
+    out.push(s);
+    if (out.length >= count) break;
+  }
+  return out;
+}
+
 /**
- * The maps worth working pp out for: under an allowed mod, counting on
- * General, and no further above the player's General level than the top of
- * the zone. The hardest of them first, at most `limit`.
+ * The top pp map a candidate is most like, or null when it is like none: a
+ * candidate is like a map when on every skill it asks no more than that map
+ * did, plus `stretch` points. A skill the candidate doesn't count on asks
+ * nothing. General is left out: it holds difficulty the skills don't explain.
+ * Of the maps it is like, the one it sits closest under is returned.
  */
-export function ppPool(candidates: Candidate[], general: number, ask: { mods: string[]; target: number; lighter: boolean }, limit: number): Candidate[] {
-  const top = general + zone(ask)[1];
-  return candidates
-    .filter((c) => ask.mods.includes(c.mods) && typeof c.levels.general === "number" && c.levels.general <= top && !c.not_counting.includes("general") && !c.low_confidence.includes("general"))
-    .sort((a, b) => b.levels.general - a.levels.general)
-    .slice(0, limit);
+export function mostLike(c: Candidate, profile: PpSource[], skills: string[], stretch: number): PpSource | null {
+  let best: PpSource | null = null;
+  let bestRoom = Infinity;
+  for (const s of profile) {
+    let room = 0;
+    let fits = true;
+    for (const b of skills) {
+      const asks = c.not_counting.includes(b) ? 0 : (c.levels[b] ?? 0);
+      const shown = s.levels[b] ?? 0;
+      if (asks > shown + stretch) {
+        fits = false;
+        break;
+      }
+      room += Math.max(0, shown - asks);
+    }
+    if (fits && room < bestRoom) [best, bestRoom] = [s, room];
+  }
+  return best;
+}
+
+/**
+ * The maps worth working pp out for: under an allowed mod, and like one of
+ * the maps the player's pp already comes from. The hardest of them (the
+ * skills added up) first, at most `limit`.
+ */
+export function ppPool(candidates: Candidate[], profile: PpSource[], skills: string[], ask: { mods: string[]; stretch: number }, limit: number): { candidate: Candidate; like: PpSource }[] {
+  const total = (c: Candidate) => skills.reduce((sum, b) => sum + (c.not_counting.includes(b) ? 0 : (c.levels[b] ?? 0)), 0);
+  const out: { candidate: Candidate; like: PpSource }[] = [];
+  for (const c of candidates) {
+    if (!ask.mods.includes(c.mods)) continue;
+    const like = mostLike(c, profile, skills, ask.stretch);
+    if (like) out.push({ candidate: c, like });
+  }
+  return out.sort((a, b) => total(b.candidate) - total(a.candidate)).slice(0, limit);
 }
 
 export interface PpPick {
@@ -175,29 +228,39 @@ export interface PpPick {
   gain: number;
   /** the player's best pp on the map now, if any */
   held: number | null;
+  /** the top pp play whose map this one is most like */
+  like: PpSource;
 }
 
-/** The pool ranked by what each map would add to the total; one entry per map (its best mod choice). */
-export function rankByGain(pool: { candidate: Candidate; pp: number | null; stars: number | null }[], best: Map<string, number>): PpPick[] {
+/**
+ * The pool as suggestions, one entry per map (its mod choice nearest the
+ * player's top play). Only maps whose pp sits around the player's top pp
+ * play are kept (between `low` and `high` times it), and only if they would
+ * add to the total; the nearest to the top play comes first. Players rarely
+ * jump far past their top play, so the biggest number is not what is looked for.
+ */
+export function rankAroundTop(pool: { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null }[], best: Map<string, number>, low = TRAINER.pp_around_top_low, high = TRAINER.pp_around_top_high): PpPick[] {
+  const top = Math.max(0, ...best.values());
+  const away = (pp: number) => Math.abs(pp - top);
   const perMap = new Map<string, PpPick>();
   for (const x of pool) {
-    if (typeof x.pp !== "number") continue;
+    if (typeof x.pp !== "number" || x.pp < top * low || x.pp > top * high) continue;
     const gain = ppGain(best, x.candidate.map_hash, x.pp);
     const was = perMap.get(x.candidate.map_hash);
-    if (gain > 0 && (!was || gain > was.gain)) perMap.set(x.candidate.map_hash, { candidate: x.candidate, pp: x.pp, stars: x.stars, gain, held: best.get(x.candidate.map_hash) ?? null });
+    if (gain > 0 && (!was || away(x.pp) < away(was.pp))) perMap.set(x.candidate.map_hash, { candidate: x.candidate, pp: x.pp, stars: x.stars, gain, held: best.get(x.candidate.map_hash) ?? null, like: x.like });
   }
-  return [...perMap.values()].sort((a, b) => b.gain - a.gain);
+  return [...perMap.values()].sort((a, b) => away(a.pp) - away(b.pp));
 }
 
-/** pp of a full combo at `accuracy` on each candidate, by osu!'s formula. */
-export async function mapsPp(list: Candidate[], accuracy: number): Promise<{ candidate: Candidate; pp: number | null; stars: number | null }[]> {
-  if (!list.length) return [];
-  if (!isTauri()) return list.map((c) => ({ candidate: c, pp: Math.round((c.levels.general / 6) ** 1.25) / 1, stars: c.levels.general / 110 }));
-  const got = (await invoke("trainer_pp", { picks: list.map((c) => [c.map_hash, c.mods]), accuracy })) as { id: [string, string]; pp: number | null; stars?: number }[];
+/** pp of a full combo at `accuracy` on each map of the pool, by osu!'s formula. */
+export async function mapsPp(pool: { candidate: Candidate; like: PpSource }[], accuracy: number): Promise<{ candidate: Candidate; like: PpSource; pp: number | null; stars: number | null }[]> {
+  if (!pool.length) return [];
+  if (!isTauri()) return pool.map((x) => ({ ...x, pp: Math.round((x.candidate.levels.general / 6) ** 1.25), stars: x.candidate.levels.general / 110 }));
+  const got = (await invoke("trainer_pp", { picks: pool.map((x) => [x.candidate.map_hash, x.candidate.mods]), accuracy })) as { id: [string, string]; pp: number | null; stars?: number }[];
   const by = new Map((got ?? []).filter((r) => Array.isArray(r.id)).map((r) => [`${r.id[0]}:${r.id[1]}`, r]));
-  return list.map((c) => {
-    const r = by.get(`${c.map_hash}:${c.mods}`);
-    return { candidate: c, pp: r?.pp ?? null, stars: r?.stars ?? null };
+  return pool.map((x) => {
+    const r = by.get(`${x.candidate.map_hash}:${x.candidate.mods}`);
+    return { ...x, pp: r?.pp ?? null, stars: r?.stars ?? null };
   });
 }
 
@@ -222,10 +285,12 @@ export async function loadTrainerData(player: Player): Promise<TrainerData> {
     library: LibraryMap[];
     maps: [string, string, Record<string, number>, string[], string[]][];
     recent: string[];
+    top_pp?: [string, number, string, Record<string, number>][];
   };
   return {
     library: got.library,
     recent: got.recent,
+    top_pp: (got.top_pp ?? []).map(([replay_hash, pp, map_hash, levels]) => ({ replay_hash, pp, map_hash, levels: levels ?? {} })),
     candidates: got.maps.map(([map_hash, mods, levels, not_counting, low_confidence]) => ({ map_hash, mods, levels: levels ?? {}, not_counting: not_counting ?? [], low_confidence: low_confidence ?? [] })),
   };
 }
@@ -271,5 +336,7 @@ function demoData(): TrainerData {
       candidates.push({ map_hash, mods, levels, not_counting: i % 5 === 0 ? ["streams"] : [], low_confidence: [] });
     });
   }
-  return { library, candidates, recent: [] };
+  // the example player's pp comes from maps 40 to 64 of the example library, played without mods
+  const top_pp: PpSource[] = candidates.filter((c) => c.mods === "" && Number(c.map_hash.slice(3)) >= 40 && Number(c.map_hash.slice(3)) < 65).map((c, i) => ({ replay_hash: `demo${i}`, pp: 150 + i * 4, map_hash: c.map_hash, levels: c.levels }));
+  return { library, candidates, recent: [], top_pp };
 }

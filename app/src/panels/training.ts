@@ -4,7 +4,7 @@ import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } fr
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { loadLevels, type Levels } from "../data/plays";
-import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppTotal, rankByGain, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
+import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -62,11 +62,13 @@ let ppList: PpPick[] = []; // the pp trainer's maps, best first
 let ppAt = 0; // how many of them were skipped past
 let ppAccuracy = 0;
 let ppNote = "";
+let stretch = TRAINER.pp_stretch_points; // the pp trainer: how much more than a top pp map a map may ask on any skill
 const SAVED = "oops.trainer";
 try {
   const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number; target?: number; view?: string };
   if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500) target = v.target;
   if (v.view === "pp") view = "pp";
+  if (typeof (v as { stretch?: number }).stretch === "number") stretch = Math.max(-300, Math.min(600, (v as { stretch: number }).stretch));
   if (v.mode === "weak" || v.mode === "balanced" || v.mode === "chosen") mode = v.mode;
   if (Array.isArray(v.chosen)) chosen = v.chosen;
   if (Array.isArray(v.mods) && v.mods.some((m) => TRAINER.mods.includes(m))) mods = v.mods.filter((m) => TRAINER.mods.includes(m));
@@ -76,7 +78,7 @@ try {
 }
 const remember = () => {
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, view }));
+    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, view, stretch }));
   } catch {
     // it holds while the app is open
   }
@@ -223,23 +225,43 @@ function usualAccuracy(): number {
 
 async function findPp() {
   if (!levels || !data || busy) return;
-  const general = myLevels().general;
   [ppList, ppAt, ppNote] = [[], 0, ""];
-  if (typeof general !== "number") return (ppNote = "You have no General level yet, so there is no telling which maps are within reach."), paint();
-  const pool = ppPool(data.candidates, general, ask(), TRAINER.pp_pool);
-  if (!pool.length) return (ppNote = "No rated map of your library is within reach under the mods you allow."), paint();
+  const profile = ppProfile(data.top_pp, TRAINER.pp_profile_maps);
+  if (!profile.length) return (ppNote = "None of your plays has both pp and a value from the model yet (let judging finish on the Plays tab), so there is nothing to compare maps with."), paint();
+  const skills = levels.board_list.map((b) => b.id).filter((b) => b !== "general");
+  const pool = ppPool(data.candidates, profile, skills, { mods, stretch }, TRAINER.pp_pool);
+  if (!pool.length) return (ppNote = "No rated map of your library is like the maps your pp comes from, under the mods you allow. Raise the stretch, or allow more mods."), paint();
   busy = true;
   paint();
   try {
     ppAccuracy = usualAccuracy();
     const hidden = new Set(hiddenNow());
-    ppList = rankByGain(await mapsPp(pool.filter((c) => !hidden.has(c.map_hash)), ppAccuracy), bestPp());
-    if (!ppList.length) ppNote = "None of the maps within reach would add pp to what you already hold.";
+    ppList = rankAroundTop(await mapsPp(pool.filter((x) => !hidden.has(x.candidate.map_hash)), ppAccuracy), bestPp());
+    if (!ppList.length) ppNote = "None of the maps like your top pp maps is worth about as much as your top play and would add pp. Raise the stretch, or allow more mods.";
   } catch (err) {
     ppNote = `pp could not be worked out: ${err}`;
   }
   busy = false;
   paint();
+}
+
+/** The top pp play a suggested map is most like, by name. */
+function likeName(p: PpPick): string {
+  const play = allPlays().find((x) => x.replay_hash === p.like.replay_hash);
+  return `${play?.title ?? "a map no longer listed"}${play?.difficulty_name ? ` [${play.difficulty_name}]` : ""} (${Math.round(p.like.pp)} pp)`;
+}
+
+/** The pp trainer's own setting: how much more than a top pp map a suggested map may ask on any skill. */
+function stretchBox(): HTMLElement {
+  const input = el("input", { type: "number", class: "tr-target", value: String(stretch), step: "10", min: "-300", max: "600" });
+  input.setAttribute("aria-label", "Stretch in points");
+  input.addEventListener("change", () => {
+    const v = Number(input.value);
+    if (Number.isFinite(v)) stretch = Math.max(-300, Math.min(600, Math.round(v)));
+    remember();
+    paint();
+  });
+  return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, ["points. A map is suggested when, on every skill, it asks no more than one of your top pp maps did plus this much. 0 keeps to what you have already done; raise it for harder maps."])]);
 }
 
 function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLElement {
@@ -255,8 +277,9 @@ function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLEle
   const rows: [string, string][] = [
     [`Full combo at ${(ppAccuracy * 100).toFixed(1)}%`, `${Math.round(p.pp)} pp`],
     ["Your best on this map", p.held ? `${Math.round(p.held)} pp` : "not played"],
+    ["Your top play", `${Math.round(Math.max(0, ...bestPp().values()))} pp`],
     ["Adds to your total", `+${p.gain.toFixed(1)} pp`],
-    ["Map's General level against yours", `${pts(p.candidate.levels.general)} / ${pts(myLevels().general)}`],
+    ["Most like your play of", likeName(p)],
   ];
   return el("section", { class: "tr-card" }, [
     el("div", { class: "tr-head" }, [el("span", { class: "tr-n" }, [String(i + 1)]), el("div", { class: "tr-name" }, [title, el("span", { class: "tr-facts" }, [facts])]), el("span", { class: "tr-mods" }, [modName(p.candidate.mods)]), again]),
@@ -364,23 +387,23 @@ function paint() {
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Looks for the maps in your library that would add the most pp, ${TRAINER.pp_shown} at a time. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula; whether a map is within reach is judged by its General level against yours. `,
+          `Looks for the maps in your library that would add the most pp, ${TRAINER.pp_shown} at a time. It takes the maps of your ${TRAINER.pp_profile_maps} highest pp plays and looks for maps like them: ones that ask no more on any skill (Aim, Speed, Streams and so on, as the model rates the map) than one of those maps did. General level is not used. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula. Of those maps it shows the ones worth about as much as your top play (${Math.round(TRAINER.pp_around_top_low * 100)}% to ${Math.round(TRAINER.pp_around_top_high * 100)}% of it), nearest first: a play close to your best is far likelier than a big jump past it. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),
-        el("h2", {}, ["How hard"]),
-        targetBox(),
+        el("h2", {}, ["Stretch"]),
+        stretchBox(),
         el("h2", {}, ["Mods allowed"]),
         modChips(),
         find,
       ]),
     );
-    if (busy) children.push(el("p", { class: "hint" }, ["Working pp out for the maps within reach…"]));
+    if (busy) children.push(el("p", { class: "hint" }, ["Working pp out for the maps like your top pp maps…"]));
     if (ppNote) children.push(el("p", { class: "cs-warn" }, [ppNote]));
     if (ppList.length) {
       const library = new Map(data.library.map((m) => [m.map_hash, m]));
       children.push(el("div", { class: "tr-set" }, ppList.slice(ppAt, ppAt + TRAINER.pp_shown).map((p, i) => ppCard(p, i, library))));
-      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} within reach would add pp.`]));
+      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} like your top pp maps are worth about as much as your top play.`]));
     }
     children.push(skipNote());
     return root.replaceChildren(...children);

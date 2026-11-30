@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRAINER, buildSet, focusBoards, pickFor, ppGain, ppPool, ppTotal, rankByGain, zone, type Ask, type Candidate } from "./data/trainer";
+import { TRAINER, buildSet, focusBoards, pickFor, mostLike, ppGain, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type Candidate, type PpSource } from "./data/trainer";
 
 const boards = ["general", "aim", "aim_control", "speed", "streams", "spaced_streams", "finger_control", "reading", "slider_tech"];
 const levels: Record<string, number | null> = { general: 600, aim: 500, aim_control: 520, speed: 540, streams: 700, spaced_streams: 710, finger_control: 720, reading: 730, slider_tech: 740 };
@@ -72,16 +72,37 @@ describe("the pp trainer", () => {
     expect(ppGain(best, "b", 150)).toBeCloseTo(50 * 0.95);
     expect(ppGain(best, "c", 300)).toBeCloseTo(300 + 190 + 90.25 - 295);
   });
-  it("looks only at maps within reach on General, under allowed mods, hardest first", () => {
-    const top = 600 + zone(ask())[1];
-    const list = [cand("reach", "", top - 10), cand("easy", "", 400), cand("beyond", "", top + 10), cand("dt", "DT", top - 20), cand("nocount", "", top - 5, { not_counting: ["general"] })];
-    expect(ppPool(list, 600, ask(), 10).map((c) => c.map_hash)).toEqual(["reach", "easy"]);
-    expect(ppPool(list, 600, ask({ mods: ["", "DT"] }), 2).map((c) => c.map_hash)).toEqual(["reach", "dt"]);
+  const skills = boards.filter((b) => b !== "general");
+  const src = (hash: string, pp: number, levels: Record<string, number>): PpSource => ({ replay_hash: `r-${hash}`, pp, map_hash: hash, levels: { ...Object.fromEntries(boards.map((b) => [b, 300])), ...levels } });
+  it("the profile is the highest pp plays, one per map", () => {
+    const got = ppProfile([src("a", 100, {}), src("b", 300, {}), src("a", 250, {}), src("c", 50, {})], 2);
+    expect(got.map((s) => [s.map_hash, s.pp])).toEqual([["b", 300], ["a", 250]]);
   });
-  it("ranks by what each map would add, one entry per map", () => {
-    const best = new Map([["held", 250]]);
-    const got = rankByGain([{ candidate: cand("held", "", 700), pp: 240, stars: 6 }, { candidate: cand("new", "", 700), pp: 200, stars: 6 }, { candidate: cand("new", "HD", 710), pp: 220, stars: 6.3 }, { candidate: cand("bad", "", 700), pp: null, stars: null }], best);
-    expect(got.map((p) => [p.candidate.map_hash, p.candidate.mods])).toEqual([["new", "HD"]]);
-    expect(got[0].gain).toBeCloseTo(220 * 0.95);
+  it("a map is like a top pp map when no skill asks more than that map did, plus the stretch; General is not looked at", () => {
+    const jumps = src("jumps", 300, { aim: 800, aim_control: 700 });
+    const streams = src("streams", 280, { streams: 800, speed: 750 });
+    const like = (levels: Record<string, number>, more: Partial<Candidate> = {}) => mostLike({ ...cand("x", "", 300), levels: { ...cand("x", "", 300).levels, ...levels }, ...more }, [jumps, streams], skills, 30)?.map_hash ?? null;
+    expect(like({ aim: 790, aim_control: 650 })).toBe("jumps");
+    expect(like({ streams: 820, speed: 700 })).toBe("streams"); // 20 over, inside the stretch
+    expect(like({ streams: 840 })).toBeNull(); // 40 over
+    expect(like({ aim: 790, streams: 790 })).toBeNull(); // each within a top map, but no one top map has both
+    expect(like({ aim: 790, general: 2000 })).toBe("jumps");
+    expect(like({ aim: 790, reading: 900 }, { not_counting: ["reading"] })).toBe("jumps"); // a skill it doesn't count on asks nothing
+  });
+  it("the pool: allowed mods only, the hardest like-maps first", () => {
+    const top = [src("t", 300, { aim: 800 })];
+    const list = [cand("soft", "", 200), { ...cand("hard", "", 300), levels: { ...cand("hard", "", 300).levels, aim: 800 } }, cand("dt", "DT", 250), cand("over", "", 400)];
+    expect(ppPool(list, top, skills, { mods: [""], stretch: 30 }, 10).map((x) => x.candidate.map_hash)).toEqual(["hard", "soft"]);
+    expect(ppPool(list, top, skills, { mods: ["", "DT"], stretch: 30 }, 1).map((x) => x.candidate.map_hash)).toEqual(["hard"]);
+    expect(ppPool(list, [], skills, { mods: [""], stretch: 30 }, 10)).toEqual([]);
+  });
+  it("suggests maps worth about the player's top play, nearest first, one entry per map", () => {
+    const best = new Map([["top", 300], ["held", 290]]);
+    const like = src("t", 300, {});
+    const x = (hash: string, mods: string, pp: number | null) => ({ candidate: cand(hash, mods, 700), like, pp, stars: 6 });
+    const got = rankAroundTop([x("far", "", 420), x("low", "", 200), x("near", "", 310), x("under", "", 280), x("held", "", 285), x("two", "", 270), x("two", "HD", 296), x("bad", "", null)], best, 0.85, 1.1);
+    // 420 is too far past the top play, 200 too far under it; "held" adds nothing; "two" is taken under HD, the nearer one
+    expect(got.map((p) => [p.candidate.map_hash, p.candidate.mods, p.pp])).toEqual([["two", "HD", 296], ["near", "", 310], ["under", "", 280]]);
+    expect(got.every((p) => p.gain > 0)).toBe(true);
   });
 });
