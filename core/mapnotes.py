@@ -651,3 +651,5 @@ def _one_at_a_time(fn):
         with _LOCK: return fn(*a, **k)
     return locked
 map_notes = _one_at_a_time(map_notes)
+# Promised to the app's Play inspector (core 1.0.6): prep, slider_events, mods_dict and ball keep their names, arguments and results across versions.
+ball = _ball   # the public name; _ball stays for older app code

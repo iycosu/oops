@@ -31,11 +31,11 @@ Every output of the core carries the model release, the code version and the out
 
 ## The reference check
 
-The release comes with three reference plays and the exact outputs the three calls must give for them. `cli.py reference-check` runs them and compares. The replays and their beatmaps are not in this repository: they are in the private test data repository (`reference/fit-v13/`). The Windows build fetches them when the `TEST_DATA_TOKEN` secret is set, runs the check inside the packed program, stops if it fails, and writes the result into the program; the app then says the build was checked. Without the secret the build still works and the app says it was not checked.
+The release comes with three reference plays and the exact outputs the three calls must give for them. `cli.py reference-check` runs them and compares. The replays and their beatmaps are not in this repository: they are in the private test data repository (`reference/fit-v13/`). `core/reference-data.txt` names the exact commit of that repository this copy of the core is checked against; change it whenever the core is taken again. The Windows build fetches that commit when the `TEST_DATA_TOKEN` secret is set, runs the check inside the packed program, stops if it fails, and writes the result into the program; the app then says the build was checked. Without the secret the build still works and the app says it was not checked.
 
 ## Where the model's core comes from
 
-The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.5, fit v13, copied 2026-11-29). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
+The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.6, fit v13, copied 2026-11-29). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
 
 ## Where `lazerpp/` comes from
 
@@ -45,7 +45,7 @@ What it gives is an estimate, not an official number. A test holds it to lazer's
 
 ## The Play inspector's use of `mapnotes.py`
 
-`inspect_play.py` uses a few of `mapnotes.py`'s inner functions (`prep`, `slider_events`, `_ball`, `mods_dict`) to get slider paths. If a newer copy renames them, the tests say so.
+`inspect_play.py` uses four functions of `mapnotes.py` to get slider paths: `prep`, `slider_events`, `ball` and `mods_dict`. The model work promises to keep their names, arguments and results (core 1.0.6).
 
 ## How the app uses it
 

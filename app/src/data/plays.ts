@@ -90,7 +90,24 @@ export interface BoardLevel {
   plays_counted: number;
   enough: boolean;
   sureness: number | null;
-  series: { replay_sha256: string; played_at_unix: number; level: number }[];
+  /** after each counted play, in the order played: the level, and the leaderboard total when the release defines one */
+  series: { replay_sha256: string; played_at_unix: number; level: number; leaderboard?: number }[];
+  /** the leaderboard number (a decaying sum of the best play per map), worked out by the core; null when the release doesn't define it */
+  leaderboard?: Leaderboard | null;
+}
+
+/** A board's leaderboard number as the core gives it. */
+export interface Leaderboard {
+  /** the number now; null with no counted play */
+  total: number | null;
+  /** how many maps (with their mods) are in it */
+  entries: number;
+  /** each play counts this much of the one ranked above it */
+  decay: number;
+  best_play_per: string;
+  value_field: string;
+  /** every entry, best first, with what it adds to the total */
+  ranked: { rank: number; replay_sha256: string; value: number; weight: number; adds: number }[];
 }
 
 export interface Levels {
@@ -111,7 +128,16 @@ export async function loadLevels(player: Player): Promise<Levels> {
     const count = i === 5 ? 7 : 40 + i * 9;
     let level = 380 + i * 14;
     const series = Array.from({ length: count }, (_, k) => ({ replay_sha256: `d${k}`, played_at_unix: 1.79e9 + k * 86400, level: (level += Math.sin(k * 1.7 + i) * 6 + 1.6) }));
-    boards[n.toLowerCase().replace(/ /g, "_")] = { level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series };
+    // a made-up leaderboard: every sixth play is a new best on its map
+    const best = series.filter((_, k) => k % 6 === 0).map((p, k) => ({ replay_sha256: `demo${k * 3 + i}`, value: p.level + 120 - k * 7 }));
+    best.sort((a, b) => b.value - a.value);
+    const ranked = best.map((e, k) => ({ rank: k + 1, ...e, weight: 0.95 ** k, adds: e.value * 0.95 ** k }));
+    const total = ranked.reduce((a, e) => a + e.adds, 0);
+    const withTotal = series.map((p, k) => ({ ...p, leaderboard: (total * (k + 1)) / series.length }));
+    boards[n.toLowerCase().replace(/ /g, "_")] = {
+      level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series: withTotal,
+      leaderboard: { total, entries: ranked.length, decay: 0.95, best_play_per: "map_and_mods", value_field: "value", ranked },
+    };
   });
   return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
 }

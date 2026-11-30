@@ -1388,6 +1388,24 @@ td.none {
   color: var(--muted);
 }
 
+/* ---- top plays ---- */
+
+.bd-big {
+  display: block;
+  font-size: 3rem;
+  line-height: 1.1;
+  margin: 4px 0 6px;
+}
+
+.bd-line {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+
+#boards .sb-head .ci-seg {
+  flex-wrap: wrap;
+
 .worth-pick {
   display: inline-flex;
   flex-wrap: wrap;

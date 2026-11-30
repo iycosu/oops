@@ -51,7 +51,7 @@ def _objects(prepared):
             item["end"] = o["t"] + span * slides
             item["slides"] = slides
             item["path"] = _thin(path[0])
-            item["ticks"] = [[round(t, 1), [round(v, 1) for v in mapnotes._ball(path, o, span, t)], kind] for t, _, kind in events]
+            item["ticks"] = [[round(t, 1), [round(v, 1) for v in mapnotes.ball(path, o, span, t)], kind] for t, _, kind in events]
             item["tail_t"] = round(tail_t, 1)
         out.append(item)
     return out

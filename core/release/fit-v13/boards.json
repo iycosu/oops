@@ -207,5 +207,13 @@
   "2": "approved",
   "3": "qualified",
   "4": "loved"
+ },
+ "leaderboard": {
+  "decided": "iyc 2026-11-29 21:59 (a sum like pp, settings in the release only) and 22:11 (decay 0.95 to start with; the core owns the sum)",
+  "decay": 0.95,
+  "best_play_per": "map_and_mods",
+  "value_field": "value",
+  "plays": "counted plays only, the same plays the display level counts",
+  "note": "total = sum over the best play per map and mod combination, ranked by value, of value x decay^(rank - 1)"
  }
 }

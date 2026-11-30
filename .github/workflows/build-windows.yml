@@ -71,13 +71,18 @@ jobs:
         shell: bash
         env:
           TOKEN: ${{ secrets.TEST_DATA_TOKEN }}
-        run: echo "have=$([ -n "$TOKEN" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+        working-directory: .
+        # core/reference-data.txt names the exact commit of the test data this copy of the core is checked against
+        run: |
+          echo "have=$([ -n "$TOKEN" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+          echo "ref=$(tr -d '[:space:]' < core/reference-data.txt)" >> "$GITHUB_OUTPUT"
       - name: Fetch the private test data (needs the TEST_DATA_TOKEN secret)
         if: steps.testdata.outputs.have == 'yes'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: iycosu/oops-test-data
           token: ${{ secrets.TEST_DATA_TOKEN }}
+          ref: ${{ steps.testdata.outputs.ref }}
           path: test-data
           sparse-checkout: reference
       - name: Run the model's reference check in the packed program
