@@ -21,34 +21,19 @@ import {
   speed,
   storedStats,
   syncPlays,
-  LEFT_OUT_REASONS,
-  NO_PP_REASONS,
   boardValue,
-  boardValues,
   ppStep,
-  ppText,
   ppWaiting,
 } from "../data/plays";
 import { beatmapInGame, openLink } from "../data/links";
 import { termLink } from "../data/glossary";
+import { BOARDS, bestBoards, boardCell, oopsShow, worth, worthCell, worthPicker } from "../data/worth";
 import { currentPlayer } from "./player";
 
 type View = "sessions" | "all";
 // "b:<board id>" sorts by a play's value on one board (the nine columns of the oO!ps "All" choice)
 type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "pp" | "ur" | "bpm" | "length" | `b:${string}`;
 
-// The model's nine boards, with short names for column headings. The ids are the core's own.
-const BOARDS: { id: string; name: string; short: string }[] = [
-  { id: "general", name: "General", short: "Gen" },
-  { id: "aim", name: "Aim", short: "Aim" },
-  { id: "aim_control", name: "Aim control", short: "AimC" },
-  { id: "speed", name: "Speed", short: "Spd" },
-  { id: "streams", name: "Streams", short: "Str" },
-  { id: "spaced_streams", name: "Spaced streams", short: "SpStr" },
-  { id: "finger_control", name: "Finger control", short: "FC" },
-  { id: "reading", name: "Reading", short: "Read" },
-  { id: "slider_tech", name: "Slider tech", short: "Sld" },
-];
 
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
@@ -75,8 +60,6 @@ let watching = false;
 let chosen: string | null = null; // the play last opened in the inspector
 let judgeRun = 0; // bumped to stop an older judging loop
 let judging = false;
-let worth: "pp" | "oops" = "pp"; // what the worth column shows: pp, or the play's oO!ps value (General)
-let oopsShow: "general" | "top3" | "all" = "general"; // with oO!ps chosen: one board, the play's best three, or all nine
 let ppRun = 0; // bumped to stop an older pp loop
 let ppBusy: Promise<void> = Promise.resolve(); // the pp step in flight, so judging can wait for it
 
@@ -124,23 +107,6 @@ function bpm(play: Play): number | null {
   return play.bpm === null ? null : play.bpm * speed(play);
 }
 
-/** A play's oO!ps value on the General board: points, a dash when it has none, nothing while waiting. */
-function oopsText(p: Play): string {
-  const v = boardValue(p, "general");
-  if (v !== null) return String(Math.round(v));
-  return storedStats(p) ? "—" : "";
-}
-
-/** Why a play has no oO!ps value, for the cell's hover text. */
-function oopsWhy(p: Play, board = "general"): string {
-  if (boardValue(p, board) !== null) return "";
-  const st = storedStats(p);
-  if (!st) return "";
-  const reasons = (st.reasons ?? []).map((r) => LEFT_OUT_REASONS[r] ?? r);
-  if (reasons.length) return `No value: ${reasons.join(", ")}`;
-  return boardValues(p) ? `The map has too little for the ${BOARDS.find((b) => b.id === board)?.name ?? board} board` : "No value";
-}
-
 // ---- the table -------------------------------------------------------------
 
 type Column = { key: SortKey; label: string; numeric?: boolean; title?: string };
@@ -167,13 +133,6 @@ function columns(): Column[] {
         ? { key: "pp", label: "Top 3 boards", numeric: true, title: "The play's three highest oO!ps values, and on which boards" }
         : { key: "pp", label: "General", numeric: true, title: "The play's oO!ps value on the General board" };
   return [...first, { key: "combo", label: "Combo", numeric: true }, hitsCol, worthCol, ur, { key: "bpm", label: "BPM", numeric: true }, { key: "length", label: "Length", numeric: true }];
-}
-
-/** A play's counted board values, highest first. */
-function bestBoards(p: Play): { board: (typeof BOARDS)[number]; value: number }[] {
-  return BOARDS.map((board) => ({ board, value: boardValue(p, board.id) }))
-    .filter((x): x is { board: (typeof BOARDS)[number]; value: number } => x.value !== null)
-    .sort((a, b) => b.value - a.value);
 }
 
 function sortValue(p: Play, key: SortKey): number | string {
@@ -247,24 +206,14 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     acc: () => el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
     combo: () => el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
     miss: () => el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
-    pp: () => {
-      if (worth === "pp") return el("td", { class: "n", title: p.pp_why ? (NO_PP_REASONS[p.pp_why] ?? "") : "" }, [ppText(p)]);
-      if (oopsShow !== "top3") return el("td", { class: "n", title: oopsWhy(p) }, [oopsText(p)]);
-      const best = bestBoards(p).slice(0, 3);
-      if (!best.length) return el("td", { class: "n", title: oopsWhy(p) }, [st ? "—" : ""]);
-      return el("td", { class: "n sb-top3" }, best.flatMap((x, i) => [i ? " · " : "", el("span", { class: "sb-board" }, [x.board.name]), ` ${Math.round(x.value)}`]));
-    },
+    pp: () => worthCell(p),
     ur: () => el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     bpm: () => el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     length: () => el("td", { class: "n" }, [lengthText(p)]),
   };
   for (const c of columns()) {
     if (cells[c.key]) row.append(cells[c.key]());
-    else {
-      // one board's value: a number when the board counts the play, a dash when it doesn't, nothing while waiting
-      const v = boardValue(p, c.key.slice(2));
-      row.append(el("td", { class: "n", title: v === null ? oopsWhy(p, c.key.slice(2)) : "" }, [v !== null ? String(Math.round(v)) : st ? "—" : ""]));
-    }
+    else row.append(boardCell(p, c.key.slice(2)));
   }
   return row;
 }
@@ -356,9 +305,6 @@ function allView(): HTMLElement {
 
 function paint() {
   root.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
-  root.querySelectorAll<HTMLButtonElement>("[data-worth]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.worth === worth)));
-  root.querySelectorAll<HTMLButtonElement>("[data-oops]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.oops === oopsShow)));
-  q("#sb-oops").hidden = worth !== "oops"; // the board choice shows only with oO!ps chosen
   if (!columns().some((c) => c.key === sortKey)) [sortKey, sortDown] = ["date", true]; // the sorted column went away
   q("#sb-search").hidden = view !== "all";
   q("#sb-body").replaceChildren(view === "sessions" ? sessionsView() : allView());
@@ -636,34 +582,6 @@ export function initSessions(panel: HTMLElement) {
       paint();
     });
   });
-  const worthSeg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "pp" }), el("button", { type: "button", textContent: "oO!ps" })]);
-  worthSeg.setAttribute("role", "group");
-  worthSeg.setAttribute("aria-label", "Which number each play shows");
-  (["pp", "oops"] as const).forEach((v, i) => {
-    const b = worthSeg.children[i] as HTMLButtonElement;
-    b.dataset.worth = v;
-    b.title = v === "pp" ? "Show each play's pp" : "Show each play's oO!ps value on the General board";
-    b.addEventListener("click", () => {
-      worth = v;
-      paint();
-    });
-  });
-  const oopsSeg = el("div", { class: "ci-seg", id: "sb-oops", hidden: true }, [
-    el("button", { type: "button", textContent: "General" }),
-    el("button", { type: "button", textContent: "Top 3" }),
-    el("button", { type: "button", textContent: "All" }),
-  ]);
-  oopsSeg.setAttribute("role", "group");
-  oopsSeg.setAttribute("aria-label", "Which boards each play shows");
-  (["general", "top3", "all"] as const).forEach((v, i) => {
-    const b = oopsSeg.children[i] as HTMLButtonElement;
-    b.dataset.oops = v;
-    b.title = v === "general" ? "Each play's value on the General board" : v === "top3" ? "Each play's three highest board values, named" : "Each play's value on all nine boards";
-    b.addEventListener("click", () => {
-      oopsShow = v;
-      paint();
-    });
-  });
   const searchBox = el("input", { type: "search", id: "sb-search", placeholder: "Search artist, title, difficulty or mod", hidden: true });
   searchBox.setAttribute("aria-label", "Search plays");
   searchBox.addEventListener("input", () => {
@@ -680,7 +598,7 @@ export function initSessions(panel: HTMLElement) {
   const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
   ppLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthSeg, oopsSeg, searchBox, refresh]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthPicker(), searchBox, refresh]),
     statusLine,
     judgeLine,
     ppLine,
@@ -700,5 +618,6 @@ export function initSessions(panel: HTMLElement) {
     chosen = null;
     refreshPlays();
   });
+  document.addEventListener("oops:worth-changed", paint); // the choice may be made on another screen
   watchLazer();
 }

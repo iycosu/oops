@@ -1387,3 +1387,10 @@ td.none {
 .sb-board {
   color: var(--muted);
 }
+
+.worth-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
