@@ -1115,8 +1115,10 @@ function rowsTable(rows: [string, string][]): HTMLElement {
 }
 
 function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string][] {
-  if (!n) return [["Result", "not judged"]];
-  if (!n.reached) return [["Result", "not reached (the play ended before this note)"]];
+  const LABELS = ["Timing", "Pressed with", "Press landed", "… along the approach", "… to the side", "Slider break", "Slider end", "Ticks and repeats", "Why it was missed", "Nearest press", "… landed", "Wrong note", "Extra presses"];
+  const only = (result: string): [string, string][] => [["Result", result], ...LABELS.map((k) => [k, "—"] as [string, string])];
+  if (!n) return only("not judged");
+  if (!n.reached) return only("not reached (the play ended before this note)");
   const out: [string, string][] = [];
   out.push(["Result", n.judgement === 0 ? "miss" : String(n.judgement)]);
   // these rows are always there, in the same order, so nothing jumps about from note to note
@@ -1133,15 +1135,15 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
     out.push(["Slider break", "not a slider"]);
     out.push(["Slider end", "not a slider"]);
   }
-  // rows that only some notes have come after the fixed ones
-  if (o.kind === "slider" && (n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
-  if (n.judgement === 0) {
-    out.push(["Why it was missed", n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : "—"]);
-    if (n.press_err_ms !== null) out.push(["Nearest press", `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}`]);
-    if (n.press_dist !== null) out.push(["… landed", `${fmt(n.press_dist)} radii from the centre (1 is the edge)`]);
-  }
-  if (n.wrong_note) out.push(["Wrong note", "the press landed on another note that was on screen"]);
-  if ((n.extra_presses ?? 0) > 0) out.push(["Extra presses", `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)`]);
+  // every note has every row, with a dash where a row doesn't apply, so nothing below this table ever moves
+  const dash = "—";
+  out.push(["Ticks and repeats", o.kind === "slider" && (n.ticks ?? 0) > 0 ? `${n.ticks_missed ?? 0} missed of ${n.ticks}` : dash]);
+  const missed = n.judgement === 0;
+  out.push(["Why it was missed", missed ? (n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : dash) : dash]);
+  out.push(["Nearest press", missed && n.press_err_ms !== null ? `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}` : dash]);
+  out.push(["… landed", missed && n.press_dist !== null ? `${fmt(n.press_dist)} radii from the centre (1 is the edge)` : dash]);
+  out.push(["Wrong note", n.wrong_note ? "the press landed on another note that was on screen" : dash]);
+  out.push(["Extra presses", (n.extra_presses ?? 0) > 0 ? `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)` : dash]);
   return out;
 }
 
