@@ -227,6 +227,60 @@ def pp_maps(data):
     return {"lazer_version": lazerpp.LAZER_VERSION, "accuracy": accuracy, "results": results}
 
 
+def export_plays(data):
+    """Bundle the player's plays for the model's fit into one zip. Which plays are wanted is the model's decision:
+    the core's own `export_wanted(header, facts, release)` when it has that call (-> {"wanted": bool, "map": bool});
+    until then, the plays the core's `levels` counts (those it left out carry a reason in "left_out").
+
+    data: {"player_id", "plays": [{"id", "header", "facts", "left_out": [reasons] or null, "replay": file or null,
+    "map": file or null, "map_hash"}], "out_folder", "dry": bool, "app_version"}. Plays already sent are not passed in.
+    The zip is named from the date and the player's id number. With "dry" nothing is written: only the counts."""
+    import datetime
+    import zipfile
+
+    import oops
+
+    rel = release()
+    rule = getattr(oops, "export_wanted", None)
+    chosen, missing = [], 0
+    for p in data.get("plays") or []:
+        if rule is not None:
+            got = rule(p.get("header") or {}, p.get("facts") or {}, rel)
+            wanted, with_map = bool(got.get("wanted")), bool(got.get("map", True))
+        else:
+            wanted, with_map = p.get("left_out") is not None and not p["left_out"], True
+        if not wanted:
+            continue
+        if not p.get("replay") or (with_map and not p.get("map")):
+            missing += 1  # a wanted play whose replay or map file is no longer on this PC
+            continue
+        chosen.append((p, with_map))
+    out = {"rule": "core" if rule is not None else "counted_by_levels", "plays": len(chosen), "maps": len({p["map_hash"] for p, m in chosen if m}), "files_gone": missing, "file": None, "sent": []}
+    if data.get("dry") or not chosen:
+        return out
+    today = datetime.date.today().isoformat()
+    folder = Path(data["out_folder"])
+    folder.mkdir(parents=True, exist_ok=True)
+    name, n = f"oops-{data['player_id']}-{today}.zip", 1
+    while (folder / name).exists():  # a second export on one day gets -2, -3 ...
+        n += 1
+        name = f"oops-{data['player_id']}-{today}-{n}.zip"
+    part = folder / (name + ".part")
+    manifest = {"player_id": data["player_id"], "made": today, "app_version": data.get("app_version"), "stamp": stamp(), "rule": out["rule"],
+                "plays": [{"replay": p["id"], "map": p.get("map_hash") if m else None, "facts": p.get("facts") or {}} for p, m in chosen]}
+    maps = set()
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, indent=1))
+        for p, with_map in chosen:
+            z.write(p["replay"], f"replays/{p['id']}.osr")
+            if with_map and p["map_hash"] not in maps:
+                maps.add(p["map_hash"])
+                z.write(p["map"], f"maps/{p['map_hash']}.osu")
+    part.replace(folder / name)
+    out.update(file=str(folder / name), bytes=(folder / name).stat().st_size, sent=[p["id"] for p, _ in chosen])
+    return out
+
+
 def _mods_list(mods):
     """lazer's stored mods as the list form the core takes: ["HD", {"acronym": "DT", "settings": {...}}]."""
     if isinstance(mods, str):
@@ -408,6 +462,8 @@ def run(argv):
     em.add_argument("--input", required=True, help="a JSON file: {items: [{id, map, mods}], levels: {board: points}}")
     pm = sub.add_parser("pp-maps", help="the pp trainer: pp of a full combo at one accuracy on each map")
     pm.add_argument("--input", required=True, help="a JSON file: {items: [{id, map, mods}], accuracy}")
+    ex = sub.add_parser("export", help="bundle the plays the model's fit wants into one zip")
+    ex.add_argument("--input", required=True, help="a JSON file: see export_plays")
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
     rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
@@ -466,6 +522,8 @@ def run(argv):
         return {"ok": True, **estimate_maps(json.loads(Path(args.input).read_text(encoding="utf-8")))}
     if args.command == "pp-maps":
         return {"ok": True, **pp_maps(json.loads(Path(args.input).read_text(encoding="utf-8")))}
+    if args.command == "export":
+        return {"ok": True, **export_plays(json.loads(Path(args.input).read_text(encoding="utf-8")))}
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}
 

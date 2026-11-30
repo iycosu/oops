@@ -167,6 +167,28 @@ export interface MapModel {
 
 const mapModels = new Map<string, Promise<MapModel>>();
 
+/** What an export holds, or would hold. */
+export interface ExportResult {
+  /** who decided which plays are wanted: the core's own rule, or (until it has one) the plays its levels count */
+  rule: "core" | "counted_by_levels";
+  plays: number;
+  maps: number;
+  /** wanted plays whose replay or map file is no longer on this PC */
+  files_gone: number;
+  /** where the zip was written; null for a count, or when there was nothing to send */
+  file: string | null;
+  bytes?: number;
+  already_sent: number;
+  /** false while the levels have not been worked out, so nothing can be chosen yet */
+  levels_known: boolean;
+}
+
+/** Bundle the plays the model's fit wants into one zip in Downloads (`dry`: only count them). */
+export async function exportPlays(player: Player, dry: boolean, forget = false): Promise<ExportResult> {
+  if (isTauri()) return invoke("export_plays", { userId: player.user_id, dry, forget });
+  return { rule: "counted_by_levels", plays: dry ? 41 : 41, maps: 17, files_gone: 1, file: dry ? null : `C:\\Users\\you\\Downloads\\oops-${player.user_id}-2026-11-30.zip`, bytes: 2_400_000, already_sent: 12, levels_known: true };
+}
+
 /** A map with no play, as the Play inspector's playfield needs it. `mods` is "" or text like "HDDT". */
 export async function inspectMapAlone(mapHash: string, mods: string): Promise<Inspect> {
   if (isTauri()) return invoke<Inspect>("map_alone", { mapHash, mods, model: false });
