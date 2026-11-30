@@ -119,6 +119,37 @@ body {
   gap: 4px;
 }
 
+/* back and forward, beside the name */
+.nav-arrows {
+  display: flex;
+  gap: 2px;
+  margin: 0 -12px;
+}
+
+.nav-arrows button {
+  width: 30px;
+  height: 30px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--text);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nav-arrows button:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--line);
+}
+
+.nav-arrows button:disabled {
+  color: var(--muted);
+  opacity: 0.45;
+  cursor: default;
+}
+
 .tabs button {
   padding: 14px 14px 12px;
   font: inherit;

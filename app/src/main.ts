@@ -6,8 +6,9 @@ import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
 import { initSettings } from "./panels/settings";
 import { initSession } from "./panels/session";
-import { initSessions } from "./panels/sessions";
-import { initInspector, inspect } from "./panels/inspector";
+import { allPlays, initSessions, openSession } from "./panels/sessions";
+import { initNav, keepPlace, recordPlace } from "./nav";
+import { initInspector, inspect, inspectedPlay } from "./panels/inspector";
 import type { Play } from "./data/plays";
 import { initPlayer, playerLabel } from "./panels/player";
 import {
@@ -43,6 +44,7 @@ function showTab(name: string) {
   });
   // Screens that draw charts redraw when they come into view (a hidden screen has no size).
   document.dispatchEvent(new CustomEvent("oops:tab-shown", { detail: name }));
+  recordPlace();
 }
 
 async function showVersion() {
@@ -82,6 +84,17 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("oops:inspect-play", (e) => {
     showTab("inspector");
     inspect((e as CustomEvent<Play>).detail);
+  });
+  // Back and forward walk the tabs and what was open in them.
+  initNav(showTab);
+  keepPlace("inspector", () => inspectedPlay()?.replay_hash ?? null, (hash) => {
+    const play = allPlays().find((p) => p.replay_hash === hash);
+    if (play && play.replay_hash !== inspectedPlay()?.replay_hash) inspect(play);
+  });
+  // Clicking a session's point on a skill graph opens that session in Plays.
+  document.addEventListener("oops:open-session", (e) => {
+    showTab("sessions");
+    openSession((e as CustomEvent<number>).detail);
   });
   const skills = document.querySelector<HTMLElement>("#skills");
   if (skills) initSkills(skills);

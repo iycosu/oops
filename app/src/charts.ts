@@ -31,10 +31,25 @@ function nothing(canvas: HTMLCanvasElement, height: number, text: string) {
   g.fillText(text, W / 2, H / 2);
 }
 
-/** Values over time. The time axis runs from `from` to `to` whatever the data covers. */
-export function drawTime(canvas: HTMLCanvasElement, height: number, series: TimeSeries[], from: number, to: number, fmt: (v: number) => string = short) {
+/** Where a drawn point is on the canvas (in the page's pixels), and its time. */
+export interface Spot {
+  x: number;
+  y: number;
+  t: number;
+}
+
+/**
+ * Values over time. The time axis runs from `from` to `to` whatever the data
+ * covers. Gives back where each point of the smoothed series (one per
+ * session) was drawn, so a click can find the session.
+ */
+export function drawTime(canvas: HTMLCanvasElement, height: number, series: TimeSeries[], from: number, to: number, fmt: (v: number) => string = short): Spot[] {
+  const spots: Spot[] = [];
   const all = series.flatMap((s) => s.points);
-  if (!all.length) return nothing(canvas, height, "Nothing to show in this time range");
+  if (!all.length) {
+    nothing(canvas, height, "Nothing to show in this time range");
+    return spots;
+  }
   const { g, W, H, box } = frame(canvas, height);
   let lo = Math.min(...all.map((p) => p.v));
   let hi = Math.max(...all.map((p) => p.v));
@@ -43,6 +58,25 @@ export function drawTime(canvas: HTMLCanvasElement, height: number, series: Time
   [lo, hi] = [lo - pad, hi + pad];
   const X = (t: number) => box.left + ((t - from) / (to - from || 1)) * (W - box.left - box.right);
   const Y = (v: number) => H - box.bottom - ((v - lo) / (hi - lo)) * (H - box.top - box.bottom);
+  if (lo < 0 && hi > 0) {
+    // the graph crosses zero: the zero line is drawn and named
+    g.save();
+    g.strokeStyle = css("--muted");
+    g.setLineDash([4, 4]);
+    g.beginPath();
+    g.moveTo(box.left, Y(0));
+    g.lineTo(W - box.right, Y(0));
+    g.stroke();
+    g.restore();
+    // left out when it would sit on top of the top or bottom number
+    if (Y(0) - box.top > 20 && H - box.bottom - Y(0) > 20) {
+      g.fillStyle = css("--text");
+      g.font = "11px ui-monospace, monospace";
+      g.textBaseline = "middle";
+      g.textAlign = "right";
+      g.fillText("0", box.left - 5, Y(0));
+    }
+  }
   for (const s of series) {
     const pts = [...s.points].sort((a, b) => a.t - b.t);
     g.strokeStyle = g.fillStyle = s.colour;
@@ -52,6 +86,7 @@ export function drawTime(canvas: HTMLCanvasElement, height: number, series: Time
         g.beginPath();
         g.arc(X(p.t), Y(p.v), 2.4, 0, 7);
         g.fill();
+        spots.push({ x: X(p.t), y: Y(p.v), t: p.t });
       }
       g.globalAlpha = 1;
     }
@@ -70,6 +105,7 @@ export function drawTime(canvas: HTMLCanvasElement, height: number, series: Time
   }
   axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), dayText(from), dayText(to));
   legend(g, W, box, series);
+  return spots;
 }
 
 const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1);
