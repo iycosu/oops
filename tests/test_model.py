@@ -104,6 +104,8 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert general["plays_counted"] >= 1 and general["level"] > 100
     assert len(general["series"]) == general["plays_counted"]
     assert general["enough"] is False and lv["min_plays"] == 20
+    # the leaderboard number's settings come from the release, or not at all
+    assert "leaderboard" in lv and lv["leaderboard"] == json.loads((ROOT / "core" / "release" / "fit-v13" / "boards.json").read_text()).get("leaderboard")
 
 
 @pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")

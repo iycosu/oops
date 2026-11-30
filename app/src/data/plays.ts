@@ -100,6 +100,87 @@ export interface Levels {
   boards: Record<string, BoardLevel>;
   /** per replay, why it was left out */
   reasons: Record<string, string[]>;
+  /** how the leaderboard number is made, when the model's release defines it; null or missing when it doesn't */
+  leaderboard?: LeaderboardRule | null;
+}
+
+/** The release's rule for the leaderboard number: a decaying sum of a player's best plays on a board. */
+export interface LeaderboardRule {
+  /** each play counts this much less than the one ranked above it (0.95 = 5% less) */
+  decay: number;
+  /** only a player's best play of each of these goes in */
+  best_play_per: "map_and_mods" | "map" | "play";
+  /** which of a play's board numbers is summed */
+  value_field: "value" | "value_before_rule";
+}
+
+/** A play as a board sees it: when, what it is worth there, and which map (and mods) it was on. */
+export interface BoardPlay {
+  play: Play;
+  value: number;
+  /** the core's map key as text, or the map's hash */
+  mapKey: string;
+  mapHash: string;
+}
+
+/** The player's plays that count on a board, as the model's levels counted them: oldest first. */
+export function boardPlays(plays: Play[], levels: Levels, board: string, field: "value" | "value_before_rule" = "value"): BoardPlay[] {
+  const out: BoardPlay[] = [];
+  for (const play of plays) {
+    if (levels.reasons?.[play.replay_hash]?.length) continue; // left out of levels: failed, not ranked, signed out, ...
+    const b = boardValues(play)?.[board];
+    if (!b || !b.counts) continue;
+    const value = b[field];
+    if (typeof value !== "number") continue;
+    let key: string[] = [];
+    try {
+      key = (JSON.parse(play.scored ?? "{}") as { map_key?: string[] }).map_key ?? [];
+    } catch {
+      key = [];
+    }
+    out.push({ play, value, mapKey: JSON.stringify(key), mapHash: key[0] ?? play.map_hash ?? play.replay_hash });
+  }
+  return out.sort((a, b) => a.play.date - b.play.date);
+}
+
+/** The leaderboard number from a set of plays: the best play per map (as the rule says), ranked, each weighted by decay to the power of its rank. */
+export function decayingSum(plays: BoardPlay[], rule: LeaderboardRule): number {
+  const best = new Map<string, number>();
+  for (const p of plays) {
+    const key = rule.best_play_per === "map" ? p.mapHash : rule.best_play_per === "play" ? p.play.replay_hash : p.mapKey;
+    if (p.value > (best.get(key) ?? -Infinity)) best.set(key, p.value);
+  }
+  let weight = 1;
+  let sum = 0;
+  for (const v of [...best.values()].sort((a, b) => b - a)) {
+    sum += v * weight;
+    weight *= rule.decay;
+    if (weight < 1e-9) break;
+  }
+  return sum;
+}
+
+/** The leaderboard number after each play, in the order played: how it grew. It never goes down. */
+export function decayingSumOverTime(plays: BoardPlay[], rule: LeaderboardRule): { date: number; sum: number }[] {
+  const out: { date: number; sum: number }[] = [];
+  const best = new Map<string, number>();
+  let sum = 0;
+  for (const p of plays) {
+    const key = rule.best_play_per === "map" ? p.mapHash : rule.best_play_per === "play" ? p.play.replay_hash : p.mapKey;
+    if (p.value > (best.get(key) ?? -Infinity)) {
+      best.set(key, p.value);
+      // only a new best changes the sum, so only then is it added up again
+      let weight = 1;
+      sum = 0;
+      for (const v of [...best.values()].sort((a, b) => b - a)) {
+        sum += v * weight;
+        weight *= rule.decay;
+        if (weight < 1e-9) break;
+      }
+    }
+    out.push({ date: p.play.date, sum });
+  }
+  return out;
 }
 
 /** The player's level on each board, from every valued play. */

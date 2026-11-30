@@ -178,7 +178,11 @@ def levels_now(data, cache):
     out = oops.levels(data["plays"], tables, release(), facts=data.get("facts") or None, as_of=data.get("as_of"))
     rel = release()
     return {"stamp": stamp(), "board_list": [{"id": b["id"], "name": b["name"]} for b in rel["boards"]["boards"] if b.get("shown", True)],
-            "min_plays": rel["boards"].get("display_level_min_plays", 20), **out}
+            "min_plays": rel["boards"].get("display_level_min_plays", 20),
+            # How the leaderboard number (the decaying sum of a player's best plays) is made, when the release
+            # defines it: {"decay": 0.95, "best_play_per": "map_and_mods", "value_field": "value"}. The app holds
+            # no such numbers of its own (iyc, 2026-11-29: "release only"); without this block it shows no sum.
+            "leaderboard": rel["boards"].get("leaderboard"), **out}
 
 
 def reference_check(reference, maps):
