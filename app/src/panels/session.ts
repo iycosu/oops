@@ -246,13 +246,6 @@ function paint() {
     checkinBox(),
     cards,
     ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
-    el("section", { class: "ci-sub" }, [
-      el("h2", {}, ["UR across the session"]),
-      el("canvas", { id: "cs-ur" }),
-      el("h2", {}, ["Accuracy across the session"]),
-      el("canvas", { id: "cs-acc" }),
-      el("p", { class: "hint" }, ["One dot per play, in the order played. Lower UR is steadier timing."]),
-    ]),
     el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (picker ??= worthPicker())]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first. Click a play to open it in the Play inspector."])]),
   );
   drawCharts();
