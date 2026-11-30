@@ -1,0 +1,11 @@
+{
+  "_note": "The trainer's own settings: the app session's first guesses (2026-11-30), not values of the model. They are waiting for the model session to confirm or own them; change them here and nowhere else.",
+  "mods": ["", "HD", "HR", "HDHR", "DT", "HDDT", "HT"],
+  "zone_low_points": 80,
+  "zone_high_points": 280,
+  "lighter_shift_points": -80,
+  "weak_skills": 3,
+  "weak_share": 0.5,
+  "no_repeat_days": 7,
+  "set_sizes": [3, 6, 9]
+}
