@@ -4,6 +4,7 @@ import { css, fit } from "../draw";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../data/plays";
+import { keepPlace, recordPlace } from "../nav";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -138,18 +139,20 @@ function paint() {
   if (!levels) return root.replaceChildren(head, el("p", { class: "empty" }, ["Working out your boards…"]));
   const l = levels;
   if (!l.board_list.some((b) => b.id === board)) board = l.board_list[0]?.id ?? "general";
-  const pick = el("div", { class: "ci-seg" }, l.board_list.map((b) => {
-    const button = el("button", { type: "button", textContent: b.name });
-    button.setAttribute("aria-pressed", String(b.id === board));
+  // the boards down the left, like the Skills tab, each with its decaying sum
+  const side = el("nav", { class: "sk-side" }, l.board_list.map((b) => {
+    const total = l.boards[b.id]?.leaderboard?.total;
+    const button = el("button", { type: "button", class: "sk-nav" }, [el("span", {}, [b.name]), el("strong", {}, [typeof total === "number" ? num(total) : "—"])]);
+    button.setAttribute("aria-current", String(b.id === board));
     button.addEventListener("click", () => {
       board = b.id;
+      recordPlace();
       paint();
+      root.scrollTop = 0;
     });
     return button;
   }));
-  pick.setAttribute("role", "group");
-  pick.setAttribute("aria-label", "Which board");
-  head.append(pick);
+  side.setAttribute("aria-label", "Which board");
 
   const name = l.board_list.find((b) => b.id === board)?.name ?? board;
   const level = l.boards[board];
@@ -241,7 +244,7 @@ function paint() {
       ]),
     ]),
   );
-  root.replaceChildren(...nodes);
+  root.replaceChildren(el("div", { class: "sk-layout" }, [side, el("div", { class: "sk-main" }, nodes)]));
 }
 
 async function refresh() {
@@ -265,6 +268,12 @@ async function refresh() {
 
 export function initBoards(panel: HTMLElement) {
   root = panel;
+  // back and forward remember which board was open
+  keepPlace("boards", () => board, (was) => {
+    if (typeof was !== "string" || was === board) return;
+    board = was;
+    paint();
+  });
   paint();
   document.addEventListener("oops:tab-shown", () => {
     if (root.hidden) return;

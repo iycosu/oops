@@ -4,7 +4,7 @@ import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } fr
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { loadLevels, type Levels } from "../data/plays";
-import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type PpPick, type Progress, type TrainerData } from "../data/trainer";
+import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -58,8 +58,14 @@ let mods: string[] = [""];
 let count = TRAINER.set_sizes[1];
 let target = TRAINER.zone_target_points; // how far above the player's level a map's level should sit
 let view: "skills" | "pp" = "skills";
-let ppList: PpPick[] = []; // the pp trainer's maps, best first
-let ppAt = 0; // how many of them were skipped past
+type Found = { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null };
+let ppFound: Found[] = []; // every map pp was worked out for in this search
+let ppSearching = false;
+let ppRun = 0;
+let ppProgress = { done: 0, total: 0 };
+let ppTarget: number | null = null; // the pp to look around; null is the player's top play
+type PpKey = "near" | "map" | "mods" | "stars" | "bpm" | "length" | "pp" | "held" | "gain";
+let ppSort: { key: PpKey; down: boolean } = { key: "near", down: false };
 let ppAccuracy = 0;
 let ppNote = "";
 let stretch = TRAINER.pp_stretch_points; // the pp trainer: how much more than a top pp map a map may ask on any skill
@@ -68,6 +74,7 @@ try {
   const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number; target?: number; view?: string };
   if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500) target = v.target;
   if (v.view === "pp") view = "pp";
+  if (typeof (v as { ppTarget?: number }).ppTarget === "number" && (v as { ppTarget: number }).ppTarget > 0) ppTarget = (v as { ppTarget: number }).ppTarget;
   if (typeof (v as { stretch?: number }).stretch === "number") stretch = Math.max(-300, Math.min(600, (v as { stretch: number }).stretch));
   if (v.mode === "weak" || v.mode === "balanced" || v.mode === "chosen") mode = v.mode;
   if (Array.isArray(v.chosen)) chosen = v.chosen;
@@ -78,7 +85,7 @@ try {
 }
 const remember = () => {
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, view, stretch }));
+    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, view, stretch, ppTarget }));
   } catch {
     // it holds while the app is open
   }
@@ -223,25 +230,68 @@ function usualAccuracy(): number {
   return top.length ? top[Math.floor(top.length / 2)] : 0.97;
 }
 
+/** The pp the search looks around: what the player set, or their top play. */
+const ppAim = () => ppTarget ?? Math.max(0, ...bestPp().values());
+
+/** The maps to show, from what the search has found so far, in the order the player chose. */
+function ppRows(library: Map<string, LibraryMap>): PpPick[] {
+  const hidden = new Set(hiddenNow());
+  const list = rankAroundTop(ppFound.filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
+  if (ppSort.key === "near") return ppSort.down ? list.reverse() : list;
+  const of = (p: PpPick): number | string => {
+    const m = library.get(p.candidate.map_hash);
+    switch (ppSort.key) {
+      case "map": return `${m?.title ?? ""} ${m?.difficulty_name ?? ""}`.toLowerCase();
+      case "mods": return p.candidate.mods;
+      case "stars": return p.stars ?? 0;
+      case "bpm": return m?.bpm ?? 0;
+      case "length": return m?.length_ms ?? 0;
+      case "pp": return p.pp;
+      case "held": return p.held ?? 0;
+      default: return p.gain;
+    }
+  };
+  const dir = ppSort.down ? -1 : 1;
+  return list.sort((a, b) => {
+    const [x, y] = [of(a), of(b)];
+    return (typeof x === "string" ? x.localeCompare(y as string) : x - (y as number)) * dir;
+  });
+}
+
+/** Work pp out for the maps like the player's top pp maps, a few at a time, showing what is found as it goes. */
 async function findPp() {
-  if (!levels || !data || busy) return;
-  [ppList, ppAt, ppNote] = [[], 0, ""];
+  if (!levels || !data || ppSearching) return;
+  [ppFound, ppNote, ppProgress] = [[], "", { done: 0, total: 0 }];
   const profile = ppProfile(data.top_pp, TRAINER.pp_profile_maps);
   if (!profile.length) return (ppNote = "None of your plays has both pp and a value from the model yet (let judging finish on the Plays tab), so there is nothing to compare maps with."), paint();
   const skills = levels.board_list.map((b) => b.id).filter((b) => b !== "general");
-  const pool = ppPool(data.candidates, profile, skills, { mods, stretch }, TRAINER.pp_pool);
+  const hidden = new Set(hiddenNow());
+  const pool = ppPool(data.candidates, profile, skills, { mods, stretch }, TRAINER.pp_pool).filter((x) => !hidden.has(x.candidate.map_hash));
   if (!pool.length) return (ppNote = "No rated map of your library is like the maps your pp comes from, under the mods you allow. Raise the stretch, or allow more mods."), paint();
-  busy = true;
+  const run = ++ppRun;
+  ppSearching = true;
+  ppAccuracy = usualAccuracy();
+  ppProgress = { done: 0, total: pool.length };
   paint();
   try {
-    ppAccuracy = usualAccuracy();
-    const hidden = new Set(hiddenNow());
-    ppList = rankAroundTop(await mapsPp(pool.filter((x) => !hidden.has(x.candidate.map_hash)), ppAccuracy), bestPp());
-    if (!ppList.length) ppNote = "None of the maps like your top pp maps is worth about as much as your top play and would add pp. Raise the stretch, or allow more mods.";
+    for (let i = 0; i < pool.length && run === ppRun; i += TRAINER.pp_step) {
+      const got = await mapsPp(pool.slice(i, i + TRAINER.pp_step), ppAccuracy);
+      if (run !== ppRun) return;
+      ppFound.push(...got);
+      ppProgress.done = Math.min(pool.length, i + TRAINER.pp_step);
+      paintPpResults(); // only the list is redrawn, so the boxes above keep what is being typed
+    }
   } catch (err) {
     ppNote = `pp could not be worked out: ${err}`;
   }
-  busy = false;
+  if (run !== ppRun) return;
+  ppSearching = false;
+  paint();
+}
+
+function stopPp() {
+  ppRun++;
+  ppSearching = false;
   paint();
 }
 
@@ -264,27 +314,112 @@ function stretchBox(): HTMLElement {
   return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, ["points. A map is suggested when, on every skill, it asks no more than one of your top pp maps did plus this much. 0 keeps to what you have already done; raise it for harder maps."])]);
 }
 
-function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLElement {
-  const m = library.get(p.candidate.map_hash);
-  const title = mapTitle(m, p.candidate.mods, (err) => ((ppNote = err), paint()));
-  const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Show the next best map, and hide this one from the trainers for 24 hours" });
-  again.addEventListener("click", () => {
-    hide(p.candidate.map_hash);
-    ppList.splice(ppAt + i, 1);
+/** The pp to look around: the player's top play unless they type another. */
+function ppTargetBox(): HTMLElement {
+  const top = Math.round(Math.max(0, ...bestPp().values()));
+  const input = el("input", { type: "number", class: "tr-target", value: String(Math.round(ppAim())), step: "5", min: "0", max: "5000" });
+  input.setAttribute("aria-label", "Target pp");
+  input.addEventListener("change", () => {
+    const v = Number(input.value);
+    ppTarget = Number.isFinite(v) && v > 0 && Math.round(v) !== top ? Math.round(v) : null;
+    remember();
     paint();
   });
-  const facts = [p.stars ? `${p.stars.toFixed(2)} stars` : "", m?.bpm ? `${Math.round(m.bpm)} BPM` : "", length(m?.length_ms ?? null)].filter(Boolean).join(" · ");
-  const rows: [string, string][] = [
-    [`Full combo at ${(ppAccuracy * 100).toFixed(1)}%`, `${Math.round(p.pp)} pp`],
-    ["Your best on this map", p.held ? `${Math.round(p.held)} pp` : "not played"],
-    ["Your top play", `${Math.round(Math.max(0, ...bestPp().values()))} pp`],
-    ["Adds to your total", `+${p.gain.toFixed(1)} pp`],
-    ["Most like your play of", likeName(p)],
+  const low = Math.round(ppAim() * TRAINER.pp_around_top_low);
+  const high = Math.round(ppAim() * TRAINER.pp_around_top_high);
+  const row = el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`pp. Maps worth ${low} to ${high} pp are shown, the nearest to this first. ${ppTarget === null ? `This is your top play (${top} pp); type another number to look lower or higher.` : `Your top play is ${top} pp. `}`])]);
+  if (ppTarget !== null) {
+    const back = el("button", { type: "button", class: "sb-link", textContent: "Back to my top play" });
+    back.addEventListener("click", () => {
+      ppTarget = null;
+      remember();
+      paint();
+    });
+    row.append(back);
+  }
+  return row;
+}
+
+/** The list of maps the search has found so far, sortable like the lists of plays. */
+function ppResults(): HTMLElement {
+  const box = el("div", { id: "tr-pp-results" });
+  if (!data) return box;
+  if (ppSearching || ppProgress.total) {
+    const line = el("p", { class: "hint" }, [ppSearching ? `Searching: pp worked out for ${num(ppProgress.done)} of ${num(ppProgress.total)} maps like your top pp maps. The list fills in as it goes. ` : `pp was worked out for ${num(ppProgress.done)} of ${num(ppProgress.total)} maps like your top pp maps. `]);
+    if (ppSearching) {
+      const stop = el("button", { type: "button", class: "set-button", textContent: "Stop" });
+      stop.addEventListener("click", stopPp);
+      box.append(el("progress", { max: ppProgress.total, value: ppProgress.done, class: "tr-bar" }), line, stop);
+    } else box.append(line);
+  }
+  const library = new Map(data.library.map((m) => [m.map_hash, m]));
+  const rows = ppRows(library);
+  if (!rows.length) {
+    if (!ppSearching && ppProgress.total) box.append(el("p", { class: "cs-warn" }, [`None of them is worth about ${Math.round(ppAim())} pp and would add to your total. Change the target, raise the stretch, or allow more mods.`]));
+    return box;
+  }
+  const cols: { key: PpKey; label: string; n?: boolean; title?: string }[] = [
+    { key: "map", label: "Map" },
+    { key: "mods", label: "Mods" },
+    { key: "stars", label: "Stars", n: true, title: "The star rating under these mods" },
+    { key: "bpm", label: "BPM", n: true },
+    { key: "length", label: "Length", n: true },
+    { key: "pp", label: "pp", n: true, title: `A full combo at ${(ppAccuracy * 100).toFixed(1)}%, the middle accuracy of your best pp plays` },
+    { key: "near", label: "From target", n: true, title: "How far the map's pp is from your target" },
+    { key: "held", label: "Your best", n: true, title: "Your best pp on this map now" },
+    { key: "gain", label: "Adds", n: true, title: "What it would add to your pp total" },
   ];
-  return el("section", { class: "tr-card" }, [
-    el("div", { class: "tr-head" }, [el("span", { class: "tr-n" }, [String(i + 1)]), el("div", { class: "tr-name" }, [title, el("span", { class: "tr-facts" }, [facts])]), el("span", { class: "tr-mods" }, [modName(p.candidate.mods)]), again]),
-    el("dl", { class: "tr-rows" }, rows.flatMap(([k, v]) => [el("dt", {}, [k]), el("dd", {}, [v])])),
-  ]);
+  const head = el("tr", {}, cols.map((c) => {
+    const th = el("th", { class: c.n ? "n" : "" });
+    const b = el("button", { type: "button", class: "sb-sort", textContent: c.label, title: c.title ?? "" });
+    if (ppSort.key === c.key) {
+      th.setAttribute("aria-sort", ppSort.down ? "descending" : "ascending");
+      b.textContent = `${c.label} ${ppSort.down ? "▾" : "▴"}`;
+    }
+    b.addEventListener("click", () => {
+      // a first click on a number shows the largest first, except "from target", where the nearest leads
+      ppSort = ppSort.key === c.key ? { key: c.key, down: !ppSort.down } : { key: c.key, down: !!c.n && c.key !== "near" };
+      paintPpResults();
+    });
+    th.append(b);
+    return th;
+  }));
+  head.append(el("th", {}, ["Most like your play of"]), el("th", {}));
+  const aim = ppAim();
+  const body = rows.slice(0, TRAINER.pp_rows).map((p) => {
+    const m = library.get(p.candidate.map_hash);
+    const skip = el("button", { type: "button", class: "sb-link", textContent: "Skip", title: "Hide this map from the trainers for 24 hours" });
+    skip.addEventListener("click", () => {
+      hide(p.candidate.map_hash);
+      paintPpResults();
+    });
+    const off = Math.round(p.pp - aim);
+    return el("tr", {}, [
+      el("td", { class: "sb-map" }, [mapTitle(m, p.candidate.mods, (err) => ((ppNote = err), paint()))]),
+      el("td", {}, [modName(p.candidate.mods)]),
+      el("td", { class: "n" }, [p.stars ? p.stars.toFixed(2) : "—"]),
+      el("td", { class: "n" }, [m?.bpm ? String(Math.round(m.bpm)) : "—"]),
+      el("td", { class: "n" }, [length(m?.length_ms ?? null) || "—"]),
+      el("td", { class: "n" }, [el("strong", {}, [String(Math.round(p.pp))])]),
+      el("td", { class: "n" }, [`${off > 0 ? "+" : ""}${off}`]),
+      el("td", { class: "n" }, [p.held ? String(Math.round(p.held)) : "—"]),
+      el("td", { class: "n" }, [`+${p.gain.toFixed(1)}`]),
+      el("td", { class: "tr-like" }, [likeName(p)]),
+      el("td", {}, [skip]),
+    ]);
+  });
+  box.append(
+    el("table", { class: "sb-table tr-pp-table" }, [el("thead", {}, [head]), el("tbody", {}, body)]),
+    el("p", { class: "hint" }, [`${num(rows.length)} ${rows.length === 1 ? "map" : "maps"}${rows.length > TRAINER.pp_rows ? `, the first ${TRAINER.pp_rows} shown` : ""}. Click a column heading to sort, a map's name to open it in Map analysis.`]),
+  );
+  return box;
+}
+
+/** Redraw only the list of found maps (while a search runs), leaving the boxes above alone. */
+function paintPpResults() {
+  const was = root.querySelector("#tr-pp-results");
+  if (!was || root.hidden || view !== "pp") return paint();
+  was.replaceWith(ppResults());
 }
 
 /** The setting both trainers share: how far above the player's level a map's level should sit. */
@@ -380,17 +515,19 @@ function paint() {
     });
   if (view === "pp") {
     children.splice(2, 1); // the skill trainer's own introduction
-    const find = el("button", { type: "button", class: "set-button tr-go", textContent: ppList.length ? "Look again" : "Find pp maps" });
-    find.disabled = busy || !data.candidates.some((c) => mods.includes(c.mods));
+    const find = el("button", { type: "button", class: "set-button tr-go", textContent: ppFound.length ? "Search again" : "Find pp maps" });
+    find.disabled = ppSearching || !data.candidates.some((c) => mods.includes(c.mods));
     find.addEventListener("click", findPp);
     children.push(
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Looks for the maps in your library that would add the most pp, ${TRAINER.pp_shown} at a time. It takes the maps of your ${TRAINER.pp_profile_maps} highest pp plays and looks for maps like them: ones that ask no more on any skill (Aim, Speed, Streams and so on, as the model rates the map) than one of those maps did. General level is not used. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula. Of those maps it shows the ones worth about as much as your top play (${Math.round(TRAINER.pp_around_top_low * 100)}% to ${Math.round(TRAINER.pp_around_top_high * 100)}% of it), nearest first: a play close to your best is far likelier than a big jump past it. `,
+          `Looks for the maps in your library worth about a pp you choose. It takes the maps of your ${TRAINER.pp_profile_maps} highest pp plays and looks for maps like them: ones that ask no more on any skill (Aim, Speed, Streams and so on, as the model rates the map) than one of those maps did. General level is not used. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula. The target starts at your top play: a play close to your best is far likelier than a big jump past it. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),
+        el("h2", {}, ["Target pp"]),
+        ppTargetBox(),
         el("h2", {}, ["Stretch"]),
         stretchBox(),
         el("h2", {}, ["Mods allowed"]),
@@ -398,13 +535,8 @@ function paint() {
         find,
       ]),
     );
-    if (busy) children.push(el("p", { class: "hint" }, ["Working pp out for the maps like your top pp maps…"]));
     if (ppNote) children.push(el("p", { class: "cs-warn" }, [ppNote]));
-    if (ppList.length) {
-      const library = new Map(data.library.map((m) => [m.map_hash, m]));
-      children.push(el("div", { class: "tr-set" }, ppList.slice(ppAt, ppAt + TRAINER.pp_shown).map((p, i) => ppCard(p, i, library))));
-      children.push(el("p", { class: "hint" }, [`${ppList.length} ${ppList.length === 1 ? "map" : "maps"} like your top pp maps are worth about as much as your top play.`]));
-    }
+    children.push(ppResults());
     children.push(skipNote());
     return root.replaceChildren(...children);
   }
@@ -497,7 +629,8 @@ export function initTraining(panel: HTMLElement) {
     if (!root.hidden) refresh();
   });
   document.addEventListener("oops:player-changed", () => {
-    [levels, data, set, note, ppList, ppNote] = [null, null, [], "", [], ""];
+    ppRun++;
+    [levels, data, set, note, ppFound, ppNote, ppSearching, ppProgress] = [null, null, [], "", [], "", false, { done: 0, total: 0 }];
     estimates = new Map();
     if (!root.hidden) refresh();
   });

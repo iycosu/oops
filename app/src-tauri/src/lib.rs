@@ -182,7 +182,7 @@ async fn play_judge(app: tauri::AppHandle, replay_hash: String) -> Result<Value,
 /// map's objects, the cursor and every key press. Reads the app's own copy of
 /// the replay and beatmap, or lazer's if the app hasn't copied them yet.
 #[tauri::command]
-async fn play_inspect(app: tauri::AppHandle, replay_hash: String) -> Result<Value, String> {
+async fn play_inspect(app: tauri::AppHandle, replay_hash: String, trace: Option<bool>) -> Result<Value, String> {
     if replay_hash.is_empty() || !replay_hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("that is not a play".to_string());
     }
@@ -200,6 +200,10 @@ async fn play_inspect(app: tauri::AppHandle, replay_hash: String) -> Result<Valu
     };
     let replay = find(&replay_hash, "replay")?;
     let map = find(&map_hash, "beatmap")?;
+    if trace == Some(true) {
+        // the cursor's speed and so on at every frame: made each time it is asked for, never stored
+        return scoring_core(&app)?.trace(&replay, &map);
+    }
     scoring_core(&app)?.inspect(&replay, &map)
 }
 

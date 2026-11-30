@@ -133,6 +133,11 @@ impl Core {
         self.run(&["inspect".into(), "--map".into(), map.into(), "--mods".into(), mods.into()])
     }
 
+    /// The cursor's speed, acceleration and jerk at every frame of one play. Made when asked for; nothing of it is stored.
+    pub fn trace(&self, replay: &Path, map: &Path) -> Result<Value, String> {
+        self.run(&["trace".into(), "--replay".into(), replay.into(), "--map".into(), map.into()])
+    }
+
     pub fn inspect(&self, replay: &Path, map: &Path) -> Result<Value, String> {
         self.run(&[
             "inspect".into(),
