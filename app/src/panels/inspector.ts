@@ -16,6 +16,8 @@ import {
   inspectPlay,
   loadLevels,
   loadMapModel,
+  loadCursorTrace,
+  type CursorTrace,
   loadMapModelAlone,
   inspectMapAlone,
   mapName,
@@ -41,6 +43,11 @@ let mistakes: number[] = []; // positions in `targets`
 let sel = 0;
 let span = 3;
 let loading = 0;
+// The cursor trace of the play that is open, and of no other: it is about half a megabyte, so only one is ever
+// held, it is dropped the moment another play is opened, and nothing of it is written to disk.
+let trace: CursorTrace | null = null;
+let traceFor = ""; // the play the trace belongs to (or is being fetched for)
+let traceProblem = "";
 let aloneMods = ""; // that map's mods, as text ("" or "HDDT")
 let mapOnly = false; // a map opened with no play (from the trainer): only Map analysis has anything to show
 let sub: "play" | "map" = "play"; // which of the inspector's two views is showing
@@ -811,6 +818,7 @@ function playTick(stamp: number) {
   }
   drawPlaying(playT);
   drawKeys();
+  drawCursor();
   if (playT >= end) return stopPlaying();
   playFrame = requestAnimationFrame(playTick);
 }
@@ -1137,6 +1145,147 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
   return out;
 }
 
+/** Fetch the open play's cursor trace, once. The one held before is dropped first, so only one is ever in memory. */
+function wantTrace() {
+  if (!play || mapOnly || !play.replay_hash) return;
+  const hash = play.replay_hash;
+  if (traceFor === hash) return;
+  [trace, traceFor, traceProblem] = [null, hash, ""];
+  loadCursorTrace(hash)
+    .then((got) => {
+      if (traceFor !== hash) return; // another play was opened meanwhile: this one is not kept
+      if (got.traced) trace = got;
+      else traceProblem = got.error ?? "the core could not trace this play";
+      drawCursor();
+    })
+    .catch((err) => {
+      if (traceFor !== hash) return;
+      traceProblem = String(err);
+      drawCursor();
+    });
+}
+
+/** The first index of a sorted list that is not below a value. */
+function firstAtLeast(list: number[], v: number): number {
+  let [lo, hi] = [0, list.length];
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] < v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The cursor's speed, acceleration and jerk around the selected note (or the playback line), and the note's own cursor numbers. */
+function drawCursor() {
+  const canvas = maybe<HTMLCanvasElement>("#pi-cursor");
+  const rowsBox = maybe<HTMLElement>("#pi-cursor-rows");
+  if (!canvas || !rowsBox || !data || !targets.length) return;
+  wantTrace();
+  // the note's own numbers; always the same rows, so nothing jumps
+  const n = noteOf.get(targets[sel].i);
+  const show = (v: number | null | undefined, digits: number, unit: string) => (typeof v === "number" ? `${v.toFixed(digits)} ${unit}` : "—");
+  const rows: [string, string][] = [
+    ["On the circle before the press", show(n?.on_circle_ms, 0, "ms")],
+    ["Top speed on the way in", show(n?.cur_top, 1, "radii/s")],
+    ["Speed at the press", show(n?.cur_press, 1, "radii/s")],
+    ["Hardest braking", show(n?.cur_brake, 0, "radii/s²")],
+  ];
+  rowsBox.replaceChildren(rowsTable(rows));
+
+  const bands = [
+    { name: "speed", list: trace?.speed, signed: false },
+    { name: "acceleration", list: trace?.accel, signed: true },
+    { name: "jerk", list: trace?.jerk, signed: true },
+  ];
+  const bh = 64;
+  const { g, W } = fit(canvas, bands.length * bh + 16);
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "middle";
+  if (!trace) {
+    g.fillStyle = css("--muted");
+    g.textAlign = "center";
+    g.fillText(traceProblem ? `The cursor could not be traced: ${traceProblem}`.slice(0, 90) : mapOnly ? "No play, so no cursor" : "Tracing the cursor…", W / 2, (bands.length * bh) / 2);
+    return;
+  }
+  const r = rate();
+  const centre = (playing ? playT : targets[sel].t) / r; // real ms
+  const [from, to] = [centre - 1000, centre + 1000];
+  const lw = 92;
+  const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
+  const [i0, i1] = [Math.max(0, firstAtLeast(trace.t_real_ms, from) - 1), Math.min(trace.t_real_ms.length, firstAtLeast(trace.t_real_ms, to) + 1)];
+  bands.forEach((band, b) => {
+    const top = b * bh + 2;
+    const h = bh - 8;
+    g.fillStyle = css("--bg");
+    g.fillRect(lw, top, W - lw - 4, h);
+    const list = band.list ?? [];
+    // the scale is set by the bulk of the values (19 in 20), so one spike doesn't flatten everything else; a spike runs off the edge
+    const sizes: number[] = [];
+    for (let i = i0; i < i1; i++) if (typeof list[i] === "number") sizes.push(Math.abs(list[i] as number));
+    sizes.sort((a, b) => a - b);
+    const peak = (sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(sizes.length * 0.95))] * 1.25 : 0) || 1;
+    const Y = (v: number) => (band.signed ? top + h / 2 - (v / peak) * (h / 2 - 2) : top + h - 2 - (v / peak) * (h - 4));
+    // the notes' exact times, the selected one bright
+    for (let k = 0; k < targets.length; k++) {
+      const x = X(targets[k].t / r);
+      if (x < lw || x > W - 4) continue;
+      g.strokeStyle = k === sel ? css("--accent") : css("--line");
+      g.lineWidth = k === sel ? 1.5 : 1;
+      g.beginPath();
+      g.moveTo(x, top);
+      g.lineTo(x, top + h);
+      g.stroke();
+    }
+    if (band.signed) {
+      g.strokeStyle = css("--muted");
+      g.lineWidth = 0.5;
+      g.beginPath();
+      g.moveTo(lw, top + h / 2);
+      g.lineTo(W - 4, top + h / 2);
+      g.stroke();
+    }
+    g.save();
+    g.beginPath();
+    g.rect(lw, top, W - lw - 4, h);
+    g.clip();
+    g.strokeStyle = css("--hit-300");
+    g.lineWidth = 1.3;
+    g.beginPath();
+    let pen = false;
+    for (let i = i0; i < i1; i++) {
+      const v = list[i];
+      if (typeof v !== "number") {
+        pen = false;
+        continue;
+      }
+      const [x, y] = [X(trace!.t_real_ms[i]), Y(v)];
+      if (pen) g.lineTo(x, y);
+      else g.moveTo(x, y);
+      pen = true;
+    }
+    g.stroke();
+    if (playing) {
+      g.strokeStyle = css("--text");
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(X(centre), top);
+      g.lineTo(X(centre), top + h);
+      g.stroke();
+    }
+    g.restore();
+    g.fillStyle = css("--text");
+    g.textAlign = "left";
+    g.fillText(band.name, 0, top + 10);
+    g.fillStyle = css("--muted");
+    const size = peak >= 1e6 ? `${(peak / 1e6).toFixed(1)}M` : peak >= 1000 ? `${Math.round(peak / 1000)}k` : peak.toFixed(peak < 10 ? 1 : 0);
+    g.fillText(`${band.signed ? "±" : "0 to "}${size}`, 0, top + 26);
+  });
+  g.fillStyle = css("--muted");
+  g.textAlign = "center";
+  for (const ms of [-1000, -500, 0, 500, 1000]) g.fillText(ms === 0 ? "0 ms" : `${ms > 0 ? "+" : ""}${ms}`, Math.min(W - 22, Math.max(lw + 14, X(centre + ms))), bands.length * bh + 8);
+}
+
 function drawNotePanel() {
   const o = targets[sel];
   const n = noteOf.get(o.i);
@@ -1163,6 +1312,7 @@ function drawAll() {
   drawKeys();
   drawTiming();
   drawNotePanel();
+  drawCursor();
 }
 
 function select(i: number) {
@@ -1342,6 +1492,10 @@ function playView(): Node[] {
           el("canvas", { id: "pi-hist" }),
           el("p", { class: "pi-hist-line", id: "pi-hist-line" }),
           el("p", { class: "hint" }, ["How many hits landed how early (left) or late (right), in milliseconds. The white line is exactly on time; the dot marks your average."]),
+          el("h2", { class: "pi-gap" }, ["The cursor around this note"]),
+          el("div", { id: "pi-cursor-rows" }),
+          el("canvas", { id: "pi-cursor" }),
+          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Speeds are in circle radii per second. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; while playing, ← and → skip 5 seconds."]),
@@ -1733,6 +1887,7 @@ export function inspectMap(map: { map_hash: string; beatmap_id: number | null; a
 export async function inspect(p: Play, keepView = false, alone: string | null = null) {
   recordPlace();
   stopPlaying();
+  if (p.replay_hash !== traceFor) [trace, traceFor, traceProblem] = [null, "", ""]; // the last play's trace is let go
   mapOnly = alone !== null;
   aloneMods = alone ?? "";
   if (!keepView) sub = "play";

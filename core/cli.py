@@ -464,6 +464,9 @@ def run(argv):
     pm.add_argument("--input", required=True, help="a JSON file: {items: [{id, map, mods}], accuracy}")
     ex = sub.add_parser("export", help="bundle the plays the model's fit wants into one zip")
     ex.add_argument("--input", required=True, help="a JSON file: see export_plays")
+    tr = sub.add_parser("trace", help="the cursor's speed, acceleration and jerk at every frame of one play (made on demand, never stored)")
+    tr.add_argument("--replay", required=True)
+    tr.add_argument("--map", required=True)
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
     rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
@@ -524,6 +527,12 @@ def run(argv):
         return {"ok": True, **pp_maps(json.loads(Path(args.input).read_text(encoding="utf-8")))}
     if args.command == "export":
         return {"ok": True, **export_plays(json.loads(Path(args.input).read_text(encoding="utf-8")))}
+    if args.command == "trace":
+        import oops
+
+        got = oops.cursor_trace(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release())
+        # the positions are left out: the Play inspector already holds the cursor's track
+        return {"ok": True, **{k: got.get(k) for k in ("traced", "error", "frames", "rate", "t_real_ms", "speed", "accel", "jerk")}}
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}
 

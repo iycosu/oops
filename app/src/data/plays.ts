@@ -620,6 +620,15 @@ export interface InspectNote {
   wrong_note: number | null;
   press_err_ms: number | null;
   press_dist: number | null;
+  /** hits: how long the cursor had been on the circle when the key went down, real ms */
+  on_circle_ms?: number | null;
+  /** hits: the cursor's top speed on the move into the note, and its speed at the press (radii per second) */
+  cur_top?: number | null;
+  cur_press?: number | null;
+  /** hits: the hardest braking on that move (radii per second squared) */
+  cur_brake?: number | null;
+  /** hits: root mean square of the jerk on that move (radii per second cubed) */
+  cur_jerk?: number | null;
   extra_presses: number | null;
   extra_double: number | null;
   extra_stray: number | null;
@@ -641,6 +650,34 @@ export interface Inspect {
   frames: [number, number, number, number][];
   /** every key press: [time, x, y, key (1 or 2), time released] */
   presses: [number, number, number, number, number][];
+}
+
+/** The cursor's motion at every frame of one play, from the core. Lists of equal length; null where there is no value yet. */
+export interface CursorTrace {
+  traced: boolean;
+  error?: string;
+  rate: number;
+  /** real milliseconds (the map's own time divided by the play's speed) */
+  t_real_ms: number[];
+  /** circle radii per second */
+  speed: (number | null)[];
+  /** radii per second squared */
+  accel: (number | null)[];
+  /** radii per second cubed */
+  jerk: (number | null)[];
+}
+
+/** Ask the core for one play's cursor trace. About half a megabyte: made when a play is opened, and never stored. */
+export async function loadCursorTrace(replayHash: string): Promise<CursorTrace> {
+  if (isTauri()) return invoke<CursorTrace>("play_inspect", { replayHash, trace: true });
+  // the example: a made-up trace along the example play's own cursor frames
+  const res = await fetch("/demo-inspect.json");
+  const frames = ((await res.json()) as Inspect).frames;
+  const t = frames.map((f) => f[0]);
+  const speed = frames.map((f, i) => (i ? Math.hypot(f[1] - frames[i - 1][1], f[2] - frames[i - 1][2]) / 30 / Math.max(1, f[0] - frames[i - 1][0]) * 1000 : null));
+  const accel = speed.map((v, i) => (i > 1 && v !== null && speed[i - 1] !== null ? ((v - (speed[i - 1] as number)) / Math.max(1, t[i] - t[i - 1])) * 1000 : null));
+  const jerk = accel.map((v, i) => (i > 2 && v !== null && accel[i - 1] !== null ? ((v - (accel[i - 1] as number)) / Math.max(1, t[i] - t[i - 1])) * 1000 : null));
+  return { traced: true, rate: 1, t_real_ms: t, speed, accel, jerk };
 }
 
 /** Everything the Play inspector shows for one play. Takes up to a second or two. */
