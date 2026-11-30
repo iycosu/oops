@@ -1111,11 +1111,22 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
   if (!n.reached) return [["Result", "not reached (the play ended before this note)"]];
   const out: [string, string][] = [];
   out.push(["Result", n.judgement === 0 ? "miss" : String(n.judgement)]);
-  if (n.hit_err_ms !== null) out.push(["Timing", n.hit_err_ms === 0 ? "exactly on time" : `${Math.abs(n.hit_err_ms)} ms ${n.hit_err_ms > 0 ? "late" : "early"}`]);
-  if (n.key !== null) out.push(["Pressed with", `key ${n.key}`]);
-  if (n.off_dist !== null) out.push(["Press landed", `${Math.round(n.off_dist * 100)}% of the way from the centre to the edge`]);
-  if (n.off_along !== null) out.push(["… along the approach", `${fmt(n.off_along)} radii (+ is past the note)`]);
-  if (n.off_side !== null) out.push(["… to the side", `${fmt(n.off_side)} radii`]);
+  // these rows are always there, in the same order, so nothing jumps about from note to note
+  const none = n.judgement === 0 ? "missed" : "—";
+  out.push(["Timing", n.hit_err_ms !== null ? (n.hit_err_ms === 0 ? "exactly on time" : `${Math.abs(n.hit_err_ms)} ms ${n.hit_err_ms > 0 ? "late" : "early"}`) : none]);
+  out.push(["Pressed with", n.key !== null ? `key ${n.key}` : none]);
+  out.push(["Press landed", n.off_dist !== null ? `${Math.round(n.off_dist * 100)}% of the way from the centre to the edge` : none]);
+  out.push(["… along the approach", n.off_along !== null ? `${fmt(n.off_along)} radii (+ is past the note)` : none]);
+  out.push(["… to the side", n.off_side !== null ? `${fmt(n.off_side)} radii` : none]);
+  if (o.kind === "slider") {
+    out.push(["Slider break", n.slider_break ? (n.sb_cause === "k" ? "yes, the key was let go" : n.sb_cause === "a" ? "yes, the cursor left the ball" : "yes") : "no"]);
+    out.push(["Slider end", n.tail_dropped ? "dropped" : "held"]);
+  } else {
+    out.push(["Slider break", "not a slider"]);
+    out.push(["Slider end", "not a slider"]);
+  }
+  // rows that only some notes have come after the fixed ones
+  if (o.kind === "slider" && (n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
   if (n.judgement === 0) {
     out.push(["Why it was missed", n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : "—"]);
     if (n.press_err_ms !== null) out.push(["Nearest press", `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}`]);
@@ -1123,15 +1134,6 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
   }
   if (n.wrong_note) out.push(["Wrong note", "the press landed on another note that was on screen"]);
   if ((n.extra_presses ?? 0) > 0) out.push(["Extra presses", `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)`]);
-  // the two slider rows are always there, so the rows below them don't jump about from note to note
-  if (o.kind === "slider") {
-    out.push(["Slider break", n.slider_break ? (n.sb_cause === "k" ? "yes, the key was let go" : n.sb_cause === "a" ? "yes, the cursor left the ball" : "yes") : "no"]);
-    out.push(["Slider end", n.tail_dropped ? "dropped" : "held"]);
-    if ((n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
-  } else {
-    out.push(["Slider break", "not a slider"]);
-    out.push(["Slider end", "not a slider"]);
-  }
   return out;
 }
 
