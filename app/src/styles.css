@@ -1959,3 +1959,21 @@ td.none {
 .sk-tiles.sk-general > .sk-tile:first-child {
   grid-column: 1 / -1;
 }
+
+/* the pp trainer's list */
+.tr-pp-table {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.tr-pp-table .tr-title {
+  font-weight: 600;
+}
+
+.tr-like {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}

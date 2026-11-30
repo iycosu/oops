@@ -234,17 +234,18 @@ export interface PpPick {
 
 /**
  * The pool as suggestions, one entry per map (its mod choice nearest the
- * player's top play). Only maps whose pp sits around the player's top pp
- * play are kept (between `low` and `high` times it), and only if they would
- * add to the total; the nearest to the top play comes first. Players rarely
- * jump far past their top play, so the biggest number is not what is looked for.
+ * target). Only maps whose pp sits around `target` are kept (between `low`
+ * and `high` times it), and only if they would add to the total; the nearest
+ * to the target comes first. The target is the player's top pp play unless
+ * they set another: players rarely jump far past their top play, so the
+ * biggest number is not what is looked for.
  */
-export function rankAroundTop(pool: { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null }[], best: Map<string, number>, low = TRAINER.pp_around_top_low, high = TRAINER.pp_around_top_high): PpPick[] {
-  const top = Math.max(0, ...best.values());
-  const away = (pp: number) => Math.abs(pp - top);
+export function rankAroundTop(pool: { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null }[], best: Map<string, number>, target: number | null = null, low = TRAINER.pp_around_top_low, high = TRAINER.pp_around_top_high): PpPick[] {
+  const aim = target ?? Math.max(0, ...best.values());
+  const away = (pp: number) => Math.abs(pp - aim);
   const perMap = new Map<string, PpPick>();
   for (const x of pool) {
-    if (typeof x.pp !== "number" || x.pp < top * low || x.pp > top * high) continue;
+    if (typeof x.pp !== "number" || x.pp < aim * low || x.pp > aim * high) continue;
     const gain = ppGain(best, x.candidate.map_hash, x.pp);
     const was = perMap.get(x.candidate.map_hash);
     if (gain > 0 && (!was || away(x.pp) < away(was.pp))) perMap.set(x.candidate.map_hash, { candidate: x.candidate, pp: x.pp, stars: x.stars, gain, held: best.get(x.candidate.map_hash) ?? null, like: x.like });

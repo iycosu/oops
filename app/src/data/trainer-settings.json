@@ -20,11 +20,12 @@
     6,
     9
   ],
-  "pp_pool": 200,
+  "pp_pool": 3000,
   "pp_top_plays": 50,
-  "pp_shown": 3,
   "pp_profile_maps": 25,
   "pp_stretch_points": 30,
   "pp_around_top_low": 0.85,
-  "pp_around_top_high": 1.1
+  "pp_around_top_high": 1.1,
+  "pp_step": 16,
+  "pp_rows": 100
 }

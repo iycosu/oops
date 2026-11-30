@@ -100,9 +100,12 @@ describe("the pp trainer", () => {
     const best = new Map([["top", 300], ["held", 290]]);
     const like = src("t", 300, {});
     const x = (hash: string, mods: string, pp: number | null) => ({ candidate: cand(hash, mods, 700), like, pp, stars: 6 });
-    const got = rankAroundTop([x("far", "", 420), x("low", "", 200), x("near", "", 310), x("under", "", 280), x("held", "", 285), x("two", "", 270), x("two", "HD", 296), x("bad", "", null)], best, 0.85, 1.1);
+    const got = rankAroundTop([x("far", "", 420), x("low", "", 200), x("near", "", 310), x("under", "", 280), x("held", "", 285), x("two", "", 270), x("two", "HD", 296), x("bad", "", null)], best, null, 0.85, 1.1);
     // 420 is too far past the top play, 200 too far under it; "held" adds nothing; "two" is taken under HD, the nearer one
     expect(got.map((p) => [p.candidate.map_hash, p.candidate.mods, p.pp])).toEqual([["two", "HD", 296], ["near", "", 310], ["under", "", 280]]);
     expect(got.every((p) => p.gain > 0)).toBe(true);
+    // a target the player set: maps around 200 pp now, nearest first
+    const all = [x("far", "", 420), x("low", "", 200), x("near", "", 310), x("mid", "", 215)];
+    expect(rankAroundTop(all, best, 200, 0.85, 1.1).map((p) => p.candidate.map_hash)).toEqual(["low", "mid"]);
   });
 });
