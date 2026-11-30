@@ -440,7 +440,9 @@ function paint() {
     else if (!stats) main.append(el("p", { class: "hint" }, ["Working the graphs out…"]));
     else if (!ctx.all) main.append(el("p", { class: "hint" }, ["No complete plays in this time range yet, leaving out failed and No Fail plays (or they are still being judged on the Plays tab), so only the level graphs have anything to show."]));
   }
-  const grid = el("div", { class: "sk-tiles" }, shown.map((x) => tile(x.g, ctx, x.open)));
+  // on General's page its own graph leads and is the largest, unless it was put away
+  const lead = page === "general" && shown[0]?.g.id === "level";
+  const grid = el("div", { class: lead ? "sk-tiles sk-general" : "sk-tiles" }, shown.map((x) => tile(x.g, ctx, x.open)));
   if (!shown.length) grid.append(el("p", { class: "empty" }, ["Every graph on this page is put away. Bring one back from the bar below."]));
   main.append(grid);
   if (put.length) {
