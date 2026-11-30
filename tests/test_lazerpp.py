@@ -71,8 +71,26 @@ def test_a_small_map_end_to_end():
     assert dt["star_rating"] > attrs["star_rating"] and hr["star_rating"] > attrs["star_rating"]
     assert hr_playable.objects[0].y == 384 - 100  # Hard Rock flips the map
     # a mod the translation doesn't cover gets no number, never a wrong one
-    assert lazerpp.score_pp(attrs, playable, dict(full, mods={"FL": {}})) is None
     assert lazerpp.score_pp(attrs, playable, dict(full, mods={"RX": {}})) is None
+    # Flashlight needs the map worked out with Flashlight; given a map without it, no number rather than a wrong one
+    assert lazerpp.score_pp(attrs, playable, dict(full, mods={"FL": {}})) is None
+
+
+def test_flashlight_adds_to_the_map_and_the_play():
+    plain, plain_playable = lazerpp.map_attributes(SMALL_MAP, {})
+    fl, fl_playable = lazerpp.map_attributes(SMALL_MAP, {"FL": {}})
+    hdfl, _ = lazerpp.map_attributes(SMALL_MAP, {"FL": {}, "HD": {}})
+    assert plain["flashlight"] is None and fl["flashlight"] > 0
+    assert hdfl["flashlight"] > fl["flashlight"]  # Hidden makes Flashlight harder
+    assert fl["star_rating"] > plain["star_rating"]
+    assert (fl["aim"], fl["speed"]) == (plain["aim"], plain["speed"])  # Flashlight leaves the other skills alone
+    full = dict(accuracy=1.0, max_combo=fl["max_combo"], great=68, ok=0, meh=0, miss=0, slider_tail_hit=2, large_tick_miss=0)
+    without = lazerpp.score_pp(plain, plain_playable, dict(full, mods={}))
+    with_fl = lazerpp.score_pp(fl, fl_playable, dict(full, mods={"FL": {}}))
+    assert with_fl["pp"] > without["pp"] and with_fl["flashlight"] > 0 and without["flashlight"] == 0
+    # misses, a broken combo and lower accuracy all cost Flashlight pp
+    worse = lazerpp.score_pp(fl, fl_playable, dict(full, mods={"FL": {}}, accuracy=0.95, great=58, ok=8, miss=2, max_combo=30))
+    assert 0 < worse["flashlight"] < with_fl["flashlight"]
 
 
 def test_the_core_command_gives_pp_and_reasons(tmp_path):
@@ -81,9 +99,10 @@ def test_the_core_command_gives_pp_and_reasons(tmp_path):
     items = [
         {"id": "a", "map": str(tmp_path / "m.osu"), "mods": "[]", "accuracy": 1.0, "max_combo": 80, "statistics": json.dumps(stats)},
         {"id": "b", "map": str(tmp_path / "m.osu"), "mods": [{"acronym": "DT", "settings": {"speed_change": 1.3}}], "accuracy": 1.0, "max_combo": 80, "statistics": stats},
-        {"id": "c", "map": str(tmp_path / "m.osu"), "mods": [{"acronym": "FL"}], "accuracy": 1.0, "max_combo": 80, "statistics": stats},
+        {"id": "c", "map": str(tmp_path / "m.osu"), "mods": [{"acronym": "RX"}], "accuracy": 1.0, "max_combo": 80, "statistics": stats},
         {"id": "d", "map": str(tmp_path / "nope.osu"), "mods": [], "accuracy": 1.0, "max_combo": 80, "statistics": stats},
         {"id": "e", "map": str(tmp_path / "m.osu"), "mods": [], "accuracy": "x", "max_combo": 80, "statistics": stats},
+        {"id": "f", "map": str(tmp_path / "m.osu"), "mods": [{"acronym": "FL"}], "accuracy": 1.0, "max_combo": 80, "statistics": stats},
     ]
     (tmp_path / "list.json").write_text(json.dumps(items), encoding="utf-8")
     p = subprocess.run([sys.executable, str(ROOT / "core" / "cli.py"), "pp-many", "--list", str(tmp_path / "list.json")], capture_output=True, text=True)
@@ -92,6 +111,7 @@ def test_the_core_command_gives_pp_and_reasons(tmp_path):
     by = {r["id"]: r for r in out["results"]}
     assert by["a"]["pp"] > 0 and by["b"]["pp"] > by["a"]["pp"]
     assert (by["c"]["pp"], by["c"]["why"]) == (None, "mod")
+    assert by["f"]["pp"] > by["a"]["pp"]  # the same play with Flashlight
     assert (by["d"]["pp"], by["d"]["why"]) == (None, "map")
     assert (by["e"]["pp"], by["e"]["why"]) == (None, "score")
 

@@ -957,8 +957,91 @@ def sum_cognition(reading, flashlight):
     return norm(PERFORMANCE_NORM_EXPONENT, reading, flashlight * clamp(flashlight / reading, 0.25, 1.0))
 
 
+def flashlight_eval(cur, hidden_any, hidden_fades_notes):
+    """FlashlightEvaluator.EvaluateDifficultyOf"""
+    b = cur.base
+    if b.kind == "spinner":
+        return 0.0
+    max_opacity_bonus, hidden_bonus = 0.4, 0.2
+    min_velocity, slider_multiplier, min_angle_multiplier = 0.5, 1.3, 0.2
+    scaling = 52.0 / b.radius
+    small_dist_nerf = 1.0
+    cumulative = 0.0
+    difficulty = 0.0
+    last = cur
+    angle_repeats = 0.0
+    for i in range(min(cur.index, 10)):
+        other = cur.previous(i)
+        ob = other.base
+        cumulative += last.adjusted_delta
+        if ob.kind != "spinner":
+            jump = _dist(b.stacked, ob.stacked_end)
+            if i == 0:
+                small_dist_nerf = min(1.0, jump / 75.0)
+            stack_nerf = min(1.0, (other.lazy_jump / scaling) / 25.0)
+            opacity_bonus = 1.0 + max_opacity_bonus * (1.0 - cur.opacity_at(ob.t, hidden_fades_notes))
+            difficulty += stack_nerf * opacity_bonus * scaling * jump / cumulative
+            if other.angle is not None and cur.angle is not None and abs(other.angle - cur.angle) < 0.02:
+                angle_repeats += max(1.0 - 0.1 * i, 0.0)
+        last = other
+    difficulty = power(small_dist_nerf * difficulty, 2)
+    if hidden_any:
+        difficulty *= 1.0 + hidden_bonus
+    difficulty *= min_angle_multiplier + (1.0 - min_angle_multiplier) / (angle_repeats + 1.0)
+    slider_bonus = 0.0
+    if b.kind == "slider":
+        pixel_travel = cur.lazy_travel / scaling
+        slider_bonus = power(max(0.0, pixel_travel / cur.travel_time - min_velocity), 0.5)
+        slider_bonus *= pixel_travel
+        if b.repeats > 0:
+            slider_bonus /= b.repeats + 1
+    return difficulty + slider_bonus * slider_multiplier
+
+
+class Flashlight:
+    """Skills/Flashlight.cs on StrainSkill: the peak strain of each 400 ms section, summed."""
+
+    SECTION = 400
+
+    def __init__(self, hidden_any, hidden_fades_notes, total_objects):
+        self.hidden_any = hidden_any
+        self.hidden_fades_notes = hidden_fades_notes
+        self.total_objects = total_objects
+        self.current_strain = 0.0
+        self.peaks = []
+        self.section_peak = 0.0
+        self.section_end = 0.0
+
+    @staticmethod
+    def _decay(ms):
+        return power(0.15, ms / 1000)
+
+    def process(self, cur):
+        if cur.index == 0:
+            self.section_end = math.ceil(cur.start / self.SECTION) * self.SECTION
+        while cur.start > self.section_end:
+            self.peaks.append(self.section_peak)
+            # the strain the section starts from: what is left of the last object's
+            self.section_peak = self.current_strain * self._decay(self.section_end - cur.previous(0).start)
+            self.section_end += self.SECTION
+        self.current_strain *= self._decay(cur.delta)
+        d = flashlight_eval(cur, self.hidden_any, self.hidden_fades_notes)
+        d *= 0.985 + power(max(0, cur.od), 2) / 4000
+        self.current_strain += d * 0.058
+        self.section_peak = max(self.current_strain, self.section_peak)
+
+    def difficulty_value(self):
+        n = self.total_objects
+        total = sum(self.peaks) + self.section_peak
+        return total * (0.7 + 0.1 * min(1.0, n / 200.0) + (0.2 * min(1.0, (n - 200) / 200.0) if n > 200 else 0.0))
+
+
+def flashlight_to_performance(difficulty):
+    return 25 * power(difficulty, 2)
+
+
 def calculate(playable):
-    """The difficulty attributes of a playable beatmap (see beatmap.Playable). Flashlight is not included."""
+    """The difficulty attributes of a playable beatmap (see beatmap.Playable)."""
     objs = playable.objects
     counts = dict(
         circles=sum(1 for o in objs if o.kind == "circle"),
@@ -982,11 +1065,14 @@ def calculate(playable):
     speed = Speed()
     hd = playable.mods.get("HD")
     reading = Reading(hd is not None and not hd.get("only_fade_approach_circles"))
+    flashlight = Flashlight(hd is not None, hd is not None and not hd.get("only_fade_approach_circles"), len(objs)) if "FL" in playable.mods else None
     for d in dhos:
         aim.process(d)
         aim_no_sliders.process(d)
         speed.process(d)
         reading.process(d)
+        if flashlight:
+            flashlight.process(d)
 
     aim_value = aim.difficulty_value()
     aim_ns_value = aim_no_sliders.difficulty_value()
@@ -1009,14 +1095,15 @@ def calculate(playable):
     speed_rating = math.sqrt(speed_value) * 0.0675
     reading_rating = math.sqrt(reading_value) * 0.0675
 
+    flashlight_rating = math.sqrt(flashlight.difficulty_value()) * 0.0675 if flashlight else None
     base = norm(PERFORMANCE_NORM_EXPONENT, difficulty_to_performance(aim_rating), difficulty_to_performance(speed_rating),
-                sum_cognition(difficulty_to_performance(reading_rating), 0.0))
+                sum_cognition(difficulty_to_performance(reading_rating), flashlight_to_performance(flashlight_rating) if flashlight else 0.0))
     attrs.update(
         star_rating=(base * PERFORMANCE_BASE_MULTIPLIER) ** (1 / 3) if base > 0 else 0.0,
         aim=aim_rating, speed=speed_rating, reading=reading_rating, slider_factor=slider_factor,
         aim_difficult_slider_count=aim.difficult_sliders(), speed_note_count=speed_notes,
         aim_difficult_strain_count=aim_strain_count, speed_difficult_strain_count=speed_strain_count,
         reading_difficult_note_count=reading_note_count, aim_top_weighted_slider_factor=aim_slider_factor,
-        speed_top_weighted_slider_factor=speed_slider_factor,
+        speed_top_weighted_slider_factor=speed_slider_factor, flashlight=flashlight_rating,
     )
     return attrs

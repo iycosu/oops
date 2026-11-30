@@ -5,15 +5,15 @@ import math
 
 from .beatmap import PREEMPT_MAX, PREEMPT_MID, PREEMPT_MIN, difficulty_range, inverse_difficulty_range
 from .difficulty import (PERFORMANCE_BASE_MULTIPLIER, PERFORMANCE_NORM_EXPONENT, clamp, difficulty_to_performance, erf, erf_inv, lerp,
-                         logistic, norm, power, reverse_lerp, smoothstep, sum_cognition)
+                         flashlight_to_performance, logistic, norm, power, reverse_lerp, smoothstep, sum_cognition)
 
 SQRT2 = 1.4142135623730950
 
-# Mods this translation covers. Some change the difficulty (EZ, HR, HD, DT / NC, HT / DC, DA), some the pp
+# Mods this translation covers. Some change the difficulty (EZ, HR, HD, DT / NC, HT / DC, DA, FL), some the pp
 # formula (NF, SO), and the rest change neither. A play with any other mod gets no pp from this code:
-# either the mod changes the map in a way not translated here (Flashlight, Random, Target Practice, ...)
+# either the mod changes the map in a way not translated here (Random, Target Practice, ...)
 # or it has its own rules in the formula (Relax, Autopilot, Touch Device, Blinds, Traceable, ...).
-SUPPORTED = {"EZ", "HR", "HD", "DT", "NC", "HT", "DC", "DA", "NF", "SO", "SD", "PF", "CL", "MR", "AC", "MU", "NS", "SG", "AL"}
+SUPPORTED = {"EZ", "HR", "HD", "DT", "NC", "HT", "DC", "DA", "FL", "NF", "SO", "SD", "PF", "CL", "MR", "AC", "MU", "NS", "SG", "AL"}
 
 
 def calculate(attrs, playable, score):
@@ -172,9 +172,21 @@ def calculate(attrs, playable, score):
         reading_value *= _penalty(effective_miss + aim_breaks, attrs["reading_difficult_note_count"])
     reading_value *= power(accuracy, 3)
 
-    cognition = sum_cognition(reading_value, 0.0)
+    # flashlight
+    flashlight_value = 0.0
+    if "FL" in mods:
+        if attrs.get("flashlight") is None:
+            return None  # the map was worked out without Flashlight: a caller's mistake, so no number rather than a wrong one
+        flashlight_value = flashlight_to_performance(attrs["flashlight"])
+        if effective_miss > 0:
+            flashlight_value *= 0.97 * power(1 - power(effective_miss / total_hits, 0.775), power(effective_miss, 0.875))
+        if attrs["max_combo"] > 0:
+            flashlight_value *= min(power(max_combo, 0.8) / power(attrs["max_combo"], 0.8), 1.0)
+        flashlight_value *= 0.5 + accuracy / 2.0
+
+    cognition = sum_cognition(reading_value, flashlight_value)
     total = norm(PERFORMANCE_NORM_EXPONENT, aim_value, speed_value, accuracy_value, cognition) * multiplier
-    return dict(pp=total, aim=aim_value, speed=speed_value, accuracy=accuracy_value, reading=reading_value,
+    return dict(pp=total, aim=aim_value, speed=speed_value, accuracy=accuracy_value, reading=reading_value, flashlight=flashlight_value,
                 effective_miss_count=effective_miss, speed_deviation=speed_deviation, approach_rate=approach_rate)
 
 

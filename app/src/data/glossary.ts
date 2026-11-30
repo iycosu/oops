@@ -19,7 +19,7 @@ export const TERMS: Term[] = [
     text: [
       "Performance points: osu!'s own number for how good a play was. A harder map, higher accuracy, fewer misses and a longer combo all raise it.",
       "The pp shown here is worked out on your PC with the formula osu! publishes, from the map and the play's accuracy, combo, hit counts and mods. It is an estimate. In testing it matched osu!lazer's own pp to within 0.01 on all 438 plays tried, but only the number on the osu! website is official, and that one changes whenever osu! changes its formula. Settings shows which osu! release the app's copy follows.",
-      "A play shows a dash instead of pp when it was failed, when it used a mod the app's copy of the formula doesn't cover (Flashlight, Relax, Autopilot and the fun mods that change the map), or when the map's file is no longer on this PC. Plays brought over from osu!stable can be a little off. Maps that aren't ranked get a number here even though the website gives them none.",
+      "A play shows a dash instead of pp when it was failed, when it used a mod the app's copy of the formula doesn't cover (Relax, Autopilot and the fun mods that change the map), or when the map's file is no longer on this PC. Plays brought over from osu!stable can be a little off, and Flashlight plays are worked out by the same published formula but have not yet been checked against osu!lazer's own numbers. Maps that aren't ranked get a number here even though the website gives them none.",
       "pp is not part of oO!ps levels and is never used to check them.",
     ],
   },

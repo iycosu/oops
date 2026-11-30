@@ -23,7 +23,7 @@ Both were carried over from the project's earlier replay script, and a test conf
 
 It is a translation into Python of osu!'s own difficulty and performance calculation for osu!standard, from the published source of osu!lazer `2026.1117.0` (and the slider path code of osu!framework), both by ppy Pty Ltd under the MIT licence. `lazerpp/NOTICE.md` carries their copyright notice and licence, which must stay with the code and goes into the installer. It has nothing to do with the oO!ps model and is never used to check it.
 
-What it gives is an estimate, not an official number. A test holds it to lazer's own pp on real plays (within 0.02 pp; in a wider private check, 438 of 438 plays were within 0.01). It covers the mods NM, EZ, HR, HD, DT, NC, HT, DC, DA, NF, SO, SD, PF, CL and MR; a play with any other mod gets no number. Flashlight is not translated. When osu! changes its formula, this copy has to be brought up to date by hand and `LAZER_VERSION` changed, after which the app works every play's pp out again.
+What it gives is an estimate, not an official number. A test holds it to lazer's own pp on real plays (within 0.02 pp; in a wider private check, 438 of 438 plays were within 0.01). It covers the mods NM, EZ, HR, HD, DT, NC, HT, DC, DA, FL, NF, SO, SD, PF, CL and MR; a play with any other mod gets no number. Flashlight is translated but has not been checked against lazer's own numbers (no Flashlight plays were to hand); the tests only hold it to sensible behaviour. When osu! changes its formula, this copy has to be brought up to date by hand and `LAZER_VERSION` changed, after which the app works every play's pp out again.
 
 ## Where `judge.py` and `mapnotes.py` come from
 
