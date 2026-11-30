@@ -208,7 +208,7 @@ function paint() {
     card("Misses", [el("span", { class: s.misses ? "sb-miss" : "" }, [String(s.misses)])]),
     card("Slider breaks", [String(s.slider_breaks)]),
     card("Slider ends dropped", [String(s.tails_dropped)]),
-    card("Notelocks", [String(s.notelocks)]),
+    card("Wrong-note misses", [String(s.wrongNoteMisses)]),
     card("Extra presses", [String(s.extra_presses)]),
   ]);
 
@@ -217,7 +217,7 @@ function paint() {
     el("p", { class: "pi-title" }, [title]),
     checkinBox(),
     cards,
-    ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, notelocks and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
+    ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
     el("section", { class: "ci-sub" }, [
       el("h2", {}, ["UR across the session"]),
       el("canvas", { id: "cs-ur" }),

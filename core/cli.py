@@ -5,6 +5,10 @@
     oops-core judge-many --list <file>
     oops-core inspect --replay <file> --map <file>
     oops-core pp-many --list <file>
+    oops-core score-many --list <file> --cache <folder>
+    oops-core levels --plays <file> --cache <folder>
+    oops-core map --map <file> --mods <lazer's mods as JSON> --cache <folder>
+    oops-core reference-check --reference <folder> --maps <folder>
 
 It prints one line of JSON and exits. `{"ok": true, ...}` on success;
 `{"ok": false, "error": "..."}` with exit code 1 when the command itself
@@ -12,7 +16,11 @@ could not run (a file missing, a bad argument). A play that can't be judged
 is still a success: its header says `judged: false` and why.
 
 The app ships this packed into a small program, so players never install
-Python. Standard library only.
+Python. Judging and pp need the standard library only; the model's scoring
+(score-many, levels, map) needs numpy.
+
+Every number of the model comes from the release folder beside this file
+(release/<name>/*.json). Nothing of a fit is written into code here.
 """
 import argparse
 import json
@@ -22,7 +30,182 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `judge` is found when run as a plain script
 
-CLI_VERSION = 1
+CLI_VERSION = 2
+PINNED_RELEASE = "fit-v13"  # the model release this build of the app uses: a folder name under release/
+
+
+def release_folder():
+    """Where the pinned release's files are: beside this file, also inside the packed program."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "release" / PINNED_RELEASE
+
+
+_release = None
+
+
+def release():
+    """The pinned release, loaded once per run."""
+    global _release
+    if _release is None:
+        import oops
+
+        _release = oops.load_release(str(release_folder()))
+    return _release
+
+
+def stamp():
+    """What every stored result is kept under: a change in any part means score again."""
+    import numpy
+    import oops
+
+    rel = release()
+    return {"model": rel["model"], "core_version": oops.CORE_VERSION, "format_version": oops.FORMAT_VERSION, "numpy_major": int(numpy.__version__.split(".")[0])}
+
+
+def stamp_text(st=None):
+    st = st or stamp()
+    return f'{st["model"]} / core {st["core_version"]} / format {st["format_version"]} / numpy {st["numpy_major"]}'
+
+
+def entry_file(cache, key):
+    """Where a map entry is kept: one compressed file per map and mod combination, under the stamp."""
+    import hashlib
+
+    st = stamp()
+    folder = f'{st["model"]}-{st["core_version"]}-f{st["format_version"]}-np{st["numpy_major"]}'.replace(" ", "")
+    name = hashlib.sha256(json.dumps(list(key), separators=(",", ":")).encode()).hexdigest()[:40]
+    return Path(cache) / folder / name[:2] / f"{name}.json.gz"
+
+
+def load_entry(cache, key):
+    import gzip
+
+    f = entry_file(cache, key)
+    if not f.is_file():
+        return None
+    try:
+        with gzip.open(f, "rt", encoding="utf-8") as h:
+            entry = json.load(h)
+        return entry if list(entry.get("key") or []) == list(key) else None
+    except Exception:  # noqa: BLE001 - a damaged cache file is made again
+        return None
+
+
+def save_entry(cache, entry):
+    import gzip
+    import os
+
+    f = entry_file(cache, entry["key"])
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as h:
+        json.dump(clean(entry), h, separators=(",", ":"))
+    os.replace(tmp, f)  # whole or not at all, also with two programs writing at once
+
+
+def map_summary(entry):
+    """The small part of a map entry the app keeps in its database (the tables and per-note lists stay in the cache file)."""
+    keep = ("key", "scored", "reasons", "error", "map", "map_level", "map_level_low_confidence", "claimed", "counts", "model", "core_version")
+    return {k: entry[k] for k in keep if k in entry}
+
+
+def map_entry(cache, osu_bytes, mods, settings=""):
+    """A map's entry from the cache, or scored now and kept. Returns (entry, whether it was made now)."""
+    import mapnotes
+    import oops
+
+    key = list(mapnotes.map_key(osu_bytes, mods, settings))
+    entry = load_entry(cache, key)
+    if entry is not None:
+        return entry, False
+    entry = oops.score_map(osu_bytes, key[1], key[2], release())
+    if entry.get("key"):
+        save_entry(cache, entry)
+    return entry, True
+
+
+def score_many(items, cache):
+    """Judge and value each play. One answer per play: {"id", "header", "map_key", "boards"} (no per-note lists:
+    those are made again when a play is opened), plus the summaries of the maps scored on the way."""
+    import oops
+
+    rel = release()
+    results, maps = [], {}
+    for item in items:
+        try:
+            osr_bytes = Path(item["replay"]).read_bytes()
+            osu_bytes = Path(item["map"]).read_bytes()
+            # the map's key needs the play's mods: first as lazer stored them, and if the replay turns out to say otherwise, as the replay says
+            entry = None
+            try:
+                entry, new = map_entry(cache, osu_bytes, _mods_list(item.get("mods")))
+            except ValueError:
+                entry = None
+            try:
+                got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry if entry and entry.get("key") else None, notes=False)
+            except ValueError:
+                judged = oops.judge.judge_play(osr_bytes, osu_bytes, rel["mods"])["header"]
+                entry, new = map_entry(cache, osu_bytes, judged["key_mods"], judged["key_settings"])
+                got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry, notes=False)
+            if got.get("map_key") and (entry is None or list(entry.get("key") or []) != list(got["map_key"])):
+                entry, new = map_entry(cache, osu_bytes, got["map_key"][1], got["map_key"][2])
+            if entry is not None and entry.get("key"):
+                maps[json.dumps(entry["key"])] = map_summary(entry)
+            results.append({"id": item["id"], "header": got["header"], "map_key": got.get("map_key"), "boards": got.get("boards") or {}})
+        except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
+            results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
+    return {"stamp": stamp(), "results": results, "maps": list(maps.values())}
+
+
+def _mods_list(mods):
+    """lazer's stored mods as the list form the core takes: ["HD", {"acronym": "DT", "settings": {...}}]."""
+    if isinstance(mods, str):
+        mods = json.loads(mods or "[]")
+    out = []
+    for m in mods or []:
+        if isinstance(m, str):
+            out.append(m)
+        elif isinstance(m, dict) and m.get("acronym"):
+            out.append({"acronym": m["acronym"], "settings": m.get("settings") or {}} if m.get("settings") else m["acronym"])
+    return out
+
+
+def levels_now(data, cache):
+    """The display level per board from stored plays. data: {"plays": [{"header", "map_key", "boards"}, ...],
+    "facts": {replay sha256: {"map_status", "signed_in"}}, "as_of": seconds or null}."""
+    import oops
+
+    tables = {}
+    for p in data["plays"]:
+        key = p.get("map_key")
+        if not key or tuple(key) in tables:
+            continue
+        entry = load_entry(cache, key)
+        if entry is not None and entry.get("scored"):
+            tables[tuple(key)] = entry["expected"]
+    out = oops.levels(data["plays"], tables, release(), facts=data.get("facts") or None, as_of=data.get("as_of"))
+    rel = release()
+    return {"stamp": stamp(), "board_list": [{"id": b["id"], "name": b["name"]} for b in rel["boards"]["boards"] if b.get("shown", True)],
+            "min_plays": rel["boards"].get("display_level_min_plays", 20), **out}
+
+
+def reference_check(reference, maps):
+    """Run the release's reference plays through the three calls and compare with the stored outputs."""
+    import contextlib
+    import io
+    import shutil
+    import tempfile
+
+    import check_reference
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / PINNED_RELEASE
+        shutil.copytree(release_folder(), folder)
+        shutil.copytree(reference, folder / "reference")
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            passed = check_reference.run(str(folder), str(maps))
+    return {"passed": bool(passed), "log": log.getvalue().strip().splitlines(), "stamp": stamp()}
 
 
 def clean(value):
@@ -124,6 +307,19 @@ def run(argv):
     i.add_argument("--map", required=True)
     pp = sub.add_parser("pp-many", help="pp for several plays in one go, by osu!'s published formula")
     pp.add_argument("--list", required=True, help='a JSON file: [{"id", "map": <file>, "mods": [...], "accuracy", "max_combo", "statistics": {...}}, ...]')
+    sm = sub.add_parser("score-many", help="judge and value several plays; map entries are kept in the cache folder")
+    sm.add_argument("--list", required=True, help='a JSON file: [{"id", "replay": <file>, "map": <file>, "mods": lazer\'s mods}, ...]')
+    sm.add_argument("--cache", required=True)
+    lv = sub.add_parser("levels", help="the display level per board from stored plays")
+    lv.add_argument("--plays", required=True, help='a JSON file: {"plays": [...], "facts": {...}, "as_of": null}')
+    lv.add_argument("--cache", required=True)
+    mp = sub.add_parser("map", help="one map under one mod combination, with every per-note field (for Map analysis)")
+    mp.add_argument("--map", required=True)
+    mp.add_argument("--mods", default="[]")
+    mp.add_argument("--cache", required=True)
+    rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
+    rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
+    rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
     args = parser.parse_args(argv)
 
     import judge
@@ -131,8 +327,33 @@ def run(argv):
     if args.command == "version":
         import lazerpp
 
-        return {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0], "numpy": numpy_check(),
-                "pp_lazer_version": lazerpp.LAZER_VERSION}
+        out = {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0], "numpy": numpy_check(),
+               "pp_lazer_version": lazerpp.LAZER_VERSION}
+        try:
+            out.update(stamp=stamp(), stamp_text=stamp_text())
+        except Exception as e:  # noqa: BLE001 - the app says the model can't run, and judging still works
+            out.update(stamp=None, stamp_error=f"{type(e).__name__}: {e}"[:300])
+        built = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "reference-check.json"
+        try:
+            out["reference_check"] = json.loads(built.read_text(encoding="utf-8"))  # written by the build when the check ran there
+        except Exception:  # noqa: BLE001
+            out["reference_check"] = None
+        return out
+
+    if args.command == "score-many":
+        return {"ok": True, **score_many(json.loads(Path(args.list).read_text(encoding="utf-8")), args.cache)}
+
+    if args.command == "levels":
+        return {"ok": True, **levels_now(json.loads(Path(args.plays).read_text(encoding="utf-8")), args.cache)}
+
+    if args.command == "map":
+        import oops
+
+        entry = oops.score_map(Path(args.map).read_bytes(), _mods_list(args.mods), "", release(), notes="all")
+        return {"ok": True, "stamp": stamp(), "entry": entry}
+
+    if args.command == "reference-check":
+        return {"ok": True, **reference_check(args.reference, args.maps)}
 
     if args.command == "pp-many":
         return {"ok": True, **pp_many(json.loads(Path(args.list).read_text(encoding="utf-8")))}
@@ -141,7 +362,7 @@ def run(argv):
         results = []
         for item in json.loads(Path(args.list).read_text(encoding="utf-8")):
             try:
-                r = judge.judge_play(Path(item["replay"]).read_bytes(), Path(item["map"]).read_bytes())
+                r = judge.judge_play(Path(item["replay"]).read_bytes(), Path(item["map"]).read_bytes(), release()["mods"])
                 results.append({"id": item["id"], "header": r["header"]})
             except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
                 results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
@@ -150,9 +371,9 @@ def run(argv):
     if args.command == "inspect":
         import inspect_play  # noqa: F401 - kept under its own name: `inspect` is a standard library module
 
-        return {"ok": True, "format_version": judge.FORMAT_VERSION, **inspect_play.inspect_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes())}
+        return {"ok": True, "format_version": judge.FORMAT_VERSION, **inspect_play.inspect_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release()["mods"])}
 
-    result = judge.judge_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes())
+    result = judge.judge_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release()["mods"])
     out = {"ok": True, "format_version": result["format_version"], "header": result["header"]}
     if args.notes:
         out["notes"] = result["notes"]

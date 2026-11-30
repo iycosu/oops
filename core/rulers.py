@@ -1,0 +1,82 @@
+"""core/rulers.py - oO!ps scoring core, part 2c: one map's notes read on the rulers.
+
+    read_map(map_result, skills_result, release) -> per note: how hard it is on each of the five miss kinds, its timing reading and knee pieces, each board's claim on it
+
+map_result = mapnotes.map_notes(...), skills_result = skills.skill_scores(...), release = the release's rulers.json as a dict. Everything here is about the map and the mods
+only: read clean (carry-over inputs at their clean values, fit-only terms off). Needs numpy. The arithmetic is b13_notes.py's, note
+for note; checked against the stored board notes (test_rulers.py)."""
+import math
+import numpy as np
+import inputs as IN
+RULERS_FORMAT_VERSION = 1
+L1 = lambda v: np.log1p(np.clip(np.nan_to_num(np.asarray(v, float)), 0, None))
+def overlap(x, y, appear, t, r):
+    """how much of a note's circle is covered by an earlier note that is not yet hit when it appears (v7s22.py): (the largest cover by a note further back, the cover by the note just before)"""
+    n = len(x); far = np.zeros(n, np.float32); adj = np.zeros(n, np.float32)
+    for a in range(1, n):
+        b = a - 1; ri = r[a]
+        if not ri > 0: continue
+        while b >= 0 and a - b <= 60:
+            if t[b] <= appear[a]: break
+            d = math.hypot(x[a] - x[b], y[a] - y[b])
+            if 0.3 * ri <= d < 2 * ri:
+                c = 1 - d / (2 * ri)
+                if a - b == 1: adj[a] = c
+                elif c > far[a]: far[a] = c
+            b -= 1
+    return far, adj
+def read_map(map_result, skills_result, rel):
+    feats = {r['note_idx']: r for r in map_result['notes'] if r['obj_type'] < 2}; sk = sorted(skills_result['notes'], key=lambda r: r['note_idx']); n = len(sk); idx = [r['note_idx'] for r in sk]; mods = map_result['key'][1]
+    col = lambda c: np.array([np.nan if r.get(c) is None else r[c] for r in sk], dtype=np.float64); fcol = lambda c, typ=np.float64: np.array([np.nan if feats[i].get(c) is None else feats[i][c] for i in idx], dtype=typ)
+    IN_LOG, IN_RAW, CARRY = rel['inputs']['in_log'], rel['inputs']['in_raw'], rel['inputs']['carry']; NAMES_IN = IN_LOG + IN_RAW; nz = len(NAMES_IN); iac = IN_LOG.index('ac_score'); jfc = IN_LOG.index('fc_score'); KINDS = rel['kinds']; S = rel['boards']; KJ = rel['knee']
+    frame = IN.piece_frame(map_result, skills_result); NEWM, NEWT, EX = IN.standard_inputs(frame, rel); Nm = NEWM.astype(np.float64); Nt = NEWT.astype(np.float64); nm = NEWM.shape[1]; nt = NEWT.shape[1]
+    ss = col('split_share').astype(np.float32); ac = col('ac_score').astype(np.float32); ac_keep = ((1 - ss) * ac).astype(np.float32); ss_ac = (ss * ac).astype(np.float32)
+    far, adj = overlap(fcol('x_px', np.float32).astype(float), fcol('y_px', np.float32).astype(float), fcol('appear_real_ms'), fcol('t_exact_real_ms'), fcol('radius_px', np.float32).astype(float))
+    head = fcol('obj_type') == 1; hf = head.astype(float); od = fcol('od_eff', np.float32).astype(float); vis = fcol('vis_ms', np.float32).astype(float); m_hd = np.nan_to_num(fcol('m_hd'))
+    Z = np.c_[L1(np.column_stack([col(c) for c in IN_LOG])), np.column_stack([col(c) for c in IN_RAW])]; Z[:, iac] = L1(ac_keep); ssac = L1(ss_ac); stl = col('st_length'); acl = Z[:, iac].copy()
+    TERM = {'hd_on': (m_hd > 0).astype(float), 'ez_on': np.full(n, float('EZ' in mods)), 'hr_on': np.full(n, float('HR' in mods)), 'stamina': (L1(col('sp_score')) - rel['sp_mid']) * stl, 'lowar': (np.clip(vis, 550, 900) - 550) / 150, 'ov_far': far.astype(float), 'ov_adj': adj.astype(float)}
+    out = dict(format_version=RULERS_FORMAT_VERSION, note_idx=idx, eta={}); n0m = nz + len(CARRY) + 1; n0t = nz + 1 + 4; JKF, JKD = n0t + nt, n0t + nt + 1; JC = [n0t + nt + 2 + j for j in range(12)]; MCO = rel['miss_carry_over']; CO = rel['timing_carry_over']
+    Zm = Z.copy(); Zm[:, jfc] = EX['fc_miss']
+    for kk in KINDS:   # misses: the five kind rulers, the 6 miss carry-over inputs at 0 (a constant per kind), the 5 timing-before inputs at their averages
+        R = rel['miss'][kk]; w = np.array(R['w']); ck = float(sum(w[n0m + nm + q] * (0.0 - MCO[q]['mean']) / MCO[q]['sd'] for q in range(6)))
+        eta = Zm @ w[:nz] + ssac * w[nz + len(CARRY)] + stl * R['stl'] + acl * R['acl'] + Nm @ w[n0m:n0m + nm] + ck
+        for tm, sz in R['sizes'].items(): eta += TERM[tm] * sz
+        out['eta'][kk] = eta.astype(np.float32)
+    RT = rel['timing']; wt_ = np.array(RT['w']); wh_ = np.array(RT['wh']); we = lambda j: wt_[j] + hf * wh_[j]   # timing: the cut ruler, its 12 carry-over inputs clean, the knee's rate part apart
+    Zt = Z.copy(); Zt[:, jfc] = EX['fc_timing']; BT = np.c_[Zt, ssac, np.log(80 - 6 * od), np.zeros((n, 3)), Nt].astype(np.float32)
+    snc = (BT @ wt_[:JKF].astype(np.float32)).astype(np.float64) + hf * (BT @ wh_[:JKF].astype(np.float32)).astype(np.float64) + stl * RT['stl'] + acl * RT['acl'] + hf * RT['head']
+    for tm, sz in RT['sizes'].items(): snc += (TERM[tm[2:]] * hf if tm.startswith('h:') else TERM[tm]) * sz
+    for J_, c_ in zip(JC, CO): snc += we(J_) * (0.0 - c_['mean']) / c_['sd']
+    r10 = EX['r10'].astype(float); ln = EX['ln'].astype(float); u = r10 + KJ['c'] * ln; tap = EX['tap'].astype(float); cf = we(JKF) / KJ['fast']['sd'] * (ln >= KJ['burst_from_ln']); cd = we(JKD) / KJ['slow']['sd']; snc += -we(JKF) / KJ['fast']['sd'] * KJ['fast']['mean'] - cd * KJ['slow']['mean']
+    out.update(snc=snc.astype(np.float32), u=u.astype(np.float32), r10=r10.astype(np.float32), tap=tap.astype(bool), cf=cf.astype(np.float32), cd=cd.astype(np.float32), head=head, od=od.astype(np.float32), st_length=stl)
+    cut = S['demand_cutoffs']; dm = {'Aim': col('aim_score') / cut['Aim'], 'Aim control': ac_keep / cut['Aim control'], 'Speed': col('sp_score') / cut['Speed'], 'Streams': col('st_score') / cut['Streams'], 'Spaced streams': col('ss_score') / cut['Spaced streams'] + ss_ac / cut['Aim control'], 'Finger control': col('fc_score') / cut['Finger control'], 'Slider tech': col('sl_score') / cut['Slider tech'], 'Reading': col('rd_score') / cut['Reading']}
+    dm = {k: np.clip(np.nan_to_num(np.asarray(v).astype(float)), 0, None) for k, v in dm.items()}; tot = sum(dm.values()); CM = {k: np.where(tot > 0, v / np.where(tot > 0, tot, 1), 0.0).astype(np.float32) for k, v in dm.items() if k != 'Slider tech'}   # miss claims: the skill's share of the note's demand
+    names = NAMES_IN + ['ss_ac']; AVGJ = rel['claim_averages']; BZ = np.clip(np.c_[Zt, ssac] - np.array([AVGJ[n_] for n_ in names]), 0, None); wc = wt_[:nz + 1].copy(); wc[names.index('st_length')] += RT['stl']; wc[iac] += RT['acl']; whd = wc + wh_[:nz + 1]; gp = {}; NN = list(rel['timing_new_inputs'])
+    for k, v in S['timing_groups'].items(): ix = [names.index(x) for x in v]; gp[k] = np.where(head, BZ[:, ix] @ whd[ix], BZ[:, ix] @ wc[ix])   # timing claims: an input counts only where it is above its average
+    jr = [j for j, n_ in enumerate(NN) if not (n_.startswith('after a rest') or n_.startswith('first note after') or n_.startswith('slider speed change') or n_.startswith('rhythm surprise'))]; gp['Reading'] = gp['Reading'] + sum(np.clip(Nt[:, j], 0, None) * we(n0t + j) for j in jr)
+    jf = [j for j, n_ in enumerate(NN) if n_.startswith('rhythm surprise')]; gp['Finger control'] = gp['Finger control'] + sum(np.clip(Nt[:, j], 0, None) * we(n0t + j) for j in jf)
+    tsz = lambda tm: TERM[tm] * (RT['sizes'].get(tm, 0.0) + hf * RT['sizes'].get('h:' + tm, 0.0)); gp['Streams'] = gp['Streams'] + np.clip(tsz('stamina'), 0, None); gp['Reading'] = gp['Reading'] + np.clip(tsz('lowar'), 0, None)
+    gp['Speed'] = gp['Speed'] + cf * KJ['s'] * np.logaddexp(0, (u - KJ['PA']) / KJ['s']) + cd * KJ['s2'] * np.logaddexp(0, (KJ['QA'] - r10) / KJ['s2']) * tap
+    gp = {k: np.clip(v, 0, None) for k, v in gp.items()}; gt = sum(gp.values()); G0 = S['timing_nobodys_share']; CT = {k: (v / (gt + G0)).astype(np.float32) for k, v in gp.items()}
+    X, p = float(S['tapping_split']['crossover_notes']), float(S['tapping_split']['power']); chain = np.clip(2 ** np.nan_to_num(np.asarray(stl, float)) - 1, 0, None); sh = (chain ** p / (chain ** p + X ** p)).astype(np.float32)   # Speed and Streams share their claims by depth in the chain
+    for C in (CM, CT): tm_ = C['Speed'] + C['Streams']; C['Speed'] = (tm_ * (1 - sh)).astype(np.float32); C['Streams'] = (tm_ * sh).astype(np.float32)
+    out['boards'] = list(S['skills']); out['claim_miss'] = np.stack([CM[k] for k in S['skills']], 1); out['claim_timing'] = np.stack([CT[k] for k in S['skills']], 1); return out
+
+def read_sliders(map_result, skills_result, rel, client_stable=False):
+    """One map's sliders read on the two slider rulers (tails, ticks), clean: the head read as hit, nothing carried over from the notes before (b13_values.slider_eta on
+    sfit.py's inputs). Returns per slider: note_idx, the log-odds of a dropped tail and of a missed tick / repeat (before the line that ties them to the level), and how many
+    ticks and repeats it has. client_stable: the one play-side fact the slider rulers read (which client the play was made on)."""
+    frame = IN.piece_frame(map_result, skills_result); feats = {r['note_idx']: r for r in map_result['notes'] if r['obj_type'] < 2}; f = frame[frame.obj_type.values == 1]; n = len(f); idx = [int(i) for i in f.note_idx.values]; mods = map_result['key'][1]
+    if n == 0: return dict(format_version=RULERS_FORMAT_VERSION, note_idx=[], tail_eta=np.zeros(0), tick_eta=np.zeros(0), ticks=np.zeros(0))
+    full = [feats[i] for i in frame.note_idx.values]; far, adj = overlap([float(np.float32(r['x_px'])) for r in full], [float(np.float32(r['y_px'])) for r in full], [r['appear_real_ms'] for r in full], [r['t_exact_real_ms'] for r in full], [float(np.float32(r['radius_px'])) for r in full]); sel = frame.obj_type.values == 1
+    g = lambda c: f[c].values.astype(float); n_check = np.array([feats[i]['n_check'] for i in idx], float); ball_len = np.array([np.float32(feats[i]['ball_len_r']) for i in idx], float); ball_rps = np.array([np.float32(feats[i]['ball_rps']) for i in idx], float); dur = np.array([float(np.sum(np.array(feats[i]['seg_dt_s'], np.float32))) for i in idx])
+    nxt = np.clip(g('gap_next_ms') - 1000 * dur, 1, 5000); z = np.zeros(n); flag = lambda m: np.full(n, float(m in mods))
+    F = {'head: missed': z, 'head: 100': z, 'head: 50': z, 'slider tech score (log)': np.log1p(g('sl_score')), 'path length (log radii)': np.log(np.clip(ball_len, 0.05, None)), 'duration (log s)': np.log(np.clip(dur, 0.01, None)), 'ball speed (log radii/s)': np.log(np.clip(ball_rps, 0.1, None)),
+         'has ticks or repeats': (n_check > 1).astype(float), 'ticks and repeats (log)': np.log(np.clip(n_check, 1, None)), 'slider speed change': np.nan_to_num(g('p_rd_svc')), 'head: aim effort': g('aim_effort'), 'head: spaced streams': g('ss_score'), 'head: speed': g('sp_score'), 'head: stream-like': g('st_member'), 'head: finger control': g('fc_score'), 'head: reading': g('rd_score'), 'head: aim control': g('ac_score'),
+         'gap before the head (log ms)': np.log(np.clip(g('gap_prev_ms'), 10, 5000)), 'time from the tail to the next note (log ms)': np.log(nxt), 'move out: aim exit': g('aim_exit'), 'move out: leaving speed': np.nan_to_num(g('p_exit_lvn')), 'circle size (radius px)': g('radius_px'), 'OD': g('od_eff'),
+         'HD': flag('HD'), 'HR': flag('HR'), 'DT': flag('DT'), 'EZ': flag('EZ'), 'FL': flag('FL'), 'osu!stable': np.full(n, float(client_stable)), 'cover further back': far[sel].astype(float), 'cover just before': adj[sel].astype(float)}
+    def eta(R):
+        e = np.zeros(n)
+        for q, nm in enumerate(R['names']): x = z if (nm.startswith('head: missed') or nm in ('head: 100', 'head: 50') or nm.startswith('carry:')) else np.nan_to_num(np.asarray(F[nm], np.float64)); e += R['weights'][q] * (x - R['mean'][q]) / R['sd'][q]
+        return e
+    return dict(format_version=RULERS_FORMAT_VERSION, note_idx=idx, tail_eta=eta(rel['sliders']['tails']), tick_eta=eta(rel['sliders']['ticks']), ticks=n_check - 1)

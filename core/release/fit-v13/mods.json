@@ -1,0 +1,67 @@
+{
+ "model": "fit v13",
+ "decided": "iyc 2026-11-29 (harmless list 04:47; TC as a fun mod 15:35; Half Time counts 04:23)",
+ "about": "Which mods count. read_by_model is fixed by the code (it must equal the code's own list; reading a new mod needs new code); everything else here is policy and can change with a release.",
+ "read_by_model": [
+  "EZ",
+  "HD",
+  "HR",
+  "DT",
+  "HT",
+  "FL",
+  "DA"
+ ],
+ "alias": {
+  "NC": "DT",
+  "DC": "HT"
+ },
+ "key_settings": {
+  "DT": [
+   "speed_change"
+  ],
+  "HT": [
+   "speed_change"
+  ],
+  "DA": [
+   "approach_rate",
+   "circle_size",
+   "overall_difficulty"
+  ]
+ },
+ "key_setting_defaults": {
+  "DT": {
+   "speed_change": 1.5
+  },
+  "HT": {
+   "speed_change": 0.75
+  }
+ },
+ "harmless": [
+  "NF",
+  "SD",
+  "PF",
+  "AC",
+  "CL",
+  "SV2",
+  "SO"
+ ],
+ "automation": [
+  "RX",
+  "AP",
+  "AT",
+  "CN"
+ ],
+ "unread_settings": {
+  "HD": [
+   "only_fade_approach_circles"
+  ],
+  "FL": [
+   "size_multiplier",
+   "follow_delay",
+   "combo_based_size"
+  ]
+ },
+ "every_other_mod": "tagged in unmodelled_mods, reason fun_mod (TC, MR, MU, SG, AL, NS, TD and the rest)",
+ "too_short_notes": 20,
+ "too_few_hits": 10
+}

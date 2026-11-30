@@ -14,7 +14,7 @@ describe("the app's page", () => {
   });
 
   it("gives each built screen the id its code looks for", () => {
-    for (const id of ["session", "checkin", "sessions", "inspector", "glossary", "settings"]) {
+    for (const id of ["session", "checkin", "sessions", "inspector", "skills", "glossary", "settings"]) {
       expect(html).toMatch(new RegExp(`data-panel="${id}" id="${id}"`));
     }
   });

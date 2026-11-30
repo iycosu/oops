@@ -223,10 +223,25 @@ async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<V
         user_id,
         &[&archive, &osu],
         &data.join("work"),
+        &data.join("model-cache"),
         limit.clamp(1, 200),
         now(),
     )?;
     serde_json::to_value(step).map_err(|e| e.to_string())
+}
+
+/// The chosen player's level on each board, as the model's core gives it.
+/// Stored levels are returned when nothing has changed since they were
+/// made; otherwise they are worked out anew (well under a second).
+#[tauri::command]
+async fn levels(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let core = scoring_core(&app)?;
+    let conn = open_db(&app)?;
+    if let Some(stored) = oops_core_runner::levels_stored(&core, &conn, user_id)? {
+        return Ok(stored);
+    }
+    oops_core_runner::levels_update(&core, &conn, user_id, &data.join("work"), &data.join("model-cache"), now())
 }
 
 /// How many of the chosen player's plays have no pp yet.
@@ -276,6 +291,7 @@ pub fn run() {
             play_inspect,
             judge_waiting,
             judge_step,
+            levels,
             pp_waiting,
             pp_step,
             plays_sync,

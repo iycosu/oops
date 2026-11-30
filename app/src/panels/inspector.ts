@@ -87,7 +87,7 @@ function mistakeText(n: InspectNote): string {
   if (n.slider_break) parts.push("slider break");
   if ((n.ticks_missed ?? 0) > 0) parts.push(`${n.ticks_missed} tick${n.ticks_missed === 1 ? "" : "s"} missed`);
   if (n.tail_dropped) parts.push("slider end dropped");
-  if (n.wrong_note) parts.push("notelock");
+  if (n.wrong_note) parts.push("pressed another note");
   return parts.join(", ");
 }
 
@@ -1060,7 +1060,7 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
     if (n.press_err_ms !== null) out.push(["Nearest press", `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}`]);
     if (n.press_dist !== null) out.push(["… landed", `${fmt(n.press_dist)} radii from the centre (1 is the edge)`]);
   }
-  if (n.wrong_note) out.push(["Notelock", "a press meant for this note went to another"]);
+  if (n.wrong_note) out.push(["Wrong note", "the press landed on another note that was on screen"]);
   if ((n.extra_presses ?? 0) > 0) out.push(["Extra presses", `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)`]);
   // the two slider rows are always there, so the rows below them don't jump about from note to note
   if (o.kind === "slider") {
@@ -1135,7 +1135,7 @@ function summary(): HTMLElement {
     ["Slider breaks", [fmt(h.slider_breaks)]],
     ["Slider ends dropped", [fmt(h.tails_dropped)]],
     ["Slider ticks missed", [fmt(h.ticks_missed)]],
-    ["Notelocks", [fmt(h.notelocks)]],
+    ["Wrong-note misses", [fmt(h.wrong_note_misses)]],
     ["Extra presses", [fmt(h.extra_presses)]],
     ["Notes reached", [`${fmt(h.notes_reached)} of ${fmt(h.notes)}`]],
     ["Speed", [`${fmt(h.rate)}x`]],

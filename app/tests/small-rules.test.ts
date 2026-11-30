@@ -60,7 +60,7 @@ describe("a play's judged numbers", () => {
 
 describe("the current session", () => {
   const play = (date: number, rank: number, accuracy: number, miss: number, ur: number | null) =>
-    ({ date, rank, accuracy, statistics: JSON.stringify({ miss }), stats: ur === null ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: ur, slider_breaks: 1, notelocks: 2 }) }) as unknown as Play;
+    ({ date, rank, accuracy, statistics: JSON.stringify({ miss }), stats: ur === null ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: ur, slider_breaks: 1, wrong_note_misses: 2 }) }) as unknown as Play;
   const hour = 3600;
   const list = [play(0, 5, 0.9, 3, 100), play(hour, -1, 0.8, 10, null), play(1.5 * hour, 6, 1.0, 0, 80), play(10 * hour, 5, 0.95, 1, 90)];
 
@@ -77,7 +77,7 @@ describe("the current session", () => {
     expect([s.plays, s.passed, s.failed, s.misses, s.span]).toEqual([3, 2, 1, 13, 1.5 * hour]);
     expect(s.accuracy).toBeCloseTo(0.9);
     expect(s.ur).toBe(90); // only the two judged plays
-    expect([s.judged, s.slider_breaks, s.notelocks]).toEqual([2, 2, 4]);
+    expect([s.judged, s.slider_breaks, s.wrongNoteMisses]).toEqual([2, 2, 4]);
     expect(summarise([]).ur).toBeNull();
   });
 

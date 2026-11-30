@@ -4,8 +4,8 @@
 
 Standard library only. No paths, no player id, no date limits, no tables. Made by build_judge.py from the judging code of replay-ur.py and note-harvest.py (their
 definitions copied unchanged) plus the front at the end; checked play for play against the stored note outcomes (test_judge.py).
-Known and still to clean: unstable_rate() hands three values to slider_breaks() through module globals (_W50, _PREEMPT, _HEAD_T). They are set anew at the start of every
-call, so one call cannot leak into the next, but two calls must not run at the same time in one process. Parts of the old per-play metrics (v8 and what it calls) are
+Known: unstable_rate() hands three values to slider_breaks() through module globals (_W50, _PREEMPT, _HEAD_T). They are set anew at the start of every
+call, so one call cannot leak into the next; a lock at the end of this file lets only one call run at a time, so threads are safe. Parts of the old per-play metrics (v8 and what it calls) are
 carried along because unstable_rate() runs them; they are not part of the output."""
 import struct, lzma, json, math, statistics, re, bisect, collections
 from collections import defaultdict
@@ -341,8 +341,19 @@ def _movement(track_t, track_xy, presses, t0, t1, rate):
         while pt[i] - pt[k] >= 1000 * rate: k += 1
         best = max(best, i - k + 1)
     return dict(rmouse_cm=round(travel * CM_PER_PX, 1), rpeak_hand_cm_s=round(peak, 1), rpeak_press_1s=best)
+def _bezier_big(pts, n):
+    """patched in: a bezier curve of very many control points (hand-drawn slider art: hundreds of points). The copied way below costs points x points x samples and took
+    minutes on such a slider; this gives the same curve from the Bernstein form (points x samples), at no more than 2,000 samples."""
+    M=len(pts)-1; lg=[math.lgamma(M+1)-math.lgamma(i+1)-math.lgamma(M-i+1) for i in range(M+1)]; out=[pts[0]]
+    for s in range(1,n):
+        t=s/n; a=math.log(t); b=math.log(1-t); x=y=0.0
+        for i in range(M+1):
+            w=math.exp(lg[i]+i*a+(M-i)*b); x+=w*pts[i][0]; y+=w*pts[i][1]
+        out.append((x,y))
+    out.append(pts[-1]); return out
 def _bezier(pts, n=None):
     n=n or max(8, int(sum(math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]) for i in range(1,len(pts)))/4))
+    if len(pts)*len(pts)*n>20000000: return _bezier_big(pts, min(n, 2000))   # patched: only where the copied way would take seconds or minutes
     out=[]
     for s in range(n+1):
         t=s/n; q=list(pts)
@@ -799,12 +810,12 @@ def prep(osu_text, md):
     for i, o in enumerate(objs): o['idx'] = i
     targets = [o for o in objs if o['kind'] in ('circle', 'slider')]
     return dict(mp=mp, OD=OD, AR=AR, CS=CS, rate=rate, hr=hr, scale=scale, radius=radius, preempt=preempt, objs=objs, targets=targets)
-def note_outcomes(osr, osu_text):
+def note_outcomes(osr, osu_text, r=None, md=None, P=None):   # patched: one judging pass
     """per-note results of one replay. Returns (rows without play keys, reference = unstable_rate result, problems list)."""
-    ref = unstable_rate(osr, osu_text)
-    r = read_osr(osr)
-    md = _mods(r['extra'], r['mods'])
-    P = prep(osu_text, md); targets, objs = P['targets'], P['objs']; mp = P['mp']
+    if r is None: r = read_osr(osr)
+    if md is None: md = _mods(r['extra'], r['mods'])
+    if P is None: P = prep(osu_text, md)
+    targets, objs = P['targets'], P['objs']; mp = P['mp']; head_t = {}   # head_t: when each missed head was judged (the reference pass used to hand this to slider_breaks)
     OD, rate, radius = P['OD'], P['rate'], P['radius']
     w300 = 80 - 6 * OD; w100 = 140 - 8 * OD; w50 = 200 - 10 * OD; wmiss = 400
     # ---- copied from replay-ur.py unstable_rate (presses, cursor, judging); results checked against it below
@@ -827,7 +838,7 @@ def note_outcomes(osr, osu_text):
     judged = [False] * len(targets); used = set(); hit_by = {}
     for pi, (pt, px, py) in enumerate(presses):
         while j < len(targets) and (judged[j] or pt > targets[j]['t'] + w50):
-            if not judged[j]: res['miss'] += 1; judged[j] = True; missed.append(targets[j]['t'])
+            if not judged[j]: res['miss'] += 1; judged[j] = True; missed.append(targets[j]['t']); head_t[j] = targets[j]['t'] + w50
             j += 1
         k = j; hit = None
         while k < len(targets) and targets[k]['t'] - wmiss <= pt:
@@ -837,10 +848,10 @@ def note_outcomes(osr, osu_text):
         if hit is None: continue
         o = targets[hit]; dt = pt - o['t']
         if dt < -w50:
-            if hit == j: res['miss'] += 1; judged[hit] = True; missed.append(o['t'])
+            if hit == j: res['miss'] += 1; judged[hit] = True; missed.append(o['t']); head_t[hit] = pt
             continue
         for m in range(j, hit):
-            if not judged[m] and targets[m]['t'] < o['t']: res['miss'] += 1; judged[m] = True; missed.append(targets[m]['t'])
+            if not judged[m] and targets[m]['t'] < o['t']: res['miss'] += 1; judged[m] = True; missed.append(targets[m]['t']); head_t[m] = pt
         judged[hit] = True; used.add(pi); hit_by[hit] = pi
         res['300' if abs(dt) <= w300 else '100' if abs(dt) <= w100 else '50'] += 1
     t_first = targets[0]['t'] if targets else 0; t_last = targets[-1]['t'] if targets else 1
@@ -865,9 +876,8 @@ def note_outcomes(osr, osu_text):
     reach = t_last if finished else last_press
     # ---- end of copied part
     problems = []
-    if ref is None: return None, None, ['fewer than 10 hits (replay-ur.py skips the play)']
-    if ref['calc'] != res: problems.append('counts %s vs replay-ur %s' % (res, ref['calc']))
-    if ''.join(letters) != ref['miss_type']: problems.append('miss types differ')
+    if len(hit_by) < 10: return None, None, ['fewer than 10 hits']
+    globals()['_W50'] = w50; globals()['_PREEMPT'] = P['preempt']; globals()['_HEAD_T'] = head_t   # for slider_breaks
     # extra presses (replay-ur.py v8 rules): "double" and "stray" mistakes, each given to the nearest note in time
     times = [o['t'] for o in targets]
     bodies = [(o['t'], o.get('end', o['t'])) for o in objs if o['kind'] in ('slider', 'spinner')]
@@ -887,8 +897,6 @@ def note_outcomes(osr, osu_text):
         elif near <= w50 + TIMING_EXTRA: c = 'stray'
         else: xcls['idle'] += 1; continue
         kn = min(cand, key=lambda x: abs(pt - times[x])); xcls[c] += 1; extra[kn] += 1; xtype[(kn, c)] += 1
-    v8 = ref.get('v8') or {}
-    if 'r_x_double' in v8 and (xcls['double'] != v8['r_x_double'] or xcls['stray'] != v8['r_x_stray']): problems.append('extra presses differ')
     # sliders, one at a time through replay-ur.py's slider simulation
     sb_reach = float('inf') if finished else reach
     sl = {}; tot = collections.Counter()
@@ -897,8 +905,6 @@ def note_outcomes(osr, osu_text):
         s = slider_breaks([(k, o)], kt, kk, track_t, track_xy, radius, mp['TR'], mp['ver'], hit_by, presses, pkeys, sb_reach)
         sl[k] = s
         for c in ('breaks', 'brk_key', 'brk_aim', 'ticks', 'tick_miss', 'tails', 'tail_miss'): tot[c] += s[c]
-    if 'r_sb' in v8 and (tot['breaks'], tot['ticks'], tot['tick_miss'], tot['tail_miss']) != (v8['r_sb'], v8['r_ticks'], v8['r_tick_miss'], v8['r_tail_drop']):
-        problems.append('slider totals differ')
     press_at = collections.defaultdict(set)
     for i, (pt, _, _) in enumerate(presses): press_at[pt].add(pkeys[i])
     # grade of each hit with osu!lazer's own hit windows (OsuHitWindows: the window is floored, then 0.5 ms taken off), which
@@ -951,22 +957,87 @@ def note_outcomes(osr, osu_text):
             x.update(slider_break=int(s['breaks'] > 0), sb_cause=('k' if s['brk_key'] else 'a') if s['breaks'] else None,
                      ticks=s['ticks'], ticks_missed=s['tick_miss'], tail_dropped=s['tail_miss'] if s['tails'] else None)
         rows.append(x)
-    return rows, ref, problems
+    return rows, dict(rate=rate), problems
 # ---- the front: one play in, one record out (written 2026-11-29 for the oO!ps core) ----
 FORMAT_VERSION = 1
-MODELLED_MODS = ['EZ', 'HD', 'HR', 'DT', 'HT', 'FL', 'DA', 'TC']            # change the map as the model reads it (the map-and-mods key)
-HARMLESS_MODS = ['NF', 'SD', 'PF', 'CL']                                    # do not change what is played. To be checked mod by mod before the first release; in a release these two lists are data
-NOTE_FIELDS = ['note_idx', 'reached', 'judgement', 'hit_err_ms', 'off_dist', 'off_along', 'off_side', 'key', 'miss_type', 'wrong_note', 'press_err_ms', 'press_dist', 'extra_presses', 'extra_double', 'extra_stray', 'slider_break', 'sb_cause', 'ticks', 'ticks_missed', 'tail_dropped']
+MODELLED_MODS = ['EZ', 'HD', 'HR', 'DT', 'HT', 'FL', 'DA']                  # the mods the model reads (the map-and-mods key). This list is code: reading a new mod needs new code
+TOO_SHORT_NOTES = 20; TOO_FEW_HITS = 10                                     # defaults; the release's mods.json carries the lists and limits below as policy (judge_play's `policy`)
+HARMLESS_MODS = ['NF', 'SD', 'PF', 'AC', 'CL', 'SV2', 'SO']                   # do not change what the model reads: fail conditions (NF SD PF AC), scoring (CL SV2; every play is judged by lazer's rules from the cursor and keys), spinners (SO; no board reads spinners). Checked 2026-11-29
+UNMODELLED_SETTINGS = {'HD': ['only_fade_approach_circles'], 'FL': ['size_multiplier', 'follow_delay', 'combo_based_size']}   # settings that change what is played but that the model does not read: tagged like a fun mod
+KEY_SETTINGS = {'DT': ['speed_change'], 'HT': ['speed_change'], 'DA': ['approach_rate', 'circle_size', 'overall_difficulty']}   # the settings the model reads; nothing else belongs in a map's key
+KEY_DEFAULTS = {'DT': {'speed_change': 1.5}, 'HT': {'speed_change': 0.75}}   # a setting at its default says nothing, so it is left out of the key
+MAP_MOD_ORDER = ["EZ", "HD", "HR", "DT", "HT", "FL", "DA"]   # the mods the model reads, in the key's order (replaces the copied list above: nothing reads TC, so it is not a key mod; iyc 2026-11-29: tag it like a fun mod)
+def _num(v):
+    """a setting's value as the key writes it: at most four decimals, no trailing zeros ('1.50' and 1.5 are both '1.5')"""
+    try: x = float(v)
+    except (TypeError, ValueError): raise ValueError('bad_mods: the setting value %r is not a number' % (v,))
+    if x != x or abs(x) == float('inf'): raise ValueError('bad_mods: the setting value %r is not a number' % (v,))
+    n = ('%.4f' % x).rstrip('0').rstrip('.'); return '0' if n == '-0' else n
+def canon_settings(mods, ms):
+    """the settings part of the map-and-mods key: only settings the model reads (KEY_SETTINGS), of mods in the key, numbers written one way, defaults left out, in a fixed
+    order (replaces the copied definition above)"""
+    keep = set(re.findall(r"[A-Z]{2}", canon_mods(mods))); out = []
+    for a, body in re.findall(r"([A-Z]{2})\(([^)]*)\)", ms or ""):
+        a = MOD_ALIAS.get(a, a); kv = []
+        if a not in keep: continue
+        for p in body.split(','):
+            k, _, v = p.partition('='); k = k.strip()
+            if k in KEY_SETTINGS.get(a, ()):
+                n = _num(v.strip())
+                if float(n) != KEY_DEFAULTS.get(a, {}).get(k): kv.append(k + '=' + n)
+        if kv: out.append(a + '(' + ','.join(sorted(kv)) + ')')
+    return " ".join(sorted(out))
+def mods_text(mods, mod_settings=''):
+    """Mods as the calls take them -> (mods text, settings text). Two forms are accepted: the text form ('HDDT' with 'DT(speed_change=1.3)'), or lazer's own form, a list of
+    acronyms or of {'acronym': 'DT', 'settings': {'speed_change': 1.3}}. Anything else (lower case, separators, other types) raises ValueError('bad_mods: ...'), because a
+    mods text that is silently read as no mod would score the wrong map."""
+    if isinstance(mods, (list, tuple)):
+        ac = []; st = []
+        for m in mods:
+            if isinstance(m, str): a, s = m, {}
+            elif isinstance(m, dict) and isinstance(m.get('acronym'), str): a, s = m['acronym'], m.get('settings') or {}
+            else: raise ValueError('bad_mods: a list of mods holds acronyms or {acronym, settings} records; got %r' % (m,))
+            ac.append(a)
+            if s: st.append(a + '(' + ','.join('%s=%s' % (k, v) for k, v in s.items()) + ')')
+        mods, mod_settings = ''.join(ac) or 'NM', ' '.join(st)
+    if mods in ('', None): mods = 'NM'
+    if not isinstance(mods, str) or not isinstance(mod_settings or '', str) or not re.fullmatch(r'NM|(?:[A-Z][A-Z0-9]{1,2})+', mods): raise ValueError('bad_mods: mods are upper-case acronyms run together ("HDDT"), "NM", or a list; got %r' % (mods,))
+    return mods, mod_settings or ''
+
+NOTE_FIELDS = ['note_idx', 'reached', 'judgement', 'hit_err_ms', 'off_dist', 'off_along', 'off_side', 'key', 'miss_type', 'wrong_note', 'press_err_ms', 'press_dist', 'extra_presses', 'extra_double', 'extra_stray', 'slider_break', 'sb_cause', 'ticks', 'ticks_missed', 'tail_dropped', 'cur_min', 'cur_min_dt', 'cur_at']
 def _osr_header(b):
     i = 5; md5, i = _str(b, i); player, i = _str(b, i); _, i = _str(b, i); i += 12 + 4 + 2 + 1 + 4; _, i = _str(b, i); ticks, = struct.unpack_from('<q', b, i); return md5, player, (ticks - 621355968000000000) / 1e7
-def judge_play(osr_bytes, osu_bytes):
+def _seg_min(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay; L2 = dx * dx + dy * dy; u = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2)); return math.hypot(px - (ax + u * dx), py - (ay + u * dy)), u
+def _cursor_on_misses(r, osu_text, md, missed_idx, P=None):
+    """for every missed note, where the cursor was while the note could be hit (v7cursor.py): cur_min = the closest it came to the note's centre inside the note's 50 window,
+    in radii (the path taken as straight between frames); cur_min_dt = when, ms from the note's time (real time); cur_at = how far it was at the note's own time, in radii"""
+    P = P or prep(osu_text, md); radius, rate = P['radius'], P['rate']; w50 = 200 - 10 * P['OD']; t = 0; tt = []; xy = []; out = {}
+    for fr in r['frames'].split(','):
+        if not fr: continue
+        w, x, y, z = fr.split('|'); w = int(float(w))
+        if w == -12345: continue
+        t += w
+        if w >= 0 or not tt: tt.append(t); xy.append((float(x), float(y)))
+    for o in P['targets']:
+        if o['idx'] not in missed_idx: continue
+        T = o['t']; ox, oy = o['sx'], o['sy']; a = T - w50; z = T + w50; c0 = _cursor_at(a, tt, xy); c1 = _cursor_at(z, tt, xy); cT = _cursor_at(T, tt, xy)
+        if c0 is None or cT is None: continue
+        i0 = bisect.bisect_right(tt, a); i1 = bisect.bisect_left(tt, z); pts = [(a, c0)] + [(tt[i], xy[i]) for i in range(i0, i1)] + [(z, c1)]; best = (1e9, 0.0)
+        for (ta, pa), (tb, pb) in zip(pts[:-1], pts[1:]):
+            d, u = _seg_min(ox, oy, pa[0], pa[1], pb[0], pb[1])
+            if d < best[0]: best = (d, ta + u * (tb - ta) - T)
+        out[o['idx']] = (round(best[0] / radius, 3), round(best[1] / rate, 1), round(math.hypot(cT[0] - ox, cT[1] - oy) / radius, 3))
+    return out
+def judge_play(osr_bytes, osu_bytes, policy=None):
     """One play judged by lazer's rules. In: the replay file's bytes and its beatmap file's bytes. Out: {'format_version', 'header': {...}, 'notes': [one record per circle and
     slider of the map, named fields]}. header['judged'] says whether the notes could be judged; header['reasons'] is a LIST of reason codes (empty = nothing against the play
-    as far as the play itself shows). A play that cannot be judged has judged False, one reason ('mode', 'auto_mod' or 'unreadable' with header['error']) and no notes.
+    as far as the play itself shows). A play that cannot be judged has judged False, one reason ('mode', 'auto_mod', 'wrong_map', 'too_few_hits' or 'unreadable', with header['error']) and no notes.
     Reasons that depend on facts outside the two files (the map's online status, signed in or not) are NOT decided here: they are decided when levels are worked out,
     from what the app passes in then, so a change of a map's status never needs a play to be judged again.
     Reads no file, keeps nothing between calls, knows no player. Times are in real time (the rate taken out) unless a field says otherwise."""
     import hashlib
+    pol = policy or {}; HARM = pol.get('harmless', HARMLESS_MODS); AUTO = set(pol.get('automation', AUTO_MODS)); UNREAD = pol.get('unread_settings', UNMODELLED_SETTINGS)   # policy: the release's mods.json; the constants above when none is passed
     head = dict(replay_sha256=hashlib.sha256(osr_bytes).hexdigest(), map_sha256=hashlib.sha256(osu_bytes).hexdigest(), judged=True, reasons=[])
     def fail(code, text=''): head.update(judged=False, reasons=[code], error=text); return dict(format_version=FORMAT_VERSION, header=head, notes=[])
     try:
@@ -976,20 +1047,36 @@ def judge_play(osr_bytes, osu_bytes):
     osu_text = osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n'); ex = r['extra'] or {}
     md = _mods(r['extra'], r['mods']); mods = ''.join(md) or 'NM'; msets = ' '.join(a + '(' + ','.join('%s=%s' % (k, v) for k, v in st.items()) + ')' for a, st in md.items() if st)
     head.update(mode=0, client='lazer' if r['extra'] is not None else 'stable', game_version=r['version'], player_name=player, played_at_unix=ts, map_md5=md5, map_md5_matches=hashlib.md5(osu_bytes).hexdigest() == md5,
-                mods_played=mods, mod_settings_played=msets, key_mods=canon_mods(mods), key_settings=canon_settings(mods, msets), unmodelled_mods=sorted(a for a in md if MOD_ALIAS.get(a, a) not in MODELLED_MODS and a not in HARMLESS_MODS and a not in AUTO_MODS),
+                mods_played=mods, mod_settings_played=msets, key_mods=canon_mods(mods), key_settings=canon_settings(mods, msets), unmodelled_mods=sorted([a for a in md if MOD_ALIAS.get(a, a) not in MODELLED_MODS and a not in HARM and a not in AUTO] + ['%s(%s)' % (a, k) for a, ks in UNREAD.items() for k in ks if k in (md.get(a) or {})]),
                 failed=ex.get('rank') == 'F', counts_300=r['n300'], counts_100=r['n100'], counts_50=r['n50'], counts_miss=r['miss'])
-    if set(md) & AUTO_MODS: return fail('auto_mod')
-    if not head['map_md5_matches']: return fail('unreadable', 'the beatmap file is not the one the replay was played on')
-    try: rows, ref, probs = note_outcomes(osr_bytes, osu_text)
+    if set(md) & AUTO: return fail('auto_mod')
+    if not head['map_md5_matches']: return fail('wrong_map', 'the beatmap file is not the one the replay was played on (another version of the map, or another map)')
+    try: P = prep(osu_text, md); rows, ref, probs = note_outcomes(osr_bytes, osu_text, r, md, P)
     except Exception as e: return fail('unreadable', 'judging: ' + repr(e)[:120])
+    if rows is None and probs == ['fewer than 10 hits']: return fail('too_few_hits', 'fewer than %d notes were hit' % TOO_FEW_HITS)
     if rows is None or probs: return fail('unreadable', '; '.join(probs or [])[:200])
+    cur = _cursor_on_misses(r, osu_text, md, {x['note_idx'] for x in rows if x.get('judgement') == 0}, P)
+    for x in rows:
+        if x['note_idx'] in cur: x['cur_min'], x['cur_min_dt'], x['cur_at'] = cur[x['note_idx']]
     notes = [{k: x.get(k) for k in NOTE_FIELDS} for x in rows]; hit = [x for x in notes if x['judgement']]; errs = [x['hit_err_ms'] for x in hit]; n = len(errs)
     mean = sum(errs) / n if n else None; sd = (sum((e - mean) ** 2 for e in errs) / n) ** 0.5 if n else None
     head.update(notes=len(notes), notes_reached=sum(x['reached'] for x in notes), judged_300=sum(x['judgement'] == 300 for x in notes), judged_100=sum(x['judgement'] == 100 for x in notes), judged_50=sum(x['judgement'] == 50 for x in notes), judged_miss=sum(x['judgement'] == 0 for x in notes),
-                slider_breaks=sum(1 for x in notes if x['slider_break']), tails_dropped=sum(1 for x in notes if x['tail_dropped']), ticks_missed=sum(x['ticks_missed'] or 0 for x in notes), notelocks=sum(1 for x in notes if x['wrong_note']), extra_presses=sum(x['extra_presses'] or 0 for x in notes),
+                slider_breaks=sum(1 for x in notes if x['slider_break']), tails_dropped=sum(1 for x in notes if x['tail_dropped']), ticks_missed=sum(x['ticks_missed'] or 0 for x in notes), wrong_note_misses=sum(1 for x in notes if x['wrong_note']), extra_presses=sum(x['extra_presses'] or 0 for x in notes),
                 unstable_rate=round(10 * sd, 1) if n >= 10 else None, offset_ms=round(mean, 1) if n >= 10 else None, share_early=round(sum(e < 0 for e in errs) / n, 3) if n else None, press_dist_mean_radii=round(sum(x['off_dist'] for x in hit) / n, 3) if n else None,
                 rate=ref.get('rate') if isinstance(ref, dict) else None)
     if head['failed']: head['reasons'].append('failed')
     if head['unmodelled_mods']: head['reasons'].append('fun_mod')
-    if len(notes) < 20: head['reasons'].append('too_short')
+    if len(notes) < pol.get('too_short_notes', TOO_SHORT_NOTES): head['reasons'].append('too_short')
     return dict(format_version=FORMAT_VERSION, header=head, notes=notes)
+
+# ---- one call at a time inside a process -------------------------------------------------------------------------------------------------------------------------------
+# The copied functions above pass a few values to each other through this module's own variables (set anew on every call). The lock makes a call finish before the next one
+# starts, so the calls are safe from several threads; separate processes never share anything.
+import threading as _threading, functools as _functools
+_LOCK = _threading.RLock()
+def _one_at_a_time(fn):
+    @_functools.wraps(fn)
+    def locked(*a, **k):
+        with _LOCK: return fn(*a, **k)
+    return locked
+judge_play = _one_at_a_time(judge_play)

@@ -217,58 +217,65 @@ pub struct JudgeProgress {
     pub remaining: i64,
 }
 
-/// The core's output format, asked once from the core itself.
-pub fn core_format(core: &Core) -> Result<i64, String> {
-    core.version()?
-        .get("format_version")
-        .and_then(Value::as_i64)
-        .ok_or("the scoring core did not say which output format it uses".to_string())
+/// The stamp of the core in this install: model release, code version,
+/// output format and numpy's major version, as one line. Stored results are
+/// kept under it; a change in any part means plays are done again.
+pub fn core_stamp(core: &Core) -> Result<String, String> {
+    let v = core.version()?;
+    match v.get("stamp_text").and_then(Value::as_str) {
+        Some(text) => Ok(text.to_string()),
+        None => Err(format!(
+            "the model can't run in this install: {}",
+            v.get("stamp_error").and_then(Value::as_str).unwrap_or("the scoring core did not say why")
+        )),
+    }
 }
 
-/// How many of the player's plays still wait to be judged.
+/// How many of the player's plays still wait to be judged and valued.
 pub fn judge_waiting(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<i64, String> {
-    oops_db::judge_remaining(conn, owner_id, core_format(core)?)
+    oops_db::judge_remaining(conn, owner_id, &core_stamp(core)?)
 }
 
-/// Judge up to `limit` of the player's plays that haven't been judged yet,
-/// newest first, and store each play's header. One run of the core, on one
-/// processor core, at the lowest priority.
+/// Judge and value up to `limit` of the player's waiting plays, newest
+/// first, and store the results. One run of the core at the lowest priority;
+/// call again until `remaining` is 0.
 ///
-/// Meant to be called again and again until `remaining` is 0, so the work
-/// can be paused at any point and picks up where it stopped.
-///
-/// A play whose files are gone is stored as "can't be judged" with the
-/// reason, so it isn't tried again every time.
+/// One pass does both: the play's header (unstable rate, slider breaks and
+/// so on) and its value on each board. The maps scored on the way are kept
+/// by the core as compressed files in `cache_folder`, and their small
+/// summaries in the database. A play whose files are gone is stored with
+/// the reason, so it isn't tried again.
 pub fn judge_step(
     core: &Core,
     conn: &oops_db::Connection,
     owner_id: i64,
     folders: &[&Path],
     work_folder: &Path,
+    cache_folder: &Path,
     limit: i64,
     now: i64,
 ) -> Result<JudgeProgress, String> {
-    let format = core_format(core)?;
-    let waiting = oops_db::to_judge(conn, owner_id, format, limit)?;
+    let stamp = core_stamp(core)?;
+    let waiting = oops_db::to_judge(conn, owner_id, &stamp, limit)?;
     let find = |hash: &str| {
         let rel = oops_lazer_reader::store_path(hash);
         folders.iter().map(|f| f.join(&rel)).find(|p| p.is_file())
     };
-    let cant = |hash: &str, reason: &str| {
-        let header = serde_json::json!({ "judged": false, "reasons": [reason] }).to_string();
-        oops_db::save_judged(conn, hash, format, false, &header, now)
+    let cant = |hash: &str, reason: &str, error: &str| {
+        let header = serde_json::json!({ "judged": false, "reasons": [reason], "error": error }).to_string();
+        oops_db::save_judged(conn, hash, &stamp, false, &header, None, now)
     };
     let mut list = Vec::new();
-    for (replay_hash, map_hash) in &waiting {
+    for (replay_hash, map_hash, mods) in &waiting {
         let Some(replay) = find(replay_hash) else {
-            cant(replay_hash, "replay_gone")?;
+            cant(replay_hash, "replay_gone", "")?;
             continue;
         };
         let Some(map) = map_hash.as_deref().and_then(find) else {
-            cant(replay_hash, "map_gone")?;
+            cant(replay_hash, "map_gone", "")?;
             continue;
         };
-        list.push(serde_json::json!({ "id": replay_hash, "replay": replay, "map": map }));
+        list.push(serde_json::json!({ "id": replay_hash, "replay": replay, "map": map, "mods": mods.as_deref().unwrap_or("[]") }));
     }
     if !list.is_empty() {
         std::fs::create_dir_all(work_folder)
@@ -276,9 +283,13 @@ pub fn judge_step(
         let list_file = work_folder.join("judge-list.json");
         std::fs::write(&list_file, Value::Array(list).to_string())
             .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
-        let answer = core
-            .in_background()
-            .run(&["judge-many".into(), "--list".into(), list_file.clone().into()]);
+        let answer = core.in_background().run(&[
+            "score-many".into(),
+            "--list".into(),
+            list_file.clone().into(),
+            "--cache".into(),
+            cache_folder.into(),
+        ]);
         let _ = std::fs::remove_file(&list_file);
         let answer = answer?;
         for item in answer["results"].as_array().into_iter().flatten() {
@@ -286,22 +297,91 @@ pub fn judge_step(
             match item.get("header") {
                 Some(header) => {
                     let ok = header["judged"].as_bool() == Some(true);
-                    oops_db::save_judged(conn, id, format, ok, &header.to_string(), now)?;
+                    let scored = (ok && item["map_key"].is_array())
+                        .then(|| serde_json::json!({ "map_key": item["map_key"], "boards": item["boards"] }).to_string());
+                    oops_db::save_judged(conn, id, &stamp, ok, &header.to_string(), scored.as_deref(), now)?;
                 }
-                None => {
-                    let header = serde_json::json!({
-                        "judged": false, "reasons": ["unreadable"],
-                        "error": item["error"].as_str().unwrap_or(""),
-                    });
-                    oops_db::save_judged(conn, id, format, false, &header.to_string(), now)?;
-                }
+                None => cant(id, "unreadable", item["error"].as_str().unwrap_or(""))?,
+            }
+        }
+        for map in answer["maps"].as_array().into_iter().flatten() {
+            if let Some(hash) = map["key"][0].as_str() {
+                oops_db::save_map_summary(conn, &map["key"].to_string(), hash, &stamp, &map.to_string(), now)?;
             }
         }
     }
     Ok(JudgeProgress {
         done_now: waiting.len() as i64,
-        remaining: oops_db::judge_remaining(conn, owner_id, format)?,
+        remaining: oops_db::judge_remaining(conn, owner_id, &stamp)?,
     })
+}
+
+/// lazer's number for a map's online status, as the word the core's `levels` call takes.
+fn status_word(status: i64) -> &'static str {
+    match status {
+        -4 => "locally_modified",
+        -3 => "none",
+        -2 => "graveyard",
+        -1 => "wip",
+        0 => "pending",
+        1 => "ranked",
+        2 => "approved",
+        3 => "qualified",
+        4 => "loved",
+        _ => "unknown",
+    }
+}
+
+/// Work the player's levels out anew from every valued play, and store them.
+/// The two facts that decide whether a play counts but aren't in its files
+/// (the map's online status, signed in or not) are passed as the app knows
+/// them now. A map whose status lazer doesn't know is passed without one.
+/// Returns the core's levels output.
+pub fn levels_update(
+    core: &Core,
+    conn: &oops_db::Connection,
+    owner_id: i64,
+    work_folder: &Path,
+    cache_folder: &Path,
+    now: i64,
+) -> Result<Value, String> {
+    let stamp = core_stamp(core)?;
+    let inputs = oops_db::level_inputs(conn, owner_id, &stamp)?;
+    let mut plays = Vec::with_capacity(inputs.len());
+    let mut facts = serde_json::Map::new();
+    for p in &inputs {
+        let (Ok(header), Ok(scored)) = (serde_json::from_str::<Value>(&p.header), serde_json::from_str::<Value>(&p.scored)) else {
+            continue;
+        };
+        plays.push(serde_json::json!({ "header": header, "map_key": scored["map_key"], "boards": scored["boards"] }));
+        facts.insert(
+            p.replay_hash.clone(),
+            serde_json::json!({ "map_status": p.map_status.map(status_word), "signed_in": p.signed_in }),
+        );
+    }
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let file = work_folder.join("levels-plays.json");
+    std::fs::write(&file, serde_json::json!({ "plays": plays, "facts": facts, "as_of": null }).to_string())
+        .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let answer = core.in_background().run(&["levels".into(), "--plays".into(), file.clone().into(), "--cache".into(), cache_folder.into()]);
+    let _ = std::fs::remove_file(&file);
+    let answer = answer?;
+    oops_db::save_levels(conn, owner_id, &stamp, plays.len() as i64, &answer.to_string(), now)?;
+    Ok(answer)
+}
+
+/// The player's stored levels, if they were made by the core in this
+/// install and nothing has been valued since: `{"levels": ..., "plays": n}`.
+/// `None` means they must be worked out (again).
+pub fn levels_stored(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<Option<Value>, String> {
+    let stamp = core_stamp(core)?;
+    let Some((stored_stamp, plays, result, _)) = oops_db::levels(conn, owner_id)? else {
+        return Ok(None);
+    };
+    if stored_stamp != stamp || plays != oops_db::level_inputs(conn, owner_id, &stamp)?.len() as i64 {
+        return Ok(None);
+    }
+    Ok(serde_json::from_str(&result).ok())
 }
 
 #[cfg(test)]
@@ -368,7 +448,7 @@ mod tests {
         let mut left = total;
         let mut steps = 0;
         while left > 0 {
-            let p = judge_step(&core, &conn, 4049894, &[&data], &dir, 15, 2).unwrap();
+            let p = judge_step(&core, &conn, 4049894, &[&data], &dir, &dir.join("cache"), 15, 2).unwrap();
             assert!(p.done_now > 0 && p.remaining < left);
             left = p.remaining;
             steps += 1;
@@ -397,12 +477,27 @@ mod tests {
         assert!(list.iter().filter_map(|p| p.pp).all(|pp| pp > 1.0 && pp < 1000.0));
         assert!(list.iter().any(|p| p.pp_why.as_deref() == Some("map_gone")));
         assert!(!dir.join("pp-list.json").exists());
-        // the judged plays tell the app which maps (with which mods) the model must score
-        let maps = oops_db::maps_to_score(&conn, 4049894, "fit-v13", 1, -1).unwrap();
-        assert!(maps.len() >= 5 && maps.len() <= judged, "{} maps for {judged} judged plays", maps.len());
-        assert!(maps.iter().any(|m| m.mods == "HDDT") && maps.iter().any(|m| m.mods == "NM"));
+        // every judged play was valued in the same pass: its map key and its boards
+        let valued: Vec<Value> = list.iter().filter_map(|p| p.scored.as_deref()).map(|t| serde_json::from_str(t).unwrap()).collect();
+        assert_eq!(valued.len(), judged);
+        assert!(valued.iter().any(|v| v["boards"]["general"]["value"].as_f64().unwrap_or(0.0) > 100.0));
+        assert!(valued.iter().any(|v| v["map_key"][1] == "HDDT") && valued.iter().any(|v| v["map_key"][1] == "NM"));
+        // the maps' summaries are kept, and their full entries are in the core's cache
+        let stamp = core_stamp(&core).unwrap();
+        assert!(stamp.contains("fit v13"), "{stamp}");
+        let key0 = valued[0]["map_key"][0].as_str().unwrap();
+        let sums = oops_db::map_summaries(&conn, key0, &stamp).unwrap();
+        assert!(!sums.is_empty() && sums[0].1.contains("map_level"));
+        assert!(dir.join("cache").is_dir());
         // nothing is judged twice
-        assert_eq!(judge_step(&core, &conn, 4049894, &[&data], &dir, 15, 3).unwrap(), JudgeProgress { done_now: 0, remaining: 0 });
+        assert_eq!(judge_step(&core, &conn, 4049894, &[&data], &dir, &dir.join("cache"), 15, 3).unwrap(), JudgeProgress { done_now: 0, remaining: 0 });
+        // levels: worked out from the valued plays, stored, and found again until something changes
+        assert!(levels_stored(&core, &conn, 4049894).unwrap().is_none());
+        let levels = levels_update(&core, &conn, 4049894, &dir, &dir.join("cache"), 5).unwrap();
+        assert!(levels["boards"]["general"]["plays_counted"].as_i64().unwrap() >= 1, "{}", levels["reasons"]);
+        assert!(levels["boards"]["general"]["level"].as_f64().unwrap() > 100.0);
+        assert_eq!(levels_stored(&core, &conn, 4049894).unwrap().unwrap()["boards"]["general"]["level"], levels["boards"]["general"]["level"]);
+        assert!(!dir.join("levels-plays.json").exists());
     }
 
     #[test]

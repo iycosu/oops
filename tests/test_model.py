@@ -1,0 +1,113 @@
+"""The model's core inside the app: the release it ships, the reference check, and the commands the app runs."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+CLI = ROOT / "core" / "cli.py"
+DATA = os.environ.get("OOPS_TEST_DATA")
+REFERENCE = Path(DATA) / "reference" / "fit-v13" if DATA else None
+HAVE_REFERENCE = bool(REFERENCE) and (REFERENCE / "reference.json").is_file()
+
+
+def call(*args):
+    p = subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True)
+    lines = p.stdout.strip().splitlines()
+    assert len(lines) == 1, p.stdout + p.stderr
+    return p.returncode, json.loads(lines[0])
+
+
+def test_the_release_is_plain_data_and_the_core_names_it():
+    folder = ROOT / "core" / "release" / "fit-v13"
+    assert sorted(f.name for f in folder.iterdir()) == ["boards.json", "mods.json", "rulers.json", "skills.json"]
+    for f in folder.iterdir():
+        json.loads(f.read_text(encoding="utf-8"))
+    code, out = call("version")
+    assert code == 0 and out["stamp"]["model"] == "fit v13"
+    assert out["stamp"]["core_version"].count(".") == 2
+    assert "fit v13" in out["stamp_text"] and "numpy" in out["stamp_text"]
+
+
+def test_no_replay_or_beatmap_is_in_the_repository():
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split("\n")
+    assert not [f for f in tracked if f.lower().endswith((".osr", ".osu", ".realm"))]
+
+
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v13 is not set")
+def test_the_reference_check_passes():
+    code, out = call("reference-check", "--reference", str(REFERENCE), "--maps", str(REFERENCE / "maps"))
+    assert code == 0 and out["passed"] is True, out
+    assert out["log"][-1] == "REFERENCE CHECK PASSED"
+
+
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v13 is not set")
+def test_the_reference_check_fails_when_a_number_is_changed(tmp_path):
+    import shutil
+
+    bad = tmp_path / "reference"
+    shutil.copytree(REFERENCE, bad, ignore=shutil.ignore_patterns("maps"))
+    levels = json.loads((bad / "levels.json").read_text())
+    levels["boards"]["general"]["level"] += 1.0
+    (bad / "levels.json").write_text(json.dumps(levels))
+    code, out = call("reference-check", "--reference", str(bad), "--maps", str(REFERENCE / "maps"))
+    assert code == 0 and out["passed"] is False
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
+    data = Path(DATA)
+    scores = {s["replay_hash"]: s for s in json.loads((data / "expected-scores.json").read_text())["scores"]}
+    picks = [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()]
+    items = [{"id": p["replay_hash"], "replay": str(data / p["replay_file"]), "map": str(data / p["map_file"]), "mods": scores.get(p["replay_hash"], {}).get("mods", "[]")} for p in picks]  # a play lazer has no mods for: the replay itself says
+    items.insert(1, {"id": "gone", "replay": str(tmp_path / "nope"), "map": str(tmp_path / "nope"), "mods": "[]"})
+    (tmp_path / "list.json").write_text(json.dumps(items), encoding="utf-8")
+    cache = tmp_path / "cache"
+    code, out = call("score-many", "--list", str(tmp_path / "list.json"), "--cache", str(cache))
+    assert code == 0 and out["ok"]
+    by = {r["id"]: r for r in out["results"]}
+    assert "error" in by["gone"]  # one bad play doesn't stop the rest
+    good = [r for r in out["results"] if "header" in r]
+    assert len(good) == len(picks)
+    for r in good:
+        assert r["header"]["judged"] is True and r["header"]["replay_sha256"] == r["id"]
+        assert r["map_key"][0] == r["header"]["map_sha256"]
+        assert "notes" not in r
+        assert "wrong_note_misses" in r["header"] and "notelocks" not in r["header"]
+    assert any(r["boards"].get("general", {}).get("counts") for r in good)
+    # one summary per map and mod combination, without the big tables
+    keys = {json.dumps(r["map_key"]) for r in good}
+    assert {json.dumps(m["key"]) for m in out["maps"]} == keys
+    assert all("expected" not in m and "notes" not in m and "map_level" in m for m in out["maps"])
+    # the full entries are in the cache, compressed, one file each
+    files = list(cache.rglob("*.json.gz"))
+    assert len(files) == len(keys)
+    # a second run finds every map in the cache and gives the same values
+    code, again = call("score-many", "--list", str(tmp_path / "list.json"), "--cache", str(cache))
+    assert [r.get("boards") for r in again["results"]] == [r.get("boards") for r in out["results"]]
+    assert len(list(cache.rglob("*.json.gz"))) == len(files)
+    # levels from the stored plays; a play on a map that isn't ranked is left out, with the reason
+    facts = {good[0]["id"]: {"map_status": "loved", "signed_in": True}}
+    (tmp_path / "plays.json").write_text(json.dumps({"plays": good, "facts": facts, "as_of": None}), encoding="utf-8")
+    code, lv = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache))
+    assert code == 0 and lv["ok"]
+    assert [b["id"] for b in lv["board_list"]][0] == "general" and len(lv["board_list"]) == 9
+    assert "map_status" in lv["reasons"][good[0]["id"]]
+    general = lv["boards"]["general"]
+    assert general["plays_counted"] >= 1 and general["level"] > 100
+    assert len(general["series"]) == general["plays_counted"]
+    assert general["enough"] is False and lv["min_plays"] == 20
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_a_map_can_be_scored_on_its_own_with_every_field():
+    data = Path(DATA)
+    pick = next(p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file())
+    code, out = call("map", "--map", str(data / pick["map_file"]), "--mods", '[{"acronym":"HD"},{"acronym":"DT","settings":{"speed_change":1.25}}]', "--cache", "unused")
+    entry = out["entry"]
+    assert code == 0 and entry["scored"] and entry["key"][1] == "HDDT" and "1.25" in entry["key"][2]
+    assert entry["notes_detail"] == "all" and len(entry["notes"]) > 100
+    assert len(entry["notes"]["hard_aim"]) == len(entry["notes"]["note_idx"])

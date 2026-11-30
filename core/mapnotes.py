@@ -185,8 +185,19 @@ def note_buckets(targets, rate, radius):
         a=sum(A>e for e in AIM_EDGES); t=sum(S>e for e in TAP_EDGES)
         out.append(a*4+t); prev=o
     return out
+def _bezier_big(pts, n):
+    """patched in: a bezier curve of very many control points (hand-drawn slider art: hundreds of points). The copied way below costs points x points x samples and took
+    minutes on such a slider; this gives the same curve from the Bernstein form (points x samples), at no more than 2,000 samples."""
+    M=len(pts)-1; lg=[math.lgamma(M+1)-math.lgamma(i+1)-math.lgamma(M-i+1) for i in range(M+1)]; out=[pts[0]]
+    for s in range(1,n):
+        t=s/n; a=math.log(t); b=math.log(1-t); x=y=0.0
+        for i in range(M+1):
+            w=math.exp(lg[i]+i*a+(M-i)*b); x+=w*pts[i][0]; y+=w*pts[i][1]
+        out.append((x,y))
+    out.append(pts[-1]); return out
 def _bezier(pts, n=None):
     n=n or max(8, int(sum(math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]) for i in range(1,len(pts)))/4))
+    if len(pts)*len(pts)*n>20000000: return _bezier_big(pts, min(n, 2000))   # patched: only where the copied way would take seconds or minutes
     out=[]
     for s in range(n+1):
         t=s/n; q=list(pts)
@@ -244,7 +255,13 @@ def _path_at(path, d):
     if i>=len(cum): return poly[-1]
     f=0 if cum[i]==cum[i-1] else (d-cum[i-1])/(cum[i]-cum[i-1])
     return (poly[i-1][0]+(poly[i][0]-poly[i-1][0])*f, poly[i-1][1]+(poly[i][1]-poly[i-1][1])*f)
+_EVENTS = None   # inside one map_notes() call: a slider's events, built once (the measuring functions each ask for them)
 def slider_events(o, tick_rate, ver):
+    if _EVENTS is None: return _slider_events(o, tick_rate, ver)
+    k = (id(o), tick_rate, ver)
+    if k not in _EVENTS: _EVENTS[k] = (o, _slider_events(o, tick_rate, ver))
+    return _EVENTS[k][1]
+def _slider_events(o, tick_rate, ver):
     """lazer SliderEventGenerator: ticks and repeats (each can break combo) and the tail (scored a little before the end,
     never breaks combo). Returns path, [(time, progress 0..1, kind 'tick'|'repeat')], (tail time, tail progress), span ms."""
     path=slider_path(o); L=path[2]
@@ -358,9 +375,9 @@ def slider_shape(o, tick_rate, ver):
     ticks = sum(1 for e in ev if e[2] == 'tick')
     return dict(L=L, ticks=ticks, repeats=max(1, o['slides']) - 1, span=span, curve=math.degrees(tot), sharp=math.degrees(sharp))
 def r3(x, n=3): return None if x is None else round(x, n)
-def note_features(osu_text, md, map_key, lz=None):
+def note_features(osu_text, md, map_key, lz=None, P=None):   # patched: one prepared map
     """rows for one map + mods version. map_key = (beatmap_id, canon mods, canon settings, map_hash). lz = lznotes JSON or None."""
-    P = prep(osu_text, md); objs, targets = P['objs'], P['targets']
+    P = P or prep(osu_text, md); objs, targets = P['objs'], P['targets']
     rate, radius, preempt, scale = P['rate'], P['radius'], P['preempt'], P['scale']; diam = 2 * radius
     mp = P['mp']; fl = mod_flags(md); hd = fl['m_hd'] == 1
     tps = timing_points(osu_text); tp_t = [x[0] for x in tps]
@@ -433,7 +450,7 @@ def note_features(osu_text, md, map_key, lz=None):
     for k in range(n):
         if k == 0 or (targets[k]['t'] - targets[k - 1]['t']) / rate > BURST_MS: b0 = k
         burst[k] = b0
-    rows = []; tix = {o['idx']: k for k, o in enumerate(targets)}
+    rows = []; tix = {o['idx']: k for k, o in enumerate(targets)}; on_lo = 0; on_t = float('-inf')
     prev_speed = None; prev_turn = None
     for o in objs:
         i = o['idx']; t = o['t']
@@ -492,7 +509,11 @@ def note_features(osu_text, md, map_key, lz=None):
                      sl_curve_deg=r3(sh['curve'], 1), sl_reverse=int(sh['repeats'] > 0 or sh['sharp'] >= 150))
         # reading: other objects already on screen when this note is hit (appeared, not yet finished), in map time
         on = 0
-        for q in objs:
+        if t < on_t: on_lo = 0   # times running backwards (a damaged file): start from the front again
+        on_t = t
+        while on_lo < len(objs) and objs[on_lo].get('end', objs[on_lo]['t']) < t and objs[on_lo]['t'] - preempt <= t: on_lo += 1   # patched: objects at the front that have ended can never be on screen again, so the scan no longer starts at the first object of the map for every note
+        for qi in range(on_lo, len(objs)):
+            q = objs[qi]
             if q is o or q['kind'] == 'spinner': continue
             if q['t'] - preempt > t: break
             if q.get('end', q['t']) >= t: on += 1
@@ -530,10 +551,10 @@ def note_features(osu_text, md, map_key, lz=None):
         rows.append(r)
     return rows
 SL_V = 'c1'
-def slider_checkpoints(osu_text, md, key):
+def slider_checkpoints(osu_text, md, key, P=None):
     """one row per slider: checkpoints (head, ticks/repeats, lenient tail) as distance between consecutive ball positions (radii)
     and real time between them (s). note_idx = the object's index counting spinners too, as in the features and outcome files."""
-    P = prep(osu_text, md); mp = P['mp']; r = P['radius']; rate = P['rate']; out = []
+    P = P or prep(osu_text, md); mp = P['mp']; r = P['radius']; rate = P['rate']; out = []
     for k, o in enumerate(P['targets']):
         if o['kind'] != 'slider': continue
         path, ev, (tail_t, _), span = slider_events(o, mp['TR'], mp['ver'])
@@ -546,8 +567,8 @@ def slider_checkpoints(osu_text, md, key):
                         ball_len_r=bl, ball_rps=bl / dur if dur > 0 else 0.0, seg_d_r=d, seg_dt_s=dt))
     return out
 POS_V = 'p1'
-def note_positions(osu_text, md, key):
-    P = prep(osu_text, md); mp = P['mp']; rate = P['rate']; pre = P['preempt']; out = []
+def note_positions(osu_text, md, key, P=None):
+    P = P or prep(osu_text, md); mp = P['mp']; rate = P['rate']; pre = P['preempt']; out = []
     for k, o in enumerate(P['targets']):
         end = o['t']
         if o['kind'] == 'slider':
@@ -558,8 +579,48 @@ def note_positions(osu_text, md, key):
 F_FIELDS = ['beatmap_id', 'mods', 'mod_settings', 'map_hash', 'fv', 'note_idx', 'obj_type', 't_map_ms', 't_real_ms', 'm_hd', 'm_hr', 'm_ez', 'm_dt', 'm_ht', 'm_da', 'm_fl', 'rate', 'ar_eff', 'cs_eff', 'od_eff', 'radius_px', 'jump_r', 'move_ms', 'leave_r', 'leave_ms', 'speed_rps', 'angle_prev', 'turn_signed', 'speed_ratio', 'aim_strain', 'gap_prev_ms', 'gap_next_ms', 'taps_1s', 'taps_5s', 'tap_strain', 'in_stream', 'spacing_change_d', 'spaced', 'sl_len_px', 'sl_len_r', 'sl_vel_rps', 'sl_dur_ms', 'sl_ticks', 'sl_repeats', 'sl_curve_deg', 'sl_reverse', 'on_screen', 'overlap_prev', 'overlap_next', 'stack_depth', 'vis_ms', 'gone_before_move', 'invis_share', 'snap_div', 'gap_ratio', 'offbeat', 'gap_48', 'rhythm_variety', 'poly_mix', 'rest_before_ms', 'lz_aim', 'lz_aim_nosl', 'lz_speed', 'lz_reading']
 # ---- the front: one map and one mod combination in, the map's notes out (written 2026-11-29 for the oO!ps core) ----
 MAP_FORMAT_VERSION = 1
+KEY_SETTINGS = {'DT': ['speed_change'], 'HT': ['speed_change'], 'DA': ['approach_rate', 'circle_size', 'overall_difficulty']}   # the settings the model reads; nothing else belongs in a map's key
+KEY_DEFAULTS = {'DT': {'speed_change': 1.5}, 'HT': {'speed_change': 0.75}}   # a setting at its default says nothing, so it is left out of the key
+MAP_MOD_ORDER = ["EZ", "HD", "HR", "DT", "HT", "FL", "DA"]   # the mods the model reads, in the key's order (replaces the copied list above: nothing reads TC, so it is not a key mod; iyc 2026-11-29: tag it like a fun mod)
+def _num(v):
+    """a setting's value as the key writes it: at most four decimals, no trailing zeros ('1.50' and 1.5 are both '1.5')"""
+    try: x = float(v)
+    except (TypeError, ValueError): raise ValueError('bad_mods: the setting value %r is not a number' % (v,))
+    if x != x or abs(x) == float('inf'): raise ValueError('bad_mods: the setting value %r is not a number' % (v,))
+    n = ('%.4f' % x).rstrip('0').rstrip('.'); return '0' if n == '-0' else n
+def canon_settings(mods, ms):
+    """the settings part of the map-and-mods key: only settings the model reads (KEY_SETTINGS), of mods in the key, numbers written one way, defaults left out, in a fixed
+    order (replaces the copied definition above)"""
+    keep = set(re.findall(r"[A-Z]{2}", canon_mods(mods))); out = []
+    for a, body in re.findall(r"([A-Z]{2})\(([^)]*)\)", ms or ""):
+        a = MOD_ALIAS.get(a, a); kv = []
+        if a not in keep: continue
+        for p in body.split(','):
+            k, _, v = p.partition('='); k = k.strip()
+            if k in KEY_SETTINGS.get(a, ()):
+                n = _num(v.strip())
+                if float(n) != KEY_DEFAULTS.get(a, {}).get(k): kv.append(k + '=' + n)
+        if kv: out.append(a + '(' + ','.join(sorted(kv)) + ')')
+    return " ".join(sorted(out))
+def mods_text(mods, mod_settings=''):
+    """Mods as the calls take them -> (mods text, settings text). Two forms are accepted: the text form ('HDDT' with 'DT(speed_change=1.3)'), or lazer's own form, a list of
+    acronyms or of {'acronym': 'DT', 'settings': {'speed_change': 1.3}}. Anything else (lower case, separators, other types) raises ValueError('bad_mods: ...'), because a
+    mods text that is silently read as no mod would score the wrong map."""
+    if isinstance(mods, (list, tuple)):
+        ac = []; st = []
+        for m in mods:
+            if isinstance(m, str): a, s = m, {}
+            elif isinstance(m, dict) and isinstance(m.get('acronym'), str): a, s = m['acronym'], m.get('settings') or {}
+            else: raise ValueError('bad_mods: a list of mods holds acronyms or {acronym, settings} records; got %r' % (m,))
+            ac.append(a)
+            if s: st.append(a + '(' + ','.join('%s=%s' % (k, v) for k, v in s.items()) + ')')
+        mods, mod_settings = ''.join(ac) or 'NM', ' '.join(st)
+    if mods in ('', None): mods = 'NM'
+    if not isinstance(mods, str) or not isinstance(mod_settings or '', str) or not re.fullmatch(r'NM|(?:[A-Z][A-Z0-9]{1,2})+', mods): raise ValueError('bad_mods: mods are upper-case acronyms run together ("HDDT"), "NM", or a list; got %r' % (mods,))
+    return mods, mod_settings or ''
 def map_key(osu_bytes, mods, mod_settings=''):
-    """The canonical map-and-mods key: (sha256 of the .osu file's bytes, the mods that change the map in fixed order, their settings)."""
+    """The canonical map-and-mods key: (sha256 of the .osu file's bytes, the mods that change the map in fixed order, their settings). mods: text or list (mods_text)."""
+    mods, mod_settings = mods_text(mods, mod_settings)
     import hashlib
     return (hashlib.sha256(osu_bytes).hexdigest(), canon_mods(mods), canon_settings(mods, mod_settings))
 def map_notes(osu_bytes, mods='NM', mod_settings=''):
@@ -567,7 +628,10 @@ def map_notes(osu_bytes, mods='NM', mod_settings=''):
     as the key has them. Out: {'format_version', 'key': (map sha256, mods, settings), 'map': {rate, od, ar, cs, radius_px, notes, sliders}, 'notes': [one record per object of
     the map (spinners too; obj_type says which), named fields]}. A slider's record also carries its checkpoints. Reads no file, keeps nothing between calls. Nothing here depends on a play or a player."""
     key = map_key(osu_bytes, mods, mod_settings); text = osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n'); md = mods_dict(key[1], key[2]); k4 = (0, key[1], key[2], key[0])
-    feats = note_features(text, md, k4, None); pos = {r['note_idx']: r for r in note_positions(text, md, k4)}; sl = {r['note_idx']: r for r in slider_checkpoints(text, md, k4)}; drop = ('beatmap_id', 'mods', 'mod_settings', 'map_hash', 'fv'); notes = []
+    global _EVENTS; _EVENTS = {}; P = prep(text, md)
+    try: feats = note_features(text, md, k4, None, P); pos = {r['note_idx']: r for r in note_positions(text, md, k4, P)}; sl = {r['note_idx']: r for r in slider_checkpoints(text, md, k4, P)}
+    finally: _EVENTS = None
+    drop = ('beatmap_id', 'mods', 'mod_settings', 'map_hash', 'fv'); notes = []
     for r in feats:
         x = {k: r.get(k) for k in F_FIELDS if k not in drop and not k.startswith('lz_')}; p = pos.get(r['note_idx']) or {}; x.update(x_px=p.get('x_px'), y_px=p.get('y_px'), t_exact_real_ms=p.get('t_real_ms'), appear_real_ms=p.get('appear_real_ms'), end_real_ms=p.get('end_real_ms'))   # a spinner has no position
         s = sl.get(r['note_idx'])
@@ -575,3 +639,15 @@ def map_notes(osu_bytes, mods='NM', mod_settings=''):
         notes.append(x)
     f0 = feats[0] if feats else {}
     return dict(format_version=MAP_FORMAT_VERSION, key=key, map=dict(rate=f0.get('rate'), od_eff=f0.get('od_eff'), ar_eff=f0.get('ar_eff'), cs_eff=f0.get('cs_eff'), radius_px=f0.get('radius_px'), notes=len(notes), sliders=len(sl)), notes=notes)
+
+# ---- one call at a time inside a process -------------------------------------------------------------------------------------------------------------------------------
+# The copied functions above pass a few values to each other through this module's own variables (set anew on every call). The lock makes a call finish before the next one
+# starts, so the calls are safe from several threads; separate processes never share anything.
+import threading as _threading, functools as _functools
+_LOCK = _threading.RLock()
+def _one_at_a_time(fn):
+    @_functools.wraps(fn)
+    def locked(*a, **k):
+        with _LOCK: return fn(*a, **k)
+    return locked
+map_notes = _one_at_a_time(map_notes)

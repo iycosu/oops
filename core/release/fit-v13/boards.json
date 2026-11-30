@@ -1,0 +1,200 @@
+{
+ "model": "fit v13",
+ "made": "2026-11-29",
+ "reading": "expected carry-over (adopted by iyc 2026-11-29)",
+ "boards": [
+  {
+   "id": "general",
+   "name": "General",
+   "shown": true
+  },
+  {
+   "id": "aim",
+   "name": "Aim",
+   "shown": true
+  },
+  {
+   "id": "aim_control",
+   "name": "Aim control",
+   "shown": true
+  },
+  {
+   "id": "speed",
+   "name": "Speed",
+   "shown": true
+  },
+  {
+   "id": "streams",
+   "name": "Streams",
+   "shown": true
+  },
+  {
+   "id": "spaced_streams",
+   "name": "Spaced streams",
+   "shown": true
+  },
+  {
+   "id": "finger_control",
+   "name": "Finger control",
+   "shown": true
+  },
+  {
+   "id": "reading",
+   "name": "Reading",
+   "shown": true
+  },
+  {
+   "id": "slider_tech",
+   "name": "Slider tech",
+   "shown": true
+  }
+ ],
+ "skill_boards": [
+  "Aim",
+  "Aim control",
+  "Speed",
+  "Streams",
+  "Spaced streams",
+  "Finger control",
+  "Reading"
+ ],
+ "kinds_of_board": {
+  "Aim": [
+   "aim"
+  ],
+  "Aim control": [
+   "aim"
+  ],
+  "Speed": [
+   "tap",
+   "stream"
+  ],
+  "Finger control": [
+   "tap",
+   "stream"
+  ],
+  "Streams": [
+   "tap",
+   "stream",
+   "ssaim"
+  ],
+  "Spaced streams": [
+   "ssaim",
+   "tap",
+   "stream"
+  ],
+  "Reading": [
+   "read",
+   "aim"
+  ]
+ },
+ "anchors": {
+  "aim": -4.973945340709973,
+  "ssaim": -5.294426002350965,
+  "tap": -5.084140299392605,
+  "stream": -5.026290143540102,
+  "read": -5.388924927403208,
+  "timing": 0.9367214356702789
+ },
+ "timing_line": {
+  "kappa": 0.2907230875553201,
+  "intercept": -0.7237080480803718
+ },
+ "knee_fast_position": {
+  "mean": 26.125334347172064,
+  "slope": 3.197039276021961,
+  "low": 15.0,
+  "high": 40.0
+ },
+ "slider_lines": {
+  "tails": {
+   "mean": -3.5774224036330957,
+   "slope": -0.7162010035433315
+  },
+  "ticks": {
+   "mean": 0.3311704144390012,
+   "slope": -0.8162194830093369
+  }
+ },
+ "slider_marks": {
+  "tail": 0.5,
+  "tick": 0.1
+ },
+ "timing_mix": [
+  [
+   0.892,
+   0.839
+  ],
+  [
+   0.108,
+   1.89
+  ]
+ ],
+ "level_grid": {
+  "low": -5.5,
+  "high": 12.0,
+  "step": 0.25,
+  "note": "raised from 5.5 to 12 on 2026-11-29 (iyc): the scale now reaches about 2,330 points so that very hard maps get the level the model expects instead of a ceiling number. Nothing below the old end changes."
+ },
+ "points": {
+  "per_level": 144.27,
+  "reference_level": -4.141379356384277
+ },
+ "evidence_fraction": {
+  "General": 0.08490249844618396,
+  "Aim": 0.8614914671873325,
+  "Aim control": 1.2304700821763361,
+  "Speed": 0.4222900254117666,
+  "Streams": 0.5046855410436799,
+  "Spaced streams": 1.2304700821763361,
+  "Finger control": 1.4705544099832826,
+  "Reading": 1.2304700821763361,
+  "Slider tech": 0.6031577352323009
+ },
+ "one_percent_per_miss_past": 3,
+ "min_claims": {
+  "default": 20,
+  "slider_tech": 10
+ },
+ "claim_floor": 0.002,
+ "speed_claim": {
+  "wall_bpm": 475.0,
+  "a": 0.25,
+  "pivot_bpm": 180.0,
+  "run_notes": 3,
+  "ramp_over_bpm": 300.0,
+  "ramp_full_at_notes": 6
+ },
+ "display_level": {
+  "decided": "iyc 2026-11-29 01:50",
+  "speed_q": 0.0001,
+  "down": 0.3333333333333333,
+  "start": "the value of the oldest counted play",
+  "start_unsureness_P0": 1.0,
+  "plays": "every counted play on the board, in the order played",
+  "clock": "none: only plays move the level",
+  "cap": "never past the play's own value",
+  "use": "the display level; also the current level the trainer uses"
+ },
+ "counting_map_statuses": [
+  "ranked",
+  "approved"
+ ],
+ "display_level_min_plays": 20,
+ "map_level_floor_points": 0.0,
+ "operating_range_top": {
+  "points": {
+   "Aim": 1013,
+   "Aim control": 994,
+   "Finger control": 1081,
+   "General": 1040,
+   "Reading": 1010,
+   "Slider tech": 1142,
+   "Spaced streams": 1096,
+   "Speed": 1092,
+   "Streams": 1218
+  },
+  "note": "the highest counted play value among the fit's players on each board. A map level above it is the model's expectation with no play behind it: marked low confidence."
+ },
+ "value_floor_points": 0.0
+}
