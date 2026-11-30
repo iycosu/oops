@@ -132,14 +132,16 @@ export function buildSet(ask: Ask, levels: Record<string, number | null>, boards
 
 // ---- talking to the app ---------------------------------------------------------------
 
-export async function librarySync(): Promise<Progress> {
-  if (isTauri()) return invoke("library_sync", { mods: TRAINER.mods });
-  return { done_now: 0, remaining: 0, total: demoData().candidates.length };
+/** Bring the list of maps up to date and say how much waits to be rated under these mod choices. */
+export async function librarySync(mods: string[]): Promise<Progress> {
+  if (isTauri()) return invoke("library_sync", { mods });
+  return { done_now: 0, remaining: 0, total: (demoData().candidates.length / TRAINER.mods.length) * mods.length };
 }
 
-export async function libraryStep(limit: number): Promise<Progress> {
+/** Rate a few more maps, under these mod choices only, the first of them first. */
+export async function libraryStep(mods: string[], limit: number): Promise<Progress> {
   const workers = judgeWorkers();
-  if (isTauri()) return invoke("library_step", { mods: TRAINER.mods, limit: limit * workers, workers });
+  if (isTauri()) return invoke("library_step", { mods, limit: limit * workers, workers });
   return { done_now: 0, remaining: 0, total: 0 };
 }
 

@@ -85,6 +85,9 @@ function chips(label: string, options: { id: string; text: string }[], on: strin
   return box;
 }
 
+/** The mod choices the player allows, in the trainer's own order (no mod first). Only these are ever rated. */
+const allowed = () => TRAINER.mods.filter((m) => mods.includes(m));
+
 const sore = () => {
   const latest = latestCheckin(checkins);
   return latest && latest.date === today() ? areasAtThreshold(latest) : [];
@@ -178,12 +181,13 @@ function libraryBox(): HTMLElement {
   const box = el("section", { class: "ci-sub" }, [el("h2", {}, ["Your library"])]);
   if (!progress) return box.append(el("p", { class: "hint" }, ["Reading your osu!lazer library…"])), box;
   const done = progress.total - progress.remaining;
-  const maps = Math.round(progress.total / TRAINER.mods.length);
+  const mine = allowed();
+  const maps = Math.round(progress.total / mine.length);
   if (!progress.total) return box.append(el("p", { class: "hint" }, ["No ranked osu! maps were found in your osu!lazer library."])), box;
-  box.append(el("p", { class: "hint" }, [`${num(maps)} ranked maps, each rated under ${TRAINER.mods.length} mod choices (${TRAINER.mods.map(modName).join(", ")}): ${num(done)} of ${num(progress.total)} done. Suggestions come only from what is done; no-mod ratings are done first.`]));
+  box.append(el("p", { class: "hint" }, [`${num(maps)} ranked maps, rated by the model under each mod choice you allow below (${mine.map(modName).join(", ")}): ${num(done)} of ${num(progress.total)} done. Suggestions come only from what is rated. Allowing another mod choice means rating the library once more under it.`]));
   if (progress.remaining > 0) {
     const bar = el("progress", { max: progress.total, value: done, class: "tr-bar" });
-    const button = el("button", { type: "button", class: "set-button", textContent: scoring ? "Pause" : done ? "Carry on rating" : "Rate my library" });
+    const button = el("button", { type: "button", class: "set-button", textContent: scoring ? "Pause" : `Rate ${num(progress.remaining)} more` });
     button.addEventListener("click", () => (scoring ? pause() : score()));
     box.append(bar, button, el("p", { class: "hint" }, ["This runs in the background at the lowest priority and can be paused; it carries on while you use other tabs. The number of processor cores is the Judging speed in Settings."]));
   }
@@ -207,7 +211,7 @@ function paint() {
     return root.replaceChildren(...children, el("p", { class: "empty" }, ["You have no level on any skill yet (see the Skills tab), so there is nothing to choose by."]));
   }
   const go = el("button", { type: "button", class: "set-button tr-go", textContent: set.length ? "New set" : "Suggest maps" });
-  go.disabled = busy || !data.candidates.length;
+  go.disabled = busy || !data.candidates.some((c) => mods.includes(c.mods));
   go.addEventListener("click", suggest);
   const controls = el("section", { class: "ci-sub tr-controls" }, [
     el("h2", {}, ["What to train"]),
@@ -220,13 +224,17 @@ function paint() {
       if (next.length) mods = next; // at least one stays on
       remember();
       paint();
+      // how much of the library is rated under the choices now allowed (a run in progress picks the change up itself)
+      librarySync(allowed())
+        .then((p) => ((progress = p), paint()))
+        .catch(() => {});
     }),
     el("h2", {}, ["Maps in the set"]),
     seg<number>("Maps in the set", TRAINER.set_sizes.map((n) => ({ id: n, text: String(n) })), count, (id) => ((count = id), remember(), paint())),
     go,
   ]);
   children.push(controls);
-  if (!data.candidates.length) children.push(el("p", { class: "hint" }, ["Nothing of your library is rated yet: press Rate my library above."]));
+  if (!data.candidates.some((c) => mods.includes(c.mods))) children.push(el("p", { class: "hint" }, ["Nothing of your library is rated yet under the mods you allow: press the Rate button above."]));
   if (note) children.push(el("p", { class: "cs-warn" }, [note]));
   if (set.length) {
     const library = new Map(data.library.map((m) => [m.map_hash, m]));
@@ -251,7 +259,7 @@ async function score() {
   let sinceLoaded = 0;
   try {
     while (run === scoreRun && progress && progress.remaining > 0) {
-      const step = await libraryStep(STEP);
+      const step = await libraryStep(allowed(), STEP);
       if (run !== scoreRun) break;
       if (step.done_now === 0 && step.remaining >= progress.remaining) break; // nothing moved; don't spin
       progress = step;
@@ -282,7 +290,7 @@ async function refresh() {
   paint();
   try {
     checkins = await loadCheckins().catch(() => []);
-    if (!scoring) progress = await librarySync();
+    if (!scoring) progress = await librarySync(allowed());
     [levels] = await Promise.all([loadLevels(player), reloadData()]);
     problem = "";
   } catch (err) {
