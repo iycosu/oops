@@ -3,6 +3,7 @@
 // It only ever shows finished plays: the app learns of a play when osu!lazer
 // saves it, so nothing here changes during a map.
 
+import { osuButton, osuLegend } from "../osu-link";
 import { BODY_AREAS, Checkin, areasAtThreshold, bodyBand, latestCheckin, loadCheckins, today } from "../data/checkins";
 import { Play, Session, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
 import { boardCell, worthCell, worthColumns, worthPicker } from "../data/worth";
@@ -147,7 +148,7 @@ function playsTable(list: Play[]): HTMLElement {
     const st = storedStats(p);
     const tr = el("tr", { class: "sb-row", tabIndex: 0 }, [
       el("td", { class: "n" }, [clock(p.date)]),
-      el("td", { class: "sb-map" }, [mapName(p)]),
+      el("td", { class: "sb-map" }, [mapName(p), ...[osuButton(p.title ? p.beatmap_id : null)].filter((b): b is HTMLButtonElement => !!b)]),
       el("td", {}, [modList(p).join(" ")]),
       el("td", {}, [grade(p)]),
       el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
@@ -183,7 +184,7 @@ function playsTable(list: Play[]): HTMLElement {
 
 function paint() {
   const player = currentPlayer();
-  const head = el("h1", {}, ["Current session"]);
+  const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Current session"]), osuLegend()]);
   if (!player) {
     shown = null;
     root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));

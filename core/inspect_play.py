@@ -76,6 +76,18 @@ def _presses(frames):
     return out
 
 
+def inspect_map(osu_bytes, mods, settings=""):
+    """A map under a mod combination with no play: the same shape as inspect_play, with nothing played
+    (no notes, cursor or presses). mods as the core takes them: text ("HDDT") or lazer's list."""
+    measured = mapnotes.map_notes(osu_bytes, mods, settings)
+    text = osu_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    prepared = mapnotes.prep(text, mapnotes.mods_dict(measured["key"][1], measured["key"][2]))
+    info = dict(measured["map"])
+    info.update(rate=prepared["rate"], radius_px=round(prepared["radius"], 3), preempt_ms=round(prepared["preempt"], 1), hard_rock=bool(prepared["hr"]))
+    header = {"judged": True, "map_only": True, "reasons": [], "key_mods": measured["key"][1], "key_settings": measured["key"][2], "rate": prepared["rate"]}
+    return {"header": header, "map": info, "objects": _objects(prepared), "notes": [], "facts": measured["notes"], "frames": [], "presses": []}
+
+
 def inspect_play(osr_bytes, osu_bytes, policy=None):
     """policy: the release's mods.json, as judge_play takes it."""
     judged = judge.judge_play(osr_bytes, osu_bytes, policy)

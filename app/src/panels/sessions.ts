@@ -26,7 +26,7 @@ import {
   ppStep,
   ppWaiting,
 } from "../data/plays";
-import { beatmapInGame, openLink } from "../data/links";
+import { osuButton, osuLegend } from "../osu-link";
 import { termLink } from "../data/glossary";
 import { BOARDS, bestBoards, boardCell, oopsShow, worth, worthCell, worthPicker } from "../data/worth";
 import { currentPlayer } from "./player";
@@ -168,18 +168,10 @@ function hit(count: number, cls: string): HTMLElement {
 
 function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const h = hits(p);
-  const page = beatmapInGame(p.title ? p.beatmap_id : null);
-  const name = el("td", { class: "sb-map" });
-  if (page) {
-    const link = el("button", { type: "button", class: "sb-link", textContent: mapName(p), title: "Open this map in osu!" });
-    link.addEventListener("click", (e) => {
-      e.stopPropagation(); // the link opens the map; the rest of the row shows the play's numbers
-      openLink(page).catch((err) => status(String(err)));
-    });
-    name.append(link);
-  } else {
-    name.append(mapName(p));
-  }
+  // the whole row, the map's name included, opens the play in the Play inspector; the O! opens the map in osu!
+  const name = el("td", { class: "sb-map" }, [mapName(p)]);
+  const inGame = osuButton(p.title ? p.beatmap_id : null, status);
+  if (inGame) name.append(inGame);
   const statusTag = mapStatusTag(p);
   if (statusTag) name.append(el("span", { class: "sb-tag" }, [`${statusTag} map`]));
   if (p.off_boards) name.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
@@ -630,13 +622,13 @@ export function initSessions(panel: HTMLElement) {
   const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
   ppLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthPicker(), searchBox, refresh]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthPicker(), searchBox, refresh, osuLegend()]),
     statusLine,
     judgeLine,
     ppLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector. What the columns mean: ",
+      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. Click a column heading to sort, a play to open it in the Play inspector, or the pink O! beside a map's name to open the map in osu!. What the columns mean: ",
       termLink("pp", "pp"), ", ", termLink("oops-level", "oO!ps"), ", ", termLink("ur", "UR"), ", ", termLink("hits", "300 / 100 / 50 / miss"), ", ", termLink("grade", "grade"), ", ", termLink("bpm-length", "BPM and length"), ", ", termLink("session", "session"), ".",
     ]),
   );

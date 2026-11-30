@@ -2,7 +2,7 @@
 // how it moved over time under it, then the best plays on that board.
 import { css, fit } from "../draw";
 import { termLink } from "../data/glossary";
-import { beatmapInGame, openLink } from "../data/links";
+import { osuButton, osuLegend } from "../osu-link";
 import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../data/plays";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -96,7 +96,6 @@ function ago(seconds: number): string {
 function playRow(rank: number, play: Play, value: number, weight: number, adds: number): HTMLElement {
   const g = grade(play);
   const title = el("span", { class: "bd-title" }, [play.title ?? "Map no longer in osu!lazer"]);
-  const page = beatmapInGame(play.title ? play.beatmap_id : null);
   const name = el("div", { class: "bd-song" }, [title, play.title ? el("span", { class: "bd-artist" }, [` by ${play.artist ?? "?"}`]) : ""]);
   const st = storedStats(play);
   const h = hits(play);
@@ -106,14 +105,8 @@ function playRow(rank: number, play: Play, value: number, weight: number, adds: 
     el("span", { class: h.miss ? "sb-miss" : "" }, [`${h.miss} ${h.miss === 1 ? "miss" : "misses"}`]),
     ...(typeof st?.unstable_rate === "number" ? [el("span", {}, [`UR ${st.unstable_rate.toFixed(1)}`])] : []),
   ]);
-  if (page) {
-    const link = el("button", { type: "button", class: "sb-link", textContent: "open in osu!", title: "Open this map in osu!" });
-    link.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openLink(page).catch(() => {});
-    });
-    under.append(link);
-  }
+  const inGame = osuButton(play.title ? play.beatmap_id : null);
+  if (inGame) name.append(inGame);
   const row = el("div", { class: "bd-row", tabIndex: 0 }, [
     el("span", { class: "bd-rank" }, [String(rank)]),
     el("span", { class: `bd-grade g-${g.toLowerCase() || "none"}` }, [g || "–"]),
@@ -138,7 +131,7 @@ function playRow(rank: number, play: Play, value: number, weight: number, adds: 
 }
 
 function paint() {
-  const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Top plays"])]);
+  const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Top plays"]), osuLegend()]);
   const player = currentPlayer();
   if (!player) return root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
   if (problem) return root.replaceChildren(head, el("p", { class: "empty" }, [`This can't be shown: ${problem}`]));

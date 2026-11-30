@@ -1858,3 +1858,41 @@ td.none {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+
+/* ---- the pink O! that opens a map in osu!, the same on every screen ---- */
+
+.osu-open {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  color: #fff;
+  background: #ff66aa;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.osu-open:hover,
+.osu-open:focus-visible {
+  background: #ff3d94;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--text);
+}
+
+.osu-open-shown {
+  margin-left: 0;
+  cursor: default;
+}
+
+.osu-legend {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+

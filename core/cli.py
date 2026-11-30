@@ -384,7 +384,8 @@ def run(argv):
     m = sub.add_parser("judge-many", help="judge several plays in one go; headers only")
     m.add_argument("--list", required=True, help='a JSON file: [{"id": ..., "replay": <file>, "map": <file>}, ...]')
     i = sub.add_parser("inspect", help="everything the Play inspector shows for one play")
-    i.add_argument("--replay", required=True)
+    i.add_argument("--replay", help="left out: the map alone, under --mods")
+    i.add_argument("--mods", default="", help='with no replay: the mods as text, "" or "HDDT"')
     i.add_argument("--map", required=True)
     pp = sub.add_parser("pp-many", help="pp for several plays in one go, by osu!'s published formula")
     pp.add_argument("--list", required=True, help='a JSON file: [{"id", "map": <file>, "mods": [...], "accuracy", "max_combo", "statistics": {...}}, ...]')
@@ -447,7 +448,9 @@ def run(argv):
                 raise ValueError("the replay could not be read")
             entry = oops.score_map(osu_bytes, key[1], key[2], rel, notes="all")
         else:
-            entry = oops.score_map(osu_bytes, _mods_list(args.mods), "", rel, notes="all")
+            # the mods as lazer's list, or as plain text ("HDDT") when they come from the trainer
+            mods = _mods_list(args.mods) if args.mods.strip().startswith("[") else args.mods.strip()
+            entry = oops.score_map(osu_bytes, mods, "", rel, notes="all")
         boards = rel["boards"]
         # what the screens need to turn the entry's levels into points and chances; all of it from the release
         return {"ok": True, "stamp": stamp(), "entry": entry, "points": boards["points"], "kinds": list(rel["rulers"]["kinds"]),
@@ -482,6 +485,8 @@ def run(argv):
     if args.command == "inspect":
         import inspect_play  # noqa: F401 - kept under its own name: `inspect` is a standard library module
 
+        if not args.replay:
+            return {"ok": True, "format_version": judge.FORMAT_VERSION, **inspect_play.inspect_map(Path(args.map).read_bytes(), args.mods)}
         return {"ok": True, "format_version": judge.FORMAT_VERSION, **inspect_play.inspect_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release()["mods"])}
 
     result = judge.judge_play(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release()["mods"])

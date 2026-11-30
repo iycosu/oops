@@ -9,7 +9,7 @@ import { initSettings } from "./panels/settings";
 import { initSession } from "./panels/session";
 import { allPlays, initSessions, openSession } from "./panels/sessions";
 import { initNav, keepPlace, recordPlace } from "./nav";
-import { initInspector, inspect, inspectedPlay } from "./panels/inspector";
+import { initInspector, inspect, inspectMap, inspectedPlay } from "./panels/inspector";
 import type { Play } from "./data/plays";
 import { initPlayer, playerLabel } from "./panels/player";
 import {
@@ -85,6 +85,12 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("oops:inspect-play", (e) => {
     showTab("inspector");
     inspect((e as CustomEvent<Play>).detail);
+  });
+  // Clicking a map's name in Training opens the map in Map analysis (a play of it, if there is one under those mods).
+  document.addEventListener("oops:inspect-map", (e) => {
+    const { map, mods } = (e as CustomEvent<{ map: Parameters<typeof inspectMap>[0]; mods: string }>).detail;
+    showTab("inspector");
+    inspectMap(map, mods);
   });
   // Back and forward walk the tabs and what was open in them.
   initNav(showTab);
