@@ -1,0 +1,161 @@
+"""stats.py - the skill stats of the app's skill pages (asked by iyc through the app session, 2026-11-29; core 1.0.7).
+play_stats: one small block per complete play, made of counts and sums only, so blocks can be added together over any set of plays.
+skill_stats: adds the blocks of each group of plays together and turns them into the numbers of each graph. Every definition lives here; the app only draws.
+A record R = [notes, misses, accuracy points (300 = 1, 100 = 1/3, 50 = 1/6), timed hits, sum of timing error ms, sum of its square, misses of the board's own kinds]."""
+import math
+V = 3; ACC = {300: 1.0, 100: 1.0 / 3, 50: 1.0 / 6, 0: 0.0}; LEN_CLASS = (5, 9, 21, 61); LEN_BINS = (3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+DEFAULTS = dict(run_min=3, run_gap_tol=0.15, run_gap_max_ms=115.0, spaced_radii=1.5, land=1.0 / 3, zone_factor=1.1, zone_floor_radii=1.5, funky_tol=0.2, funky_gap_max_ms=600.0, overlap_min=0.2, comfort=0.85, spacing_classes=(0, 1, 2, 3, 4), spacing_rule='all_smaller_pass', comfort_need=dict(bursts=100, streams=200, spaced=100, spacing=100), comfort_reach=dict(bpm=15, spacing=0.5), burst_classes=(1,), stream_classes=(2, 3, 4))
+def _add(d, k, r):
+    o = d.get(k)
+    if o is None: d[k] = list(r)
+    else:
+        for i, x in enumerate(r): o[i] += x
+def _rec(x, own=0.0, w=1.0):
+    j = x['judgement']; e = x.get('hit_err_ms'); t = j != 0 and e is not None; return [w, w * (j == 0), w * ACC.get(j, 0.0), w * t, w * e if t else 0.0, w * e * e if t else 0.0, w * own]
+def _runs(N, S):
+    """a run = notes one after another whose gaps stay within 15% of the gap before (a burst ends when the rhythm inside it changes, iyc) and at most 115 ms (130 BPM and up in quarter notes; slower runs cannot be told from half-note jumps without the map's tempo).
+    Returns per note the length of its run (0 = not in a run of 3 or more) and the run's BPM (15000 / its median gap)."""
+    n = len(N); ln = [0] * n; bpm = [0.0] * n; i = 0; g = [r.get('gap_prev_ms') or 1e9 for r in N]
+    while i < n:
+        j = i + 1
+        while j < n and g[j] <= S['run_gap_max_ms'] and (j == i + 1 or abs(g[j] / g[j - 1] - 1) <= S['run_gap_tol']): j += 1
+        if j - i >= S['run_min']:
+            gs = sorted(g[i + 1:j]); b = 15000.0 / gs[len(gs) // 2]
+            for k in range(i, j): ln[k] = j - i; bpm[k] = b
+        i = j if j > i + 1 else i + 1
+    return ln, bpm
+def play_stats(N, J, kind, order, header, mapf, S=DEFAULTS):
+    """N: the map entry's notes (records, in order); J: the judged notes by note_idx; kind: per note the five miss-kind shares; order: their names. Only notes the play reached."""
+    K = {k: q for q, k in enumerate(order)}; ln, bpm = _runs(N, S); out = dict(v=V, plays=1, aim=dict(off=[0, 0], along=[0, 0], near=[0, 0, 0], by_hard={}, on_circle=[0, 0]), aim_control=dict(by_change={}, by_angle={}, cursor=[0] * 6), runs={}, by_len={}, peak_bpm=0.0, spaced=dict(runs={}, by_spacing={}, miss_zone={}, hit_landing={}, hit_grid={}), finger=dict(funky=[0] * 7, plain=[0] * 7), reading=dict(by_on_screen={}, by_ar={}, by_overlap={}, hd={}, wrong_note=0, notes=0), slider=dict(heads=[0] * 7, circles=[0] * 7, sliders=0, tails_dropped=0, ticks=0, ticks_missed=0))
+    A = out['aim']; hd = '1' if 'HD' in (header.get('key_mods') or '') else '0'; ar = '%.1f' % float(mapf.get('ar_eff') or 0); pg = None; hits = []
+    for j, r in enumerate(N):
+        x = J.get(r['note_idx'])
+        if x is None or not x.get('reached') or x.get('judgement') is None: pg = r.get('gap_prev_ms'); continue
+        miss = x['judgement'] == 0; ks = [float(kind[j][q]) if miss else 0.0 for q in range(len(order))]; ka = ks[K['aim']]; kt = ks[K['tap']] + ks[K['stream']]; ksa = ks[K['ssaim']]; kr = ks[K['read']]; jr = r.get('jump_r') or 0.0; w = r.get('claim_miss_aim') or 0.0
+        if not miss and x.get('off_dist') is not None:
+            A['off'][0] += w; A['off'][1] += w * x['off_dist']
+            if jr >= 1.0 and x.get('off_along') is not None: A['along'][0] += w; A['along'][1] += w * x['off_along'] / jr
+        if x.get('on_circle_ms') is not None: A['on_circle'][0] += w; A['on_circle'][1] += w * x['on_circle_ms']
+        wc = r.get('claim_miss_aim_control') or 0.0
+        if wc and x.get('cur_top'):
+            C = out['aim_control']['cursor']
+            for q, val in enumerate((1.0, x['cur_top'], x.get('cur_press') or 0.0, (x.get('cur_press') or 0.0) / x['cur_top'], x.get('cur_brake') or 0.0, x.get('cur_jerk') or 0.0)): C[q] += wc * val
+        A['near'][0] += 1; A['near'][1] += ka; A['near'][2] += ka * (x.get('miss_type') in ('n', 'N')); _add(A['by_hard'], '%.2f' % (round(r['hard_aim'] * 4) / 4), [1, ka])
+        sr = r.get('speed_ratio')
+        if sr and sr > 0 and jr >= 0.5: _add(out['aim_control']['by_change'], '%.1f' % max(-3.0, min(3.0, round(math.log2(sr) * 2) / 2)), _rec(x, ka))
+        if r.get('angle_prev') is not None and jr >= 1.0: _add(out['aim_control']['by_angle'], str(int(min(165, r['angle_prev'] // 15 * 15))), [1, ka])
+        if ln[j]:
+            c = sum(ln[j] >= t for t in LEN_CLASS); b = int(round(bpm[j])); R = _rec(x, kt); _add(out['runs'], '%d|%d' % (c, b), R); _add(out['by_len'], str(max(t for t in LEN_BINS if t <= ln[j])), R); sp = jr; R2 = _rec(x, ksa); _add(out['spaced']['by_spacing'], '%.1f|%d' % (round(sp * 10) / 10, c), R2)   # spacing | run length class
+            if sp >= S['spaced_radii']: _add(out['spaced']['runs'], '%d|%d' % (c, b), R2)
+            Z = out['spaced']['miss_zone']; Hl = out['spaced']['hit_landing']; al = x.get('off_along'); sd = x.get('off_side')
+            if miss:   # iyc's diagram (2026-11-30): a circle round the missed note, as wide as the stream's spacing asks, cut in four by the diagonals
+                pa = x.get('press_along'); ps = x.get('press_side'); zr = max(S['zone_factor'] * jr, S['zone_floor_radii'])
+                lab = 'no_press' if pa is None or ps is None else 'outside' if math.hypot(pa, ps) > zr else 'side' if abs(ps) > abs(pa) else 'ahead' if pa > 0 else 'behind'
+                Z[lab] = Z.get(lab, 0) + 1; Z['misses'] = Z.get('misses', 0) + 1
+            elif al is not None and sd is not None:
+                lab = 'centre' if math.hypot(al, sd) <= S['land'] else 'side' if abs(sd) > abs(al) else 'ahead' if al > 0 else 'behind'
+                Hl[lab] = Hl.get(lab, 0) + 1; Hl['hits'] = Hl.get('hits', 0) + 1; gk = '%.2f|%.2f' % (max(-1.0, min(1.0, round(al * 4) / 4)), max(-1.0, min(1.0, round(sd * 4) / 4))); G = out['spaced']['hit_grid']; G[gk] = G.get(gk, 0) + 1
+        g = r.get('gap_prev_ms')
+        if g and pg and g <= S['funky_gap_max_ms'] and pg <= S['funky_gap_max_ms']:
+            lr = math.log2(g / pg); _add(out['finger'], 'funky' if min(abs(lr), abs(lr - 1), abs(lr + 1)) > S['funky_tol'] else 'plain', _rec(x, kt))
+        pg = g; Rd = out['reading']; Rd['notes'] += 1; Rd['wrong_note'] += int(bool(miss and x.get('wrong_note'))); rr = [1, int(miss), kr]; _add(Rd['by_on_screen'], str(int(min(12, r.get('on_screen') or 0))), rr); _add(Rd['by_ar'], ar, rr); _add(Rd['hd'], hd, rr); _add(Rd['by_overlap'], 'stacked' if (r.get('stack_depth') or 0) > 0 else 'overlapped' if (r.get('overlap_prev') or 0) > S['overlap_min'] else 'clear', rr)
+        Sl = out['slider']
+        if r.get('obj_type') == 1: _add(Sl, 'heads', _rec(x)); Sl['sliders'] += 1; Sl['tails_dropped'] += int(bool(x.get('tail_dropped'))); Sl['ticks'] += int(x.get('ticks') or 0); Sl['ticks_missed'] += int(x.get('ticks_missed') or 0)
+        else: _add(Sl, 'circles', _rec(x))
+        hits.append(None if miss or x.get('hit_err_ms') is None else r['t_real_ms'] + x['hit_err_ms'])
+    for i in range(len(hits) - 4):   # the fastest five hits in a row, by the times the keys went down
+        hh = hits[i:i + 5]
+        if None not in hh and hh[4] > hh[0]: out['peak_bpm'] = max(out['peak_bpm'], 60000.0 / (hh[4] - hh[0]))
+    return _round(out)
+def _round(o): return {k: _round(v) for k, v in o.items()} if isinstance(o, dict) else [_round(v) for v in o] if isinstance(o, list) else float('%.6g' % o) if isinstance(o, float) else o
+def _pool(a, b):
+    for k, v in b.items():
+        if k == 'v': continue
+        if isinstance(v, dict): _pool(a.setdefault(k, {}), v)
+        elif isinstance(v, list):
+            o = a.get(k)
+            if o is None: a[k] = list(v)
+            else: a[k] = [x + y for x, y in zip(o, v)]
+        elif k == 'peak_bpm': a[k] = max(a.get(k, 0.0), v)
+        else: a[k] = a.get(k, 0) + v
+    return a
+def _show(R, own='miss_rate_own'):
+    n = R[0]; h = R[3]
+    if n <= 0: return dict(notes=0)
+    m = R[4] / h if h else None; sd = math.sqrt(max(R[5] / h - m * m, 0.0)) if h else None
+    return dict(notes=n, miss_rate=R[1] / n, accuracy=R[2] / n, timing_marks_lost=(R[0] - R[1]) - R[2], unstable_rate=None if sd is None else 10 * sd, offset_ms=m, **{own: R[6] / n})
+def _comfort(bins, need, reach, S):
+    """The highest value x (BPM, or spacing) at which the notes at x and just under it, at least `need` of them and no further down than `reach`, kept the comfort bar (the release's `comfort`: 0.85, iyc 2026-11-30 01:03)
+    (100s count against it: 300 = 1, 100 = 1/3, 50 = 1/6, miss = 0). None when no value passes (iyc: show nothing). Works on the values themselves, not on bands."""
+    xs = sorted(bins, reverse=True)
+    for i, x in enumerate(xs):
+        n = a = 0.0
+        for y in xs[i:]:
+            if y < x - reach: break
+            n += bins[y][0]; a += bins[y][2]
+            if n >= need: break
+        if n >= need and a / n >= S['comfort']: return x
+    return None
+def _by_bpm(runs, classes):
+    d = {}
+    for k, R in runs.items():
+        c, b = k.split('|')
+        if int(c) in classes: _add(d, int(b), R)
+    return d
+def _bands(d, width, own):
+    o = {}
+    for x, R in d.items(): _add(o, math.floor(float(x) / width) * width, R)
+    return [dict(low=k, high=k + width, **_show(o[k], own)) for k in sorted(o)]
+def skill_stats(groups, release, levels=None):
+    """groups: [{'id': ..., 'plays': [stats blocks]}]; levels: optional {group id: {board id: level in points}} for the expected side of Aim's misses by difficulty.
+    Returns per group the numbers of every graph, by board. A number is None (or a list empty) when the group has nothing for it."""
+    B = release['boards']; S = dict(DEFAULTS, **(B.get('skill_stats') or {})); PTS = B['points']['per_level']; REF = B['points']['reference_level']; out = []
+    for g in groups:
+        P = {}; n = 0
+        for b in g.get('plays') or []:
+            if b and b.get('v') == V: _pool(P, b); n += 1
+        if not n: out.append(dict(id=g.get('id'), plays=0, boards={})); continue
+        A = P['aim']; lv = ((levels or {}).get(g.get('id')) or {}).get('aim'); v = None if lv is None else lv / PTS + REF; bh = {}
+        for k, r in A['by_hard'].items():
+            h = float(k); lo = math.floor(h * 2) / 2; o = bh.setdefault(lo, [0.0, 0.0, 0.0]); o[0] += r[0]; o[1] += r[1]; o[2] += 0.0 if v is None else r[0] / (1.0 + math.exp(v - h))
+        aim = dict(offset_pct_of_radius=100 * A['off'][1] / A['off'][0] if A['off'][0] else None, along_pct_of_jump=100 * A['along'][1] / A['along'][0] if A['along'][0] else None, near_miss_share_of_aim_misses=A['near'][2] / A['near'][1] if A['near'][1] else None, near_misses_per_1000_notes=1000 * A['near'][2] / A['near'][0] if A['near'][0] else None, on_circle_ms=A['on_circle'][1] / A['on_circle'][0] if A.get('on_circle') and A['on_circle'][0] else None,
+                   by_difficulty=[dict(low_points=PTS * (k - REF), high_points=PTS * (k + 0.5 - REF), notes=o[0], misses=o[1], expected_misses=None if v is None else o[2]) for k, o in sorted(bh.items())])
+        AC = P['aim_control']; CU = AC.get('cursor') or [0] * 6; ac = dict(cursor=None if not CU[0] else dict(top_speed=CU[1] / CU[0], press_speed=CU[2] / CU[0], press_share_of_top=CU[3] / CU[0], hardest_braking=CU[4] / CU[0], jerk_rms=CU[5] / CU[0]), by_speed_change=[dict(doublings=float(k), speed_ratio=2 ** float(k), **_show(AC['by_change'][k], 'aim_miss_rate')) for k in sorted(AC['by_change'], key=float)], by_angle=[dict(low_deg=int(k), high_deg=int(k) + 15, notes=AC['by_angle'][k][0], aim_miss_rate=AC['by_angle'][k][1] / AC['by_angle'][k][0]) for k in sorted(AC['by_angle'], key=int)])
+        runs = P.get('runs', {}); allb = _by_bpm(runs, (0, 1, 2, 3, 4)); CN = S['comfort_need']; CR = S['comfort_reach']
+        speed = dict(by_bpm=_bands(allb, 10, 'tap_miss_rate'), comfort_bpm_bursts=_comfort(_by_bpm(runs, S['burst_classes']), CN['bursts'], CR['bpm'], S), peak_bpm_five_hits=P.get('peak_bpm') or None)
+        cls = lambda cs: _show(_sum(_by_bpm(runs, cs).values()), 'tap_miss_rate')
+        streams = dict(comfort_bpm=_comfort(_by_bpm(runs, S['stream_classes']), CN['streams'], CR['bpm'], S), by_length=[dict(low=int(k), **_show(P['by_len'][k], 'tap_miss_rate')) for k in sorted(P.get('by_len', {}), key=int)], up_to_20=cls((0, 1, 2)), from_21_to_60=cls((3,)), from_61=cls((4,)))
+        SP = P['spaced']; bs = _spacing(SP['by_spacing'], 0.0, S['spacing_classes']); Z = SP.get('miss_zone', {}); zn = Z.get('misses', 0); Hl = SP.get('hit_landing', {}); hn = Hl.get('hits', 0)
+        spaced = dict(comfort_bpm=_comfort(_by_bpm(SP.get('runs', {}), (1, 2, 3, 4)), CN['spaced'], CR['bpm'], S), comfort_spacing_radii=(_comfort_up if S.get('spacing_rule') == 'all_smaller_pass' else _comfort)(bs, CN['spacing'], CR['spacing'], S), by_spacing=_bands(bs, 0.5, 'stream_aim_miss_rate'), miss_zone=None if not zn else {k: Z.get(k, 0) / zn for k in ('behind', 'ahead', 'side', 'outside', 'no_press')}, miss_zone_misses=zn, hit_landing=None if not hn else {k: Hl.get(k, 0) / hn for k in ('centre', 'behind', 'ahead', 'side')}, hit_landing_hits=hn, hit_grid=[dict(along=float(k.split('|')[0]), side=float(k.split('|')[1]), hits=v) for k, v in sorted(SP.get('hit_grid', {}).items(), key=lambda kv: tuple(float(z) for z in kv[0].split('|')))])
+        F = P['finger']; finger = dict(funky=_show(F['funky'], 'tap_miss_rate'), plain=_show(F['plain'], 'tap_miss_rate'))
+        R = P['reading']; rl = lambda d, key: [dict(key=k, notes=d[k][0], miss_rate=d[k][1] / d[k][0], reading_miss_rate=d[k][2] / d[k][0]) for k in sorted(d, key=key)]
+        reading = dict(by_approach_rate=rl(R['by_ar'], float), by_notes_on_screen=rl(R['by_on_screen'], int), by_overlap=rl(R['by_overlap'], str), hidden=rl(R['hd'], str), wrong_note_misses_per_1000_notes=1000 * R['wrong_note'] / R['notes'] if R['notes'] else None)
+        Sl = P['slider']; hs = _show(Sl['heads']); cs = _show(Sl['circles']); d = lambda k: None if hs.get(k) is None or cs.get(k) is None else hs[k] - cs[k]
+        slider = dict(tails_dropped_share=Sl['tails_dropped'] / Sl['sliders'] if Sl['sliders'] else None, ticks_missed_share=Sl['ticks_missed'] / Sl['ticks'] if Sl['ticks'] else None, heads=hs, circles=cs, head_minus_circle_unstable_rate=d('unstable_rate'), head_minus_circle_offset_ms=d('offset_ms'))
+        out.append(dict(id=g.get('id'), plays=n, boards=dict(aim=aim, aim_control=ac, speed=speed, streams=streams, spaced_streams=spaced, finger_control=finger, reading=reading, slider_tech=slider)))
+    return out
+def _spacing(d, least, classes=(0, 1, 2, 3, 4)):
+    """notes in runs by spacing: only runs of the length classes given, and only moves at least this stream-like"""
+    o = {}
+    for k, R in d.items():
+        sp, c = k.split('|')
+        if int(c) in classes: _add(o, float(sp), R)
+    return o
+def _comfort_up(bins, need, reach, S):
+    """The largest spacing x such that x and every smaller spacing passes (iyc 2026-11-30): going up from the tightest spacing, each value is judged on the notes at it
+    and just under it (at least `need`, no further down than `reach`); the first value that fails ends it. Values with too few notes to judge are passed over."""
+    xs = sorted(bins); best = None
+    for i, x in enumerate(xs):
+        n = a = 0.0
+        for y in reversed(xs[:i + 1]):
+            if y < x - reach: break
+            n += bins[y][0]; a += bins[y][2]
+            if n >= need: break
+        if n < need: continue
+        if a / n < S['comfort']: break
+        best = x
+    return best
+def _sum(rs):
+    o = [0.0] * 7
+    for r in rs: o = [x + y for x, y in zip(o, r)]
+    return o

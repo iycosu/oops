@@ -14,7 +14,7 @@ export const BOARDS: { id: string; name: string; short: string }[] = [
   { id: "speed", name: "Speed", short: "Spd" },
   { id: "streams", name: "Streams", short: "Str" },
   { id: "spaced_streams", name: "Spaced streams", short: "SpStr" },
-  { id: "finger_control", name: "Finger control", short: "FC" },
+  { id: "finger_control", name: "Finger control", short: "Finger" }, // never "FC": that means full combo,
   { id: "reading", name: "Reading", short: "Read" },
   { id: "slider_tech", name: "Slider tech", short: "Sld" },
 ];

@@ -9,14 +9,14 @@ Goal: given one replay and its beatmap, return the play's value on each board an
 **The model's core** (written by the model work, copied here unchanged; see below):
 
 - `oops.py` holds the three calls the app is built on: `score_map` (one beatmap under one mod combination), `score_play` (one replay and its beatmap: the play's header, its value on each of the nine boards, and what happened on every note) and `levels` (a player's level on each board from all their plays). Also `estimate`, for a map not played yet.
-- `judge.py` judges a play by lazer's rules; `mapnotes.py` measures a map note by note; `skills.py`, `inputs.py`, `rulers.py`, `expect.py`, `play.py` and `table.py` are the model itself.
+- `judge.py` judges a play by lazer's rules; `mapnotes.py` measures a map note by note; `skills.py`, `inputs.py`, `rulers.py`, `expect.py`, `play.py` and `table.py` are the model itself; `stats.py` makes the small block of counts and sums each play carries for the skill pages, and turns groups of those blocks into the numbers the graphs show (`oops.skill_stats`).
 - `release/fit-v13/` is the pinned model release: four plain JSON files (`rulers.json`, `boards.json`, `skills.json`, `mods.json`). **Every number of the fit is in these files and nowhere in code**, so a refit is a new folder.
 - `FIELDS.md` describes every field the calls return and every reason code. `check_reference.py` proves a copy of the core gives the release's numbers.
 - Needs Python 3.8 or later and numpy; `judge.py` and `mapnotes.py` need the standard library only.
 
 **The app's side:**
 
-- `cli.py` is the command the desktop app runs. It prints one line of JSON. Commands: `version`, `judge`, `judge-many`, `inspect`, `pp-many`, `score-many`, `levels`, `map`, `reference-check`.
+- `cli.py` is the command the desktop app runs. It prints one line of JSON. Commands: `version`, `judge`, `judge-many`, `inspect`, `pp-many`, `score-many`, `levels`, `map`, `skill-stats`, `reference-check`.
 - `inspect_play.py` arranges what the Play inspector shows for one play. It decides nothing about a play itself.
 - `osr.py` and `osu.py` read a replay file and a beatmap file (carried over from the project's earlier script; a test holds them to it).
 - `lazerpp/` works out pp: a map's star rating under a mod combination, and the pp of a play on it. Standard library only. Nothing to do with the model.
@@ -26,7 +26,7 @@ Goal: given one replay and its beatmap, return the play's value on each board an
 Every output of the core carries the model release, the code version and the output format. The app keeps results under those three plus numpy's major version (outputs differ in the last digits between numpy 1 and 2); when any of them changes, plays are done again.
 
 - A scored map (about 250 KB as JSON) is kept by `cli.py` as one compressed file per map and mod combination in the app's data folder (`model-cache/`), about 70 KB each. The map's key is always the core's own (`oops.replay_key` / `oops.map_key`), never built by the app.
-- A play's header and board values are kept in the app's database. Its per-note record is made again when the play is opened (about a twentieth of a second).
+- A play's header, board values and skill-stats block (about 3 KB, stored as the core gives it and never read by the app) are kept in the app's database. Its per-note record is made again when the play is opened (about a twentieth of a second).
 - Levels are worked out anew from all stored plays whenever a play is added.
 
 ## The reference check
@@ -35,7 +35,7 @@ The release comes with three reference plays and the exact outputs the three cal
 
 ## Where the model's core comes from
 
-The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.6, fit v13, copied 2026-11-29). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
+The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.9, fit v13, copied 2026-11-30). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
 
 ## Where `lazerpp/` comes from
 

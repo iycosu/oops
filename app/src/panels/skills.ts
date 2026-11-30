@@ -1,14 +1,71 @@
-// The Skills tab: the player's oO!ps level on each board, and how it has moved.
-import { css, fit } from "../draw";
+// The Skills tab: a sidebar of skills, a time range, and a page of graphs per
+// skill. General's page is every skill's level over time. Every number on the
+// skill pages is worked out by the model's core; this file only draws.
+import { drawLanding, drawRows, drawShares, drawTime, type TimeSeries } from "../charts";
+import { css } from "../draw";
 import { termLink } from "../data/glossary";
-import { LEFT_OUT_REASONS, checkCore, loadLevels, type BoardLevel, type Levels } from "../data/plays";
+import { LEFT_OUT_REASONS, checkCore, loadLevels, loadSkillStats, sessions, type BoardLevel, type Levels, type SkillStats } from "../data/plays";
 import { currentPlayer } from "./player";
+import { allPlays } from "./sessions";
+
+const RANGES: { id: string; label: string; days: number | null }[] = [
+  { id: "2w", label: "2 weeks", days: 14 },
+  { id: "4w", label: "4 weeks", days: 28 },
+  { id: "3m", label: "3 months", days: 91 },
+  { id: "6m", label: "6 months", days: 183 },
+  { id: "1y", label: "1 year", days: 365 },
+  { id: "2y", label: "2 years", days: 730 },
+  { id: "all", label: "All time", days: null },
+];
+
+type Boards = Record<string, Record<string, unknown>>;
+
+/** What a graph is drawn from. */
+interface Ctx {
+  from: number;
+  to: number;
+  levels: Levels;
+  /** the whole range's plays added together; null while loading or when there are none */
+  all: Boards | null;
+  /** one entry per session in the range, oldest first */
+  sessions: { t: number; boards: Boards }[];
+}
+
+interface Graph {
+  id: string;
+  title: string;
+  /** one or two plain sentences under the graph */
+  note: string;
+  draw: (canvas: HTMLCanvasElement, height: number, ctx: Ctx) => void;
+}
 
 let root: HTMLElement;
 let levels: Levels | null = null;
+let stats: SkillStats | null = null;
+let statsFor = ""; // what `stats` was asked for: the range and the plays at that moment
 let problem = "";
+let statsProblem = "";
 let loading = 0;
 let checked: boolean | null = null; // did this build pass the model's reference check
+let page = "general";
+let range = "3m";
+let hidden: Record<string, string[]> = {}; // per page, the graphs the player collapsed
+
+const SAVED = "oops.skills";
+try {
+  const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { range?: string; hidden?: Record<string, string[]> };
+  if (RANGES.some((r) => r.id === v.range)) range = v.range as string;
+  if (v.hidden && typeof v.hidden === "object") hidden = v.hidden;
+} catch {
+  // nothing remembered
+}
+function remember() {
+  try {
+    localStorage.setItem(SAVED, JSON.stringify({ range, hidden }));
+  } catch {
+    // it still holds while the app is open
+  }
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -23,84 +80,412 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** A board's level over its counted plays, as a small line. */
-function drawSeries(canvas: HTMLCanvasElement, b: BoardLevel) {
-  const { g, W, H } = fit(canvas, 64);
-  const v = b.series.map((p) => p.level);
-  if (v.length < 2) return;
-  const lo = Math.min(...v);
-  const hi = Math.max(...v);
-  const pad = 6;
-  const X = (i: number) => pad + (i / (v.length - 1)) * (W - 2 * pad);
-  const Y = (x: number) => H - pad - ((x - lo) / (hi - lo || 1)) * (H - 2 * pad);
-  g.strokeStyle = css("--accent");
-  g.lineWidth = 1.6;
-  g.lineJoin = "round";
-  g.beginPath();
-  v.forEach((x, i) => (i ? g.lineTo(X(i), Y(x)) : g.moveTo(X(i), Y(x))));
-  g.stroke();
-  g.fillStyle = css("--accent");
-  g.beginPath();
-  g.arc(X(v.length - 1), Y(v[v.length - 1]), 2.6, 0, 7);
-  g.fill();
+// ---- reading the core's answer -----------------------------------------------------
+
+/** A number somewhere inside a board's stats, by path ("streams.up_to_20.unstable_rate"); null when it isn't there. */
+function at(boards: Boards | null, path: string): number | null {
+  let o: unknown = boards;
+  for (const key of path.split(".")) o = o && typeof o === "object" ? (o as Record<string, unknown>)[key] : undefined;
+  return typeof o === "number" && Number.isFinite(o) ? o : null;
 }
 
-function boardCard(name: string, b: BoardLevel | undefined, minPlays: number): HTMLElement {
-  const card = el("section", { class: "sk-card" }, [el("h2", {}, [name])]);
-  if (!b || b.level === null) {
-    card.append(el("strong", { class: "sk-level" }, ["—"]), el("p", { class: "hint" }, ["No counted plays yet."]));
-    return card;
+/** A list of rows somewhere inside a board's stats. */
+function rowsAt(boards: Boards | null, path: string): Record<string, unknown>[] {
+  let o: unknown = boards;
+  for (const key of path.split(".")) o = o && typeof o === "object" ? (o as Record<string, unknown>)[key] : undefined;
+  return Array.isArray(o) ? (o as Record<string, unknown>[]) : [];
+}
+
+const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
+const A = () => css("--accent");
+const COLOURS = () => [css("--accent"), css("--hit-300"), css("--hit-100"), css("--hit-50")];
+
+// ---- kinds of graph -----------------------------------------------------------------
+
+/** One point per session and a smoothed line, for one or more numbers of the core's answer. */
+function overTime(id: string, title: string, note: string, lines: { name: string; path: string; scale?: number }[], fmt?: (v: number) => string): Graph {
+  return {
+    id, title, note,
+    draw: (canvas, height, ctx) => {
+      const colours = COLOURS();
+      const series: TimeSeries[] = lines.map((line, i) => ({
+        name: line.name,
+        colour: colours[i % colours.length],
+        smooth: true,
+        points: ctx.sessions.flatMap((s) => {
+          const v = at(s.boards, line.path);
+          return v === null ? [] : [{ t: s.t, v: v * (line.scale ?? 1) }];
+        }),
+      }));
+      drawTime(canvas, height, series, ctx.from, ctx.to, fmt);
+    },
+  };
+}
+
+/** A number against labelled steps, from the whole range's plays added together. */
+function bySteps(id: string, title: string, note: string, path: string, label: (row: Record<string, unknown>) => string, lines: { name: string; value: (row: Record<string, unknown>) => number | null }[], fmt?: (v: number) => string, least = 20): Graph {
+  return {
+    id, title, note,
+    draw: (canvas, height, ctx) => {
+      // a step with very few notes says nothing: it is left out
+      const rows = rowsAt(ctx.all, path).filter((r) => (n(r.notes) ?? least) >= least);
+      const colours = COLOURS();
+      drawRows(canvas, height, rows.map(label), lines.map((l, i) => ({ name: l.name, colour: colours[i % colours.length], values: rows.map(l.value) })), fmt);
+    },
+  };
+}
+
+/** A skill's level after each counted play in the range. */
+function levelGraph(board: string, name: string): Graph {
+  return {
+    id: "level", title: `${name}: current level`,
+    note: "Your level on this skill after each counted play. It moves up when you do better than the model expects of you on a map, and down when you do worse.",
+    draw: (canvas, height, ctx) => {
+      const pts = (ctx.levels.boards[board]?.series ?? []).filter((p) => p.played_at_unix >= ctx.from).map((p) => ({ t: p.played_at_unix, v: p.level }));
+      drawTime(canvas, height, [{ name, colour: A(), points: pts }], ctx.from, ctx.to, (v) => String(Math.round(v)));
+    },
+  };
+}
+
+/** A skill's level minus the General level at the same moment. */
+function gapGraph(board: string, name: string): Graph {
+  return {
+    id: "gap", title: `${name} against General`,
+    note: "This skill's level minus your General level at the same moment. Above zero: the skill is ahead of your overall level. Below: behind it.",
+    draw: (canvas, height, ctx) => {
+      const general = ctx.levels.boards.general?.series ?? [];
+      let g = 0;
+      const pts: { t: number; v: number }[] = [];
+      for (const p of ctx.levels.boards[board]?.series ?? []) {
+        while (g + 1 < general.length && general[g + 1].played_at_unix <= p.played_at_unix) g++;
+        if (!general.length || general[g].played_at_unix > p.played_at_unix || p.played_at_unix < ctx.from) continue;
+        pts.push({ t: p.played_at_unix, v: p.level - general[g].level });
+      }
+      drawTime(canvas, height, [{ name: "gap", colour: A(), points: pts }], ctx.from, ctx.to, (v) => `${v > 0 ? "+" : ""}${Math.round(v)}`);
+    },
+  };
+}
+
+// ---- the graphs of each skill -------------------------------------------------------
+
+const usual = "One point per session, with a line through them.";
+const pooled = "From every play in the time range, added together.";
+
+function graphsOf(board: string, name: string): Graph[] {
+  const first = [levelGraph(board, name), gapGraph(board, name)];
+  const ur = (v: number) => v.toFixed(0);
+  switch (board) {
+    case "aim":
+      return [
+        ...first,
+        overTime("offset", "Aim offset", `How far from the centre your presses land on hit notes, as a percentage of the circle's radius (100% is the edge). Lower is more centred. ${usual}`, [{ name: "offset", path: "aim.offset_pct_of_radius" }], (v) => `${v.toFixed(0)}%`),
+        overTime("near", "Near misses", `Aim misses where the press landed just off the note, per 1,000 notes. ${usual}`, [{ name: "per 1,000 notes", path: "aim.near_misses_per_1000_notes" }], (v) => v.toFixed(1)),
+        overTime("near-share", "Share of aim misses that were near misses", `Of your aim misses, how many were only just off the note. ${usual}`, [{ name: "share", path: "aim.near_miss_share_of_aim_misses" }], pct),
+        bySteps("difficulty", "Aim misses against expected, by note difficulty", `Notes grouped by how hard the model rates them for aim (in points, easier on the left). Compare the two shapes: the expected line is the model's clean reading and runs low, so being above it does not by itself mean you are worse than expected. ${pooled}`,
+          "aim.by_difficulty", (r) => String(Math.round(((n(r.low_points) ?? 0) + (n(r.high_points) ?? 0)) / 2)),
+          [{ name: "your aim misses", value: (r) => n(r.misses) }, { name: "expected at your level", value: (r) => n(r.expected_misses) }], (v) => v.toFixed(1)),
+        overTime("along", "Along the jump", `On hits after a move of at least one radius: where the press landed along the move, as a percentage of its length. Above zero is past the note, below is short of it. ${usual}`, [{ name: "along", path: "aim.along_pct_of_jump" }], (v) => `${v.toFixed(1)}%`),
+        overTime("on-circle", "Time on the circle before the hit", `On hits: how long the cursor had been on the circle when the key went down, in milliseconds. ${usual}`, [{ name: "ms", path: "aim.on_circle_ms" }], (v) => `${v.toFixed(0)} ms`),
+      ];
+    case "aim_control":
+      return [
+        ...first,
+        overTime("press-share", "Speed left at the press", `How much of the cursor's top speed on the move into a note is still there when the key goes down. Lower means the braking was done before the press. ${usual}`, [{ name: "share of top speed", path: "aim_control.cursor.press_share_of_top" }], pct),
+        overTime("speeds", "Cursor speed into a note", `The cursor's top speed on the move into a note and its speed when the key goes down, in circle radii per second. ${usual}`, [{ name: "top speed", path: "aim_control.cursor.top_speed" }, { name: "speed at the press", path: "aim_control.cursor.press_speed" }], (v) => v.toFixed(1)),
+        overTime("braking", "Hardest braking", `The hardest braking on the move into a note, in radii per second squared. ${usual}`, [{ name: "braking", path: "aim_control.cursor.hardest_braking" }], (v) => v.toFixed(0)),
+        bySteps("speed-change", "Aim misses after a change of speed", `Notes grouped by how the speed of the move into them compares with the move before: slower on the left, the same in the middle, faster on the right. ${pooled}`,
+          "aim_control.by_speed_change", (r) => { const x = n(r.speed_ratio) ?? 1; return x >= 1 ? `×${x >= 10 ? x.toFixed(0) : x.toFixed(1)}` : `÷${(1 / x).toFixed(1)}`; },
+          [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct),
+        bySteps("angle", "Aim misses by angle", `Notes grouped by the turn at the note before, in degrees: 0 is straight on, 180 is straight back. ${pooled}`,
+          "aim_control.by_angle", (r) => String(n(r.low_deg) ?? ""), [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct),
+      ];
+    case "speed":
+      return [
+        ...first,
+        bySteps("miss-bpm", "Misses by BPM", `Every note in a run of fast notes, grouped by the run's BPM as played (Double Time counted). ${pooled}`, "speed.by_bpm", (r) => String(n(r.low) ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
+        bySteps("timing-bpm", "Timing by BPM", `Unstable rate on the same notes, by the run's BPM. Lower is steadier. ${pooled}`, "speed.by_bpm", (r) => String(n(r.low) ?? ""), [{ name: "unstable rate", value: (r) => n(r.unstable_rate) }], ur),
+        overTime("comfort", "Comfort BPM, short bursts", `The highest BPM at which your runs of 5 to 8 notes kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes: the bar is meant to be high. ${usual}`, [{ name: "BPM", path: "speed.comfort_bpm_bursts" }], (v) => v.toFixed(0)),
+        overTime("peak", "Peak tap rate", `Your fastest five hits in a row, as a BPM, by when the keys went down. ${usual}`, [{ name: "BPM", path: "speed.peak_bpm_five_hits" }], (v) => v.toFixed(0)),
+      ];
+    case "streams":
+      return [
+        ...first,
+        overTime("comfort", "Comfort BPM, streams", `The highest BPM at which your runs of 9 notes and more kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes. ${usual}`, [{ name: "BPM", path: "streams.comfort_bpm" }], (v) => v.toFixed(0)),
+        bySteps("length", "Timing by stream length", `Unstable rate by the length of the run a note is in (3 notes on the left, the longest on the right). ${pooled}`, "streams.by_length", (r) => String(n(r.low) ?? ""), [{ name: "unstable rate", value: (r) => n(r.unstable_rate) }], ur),
+        overTime("short", "Timing in streams of up to 20 notes", `Unstable rate on notes in runs of up to 20 notes. ${usual}`, [{ name: "unstable rate", path: "streams.up_to_20.unstable_rate" }], ur),
+        overTime("mid", "Timing in streams of 21 to 60 notes", `Unstable rate on notes in runs of 21 to 60 notes. ${usual}`, [{ name: "unstable rate", path: "streams.from_21_to_60.unstable_rate" }], ur),
+        overTime("long", "Timing in streams of 61 notes and more", `Unstable rate on notes in runs of 61 notes and more. ${usual}`, [{ name: "unstable rate", path: "streams.from_61.unstable_rate" }], ur),
+      ];
+    case "spaced_streams":
+      return [
+        ...first,
+        overTime("comfort", "Comfort BPM, spaced streams", `The highest BPM at which spaced stream notes (1.5 radii or more from the note before, in runs of 5 and more) kept 85% accuracy. Nothing is shown where no BPM passes. ${usual}`, [{ name: "BPM", path: "spaced_streams.comfort_bpm" }], (v) => v.toFixed(0)),
+        overTime("spacing", "Largest comfortable spacing", `Going up from the tightest spacing, the widest one at which stream notes still kept 85% accuracy, in circle radii. Nothing is shown where none passes. ${usual}`, [{ name: "radii", path: "spaced_streams.comfort_spacing_radii" }], (v) => v.toFixed(1)),
+        bySteps("spacing-miss", "Stream aim misses by spacing", `Notes in runs, grouped by the distance from the note before in radii. The rows above about 3 radii are wide fast patterns, not streams. ${pooled}`, "spaced_streams.by_spacing", (r) => String(n(r.low) ?? ""), [{ name: "stream aim miss rate", value: (r) => n(r.stream_aim_miss_rate) }], pct),
+        {
+          id: "miss-zone", title: "Where stream misses went",
+          note: `Missed notes in runs, by where the cursor was when the nearest press came. The stream runs left to right. Under-aimed (behind): the press came with the cursor short of the note. Over-aimed (ahead): past it. Sideways: off to the side of the stream's line. ${pooled}`,
+          draw: (canvas, height, ctx) => {
+            const z = (k: string) => at(ctx.all, `spaced_streams.miss_zone.${k}`);
+            if (z("behind") === null && z("ahead") === null) return drawShares(canvas, height, []);
+            drawLanding(canvas, height, null, { behind: z("behind"), ahead: z("ahead"), side: z("side") }, 2);
+          },
+        },
+        {
+          id: "miss-rest", title: "Stream misses: all five kinds",
+          note: `The same misses with the two kinds the picture can't place: "outside" is a press too far from the note to say which way it was off, "no press" is no press near the note at all. ${pooled}`,
+          draw: (canvas, height, ctx) => {
+            const z = (k: string) => at(ctx.all, `spaced_streams.miss_zone.${k}`);
+            drawShares(canvas, height, [
+              { label: "Under-aimed (behind)", share: z("behind"), colour: css("--hit-300") },
+              { label: "Over-aimed (ahead)", share: z("ahead"), colour: css("--hit-50") },
+              { label: "Sideways", share: z("side"), colour: css("--hit-100") },
+              { label: "Outside", share: z("outside"), colour: css("--muted") },
+              { label: "No press", share: z("no_press"), colour: css("--band-red") },
+            ]);
+          },
+        },
+        overTime("miss-time", "Under-aimed, over-aimed and sideways misses over time", `Each kind's share of missed notes in runs. ${usual}`,
+          [{ name: "under-aimed", path: "spaced_streams.miss_zone.behind" }, { name: "over-aimed", path: "spaced_streams.miss_zone.ahead" }, { name: "sideways", path: "spaced_streams.miss_zone.side" }], pct),
+        {
+          id: "landing", title: "Where stream hits land",
+          note: `Every hit in a run, placed where the press landed around the note (the circle); brighter squares hold more hits. The stream runs left to right. Centre is within a third of a radius of the middle. ${pooled}`,
+          draw: (canvas, height, ctx) => {
+            const cells = rowsAt(ctx.all, "spaced_streams.hit_grid").flatMap((c) => {
+              const [along, side, hits] = [n(c.along), n(c.side), n(c.hits)];
+              return along === null || side === null || hits === null ? [] : [{ along, side, hits }];
+            });
+            const z = (k: string) => at(ctx.all, `spaced_streams.hit_landing.${k}`);
+            if (!cells.length) return drawShares(canvas, height, []);
+            drawLanding(canvas, height, cells, { behind: z("behind"), ahead: z("ahead"), side: z("side"), centre: z("centre") }, 1.5);
+          },
+        },
+        overTime("landing-time", "Under-aimed, over-aimed and sideways hits over time", `Each kind's share of hits in runs; the rest landed in the centre. ${usual}`,
+          [{ name: "under-aimed", path: "spaced_streams.hit_landing.behind" }, { name: "over-aimed", path: "spaced_streams.hit_landing.ahead" }, { name: "sideways", path: "spaced_streams.hit_landing.side" }], pct),
+      ];
+    case "finger_control":
+      return [
+        ...first,
+        overTime("funky-miss", "Misses on funky rhythms", `A funky rhythm note is one whose gap is not the same as, half of, or double the gap before it (a switch between thirds and quarters, say). Plain notes are shown beside them. ${usual}`,
+          [{ name: "funky", path: "finger_control.funky.miss_rate" }, { name: "plain", path: "finger_control.plain.miss_rate" }], pct),
+        {
+          id: "funky-timing", title: "Timing marks lost on funky rhythms",
+          note: `Marks lost to 100s and 50s per note, on funky rhythm notes and on plain ones. ${usual}`,
+          draw: (canvas, height, ctx) => {
+            const colours = COLOURS();
+            const line = (name: string, key: string, i: number): TimeSeries => ({
+              name, colour: colours[i], smooth: true,
+              points: ctx.sessions.flatMap((s) => {
+                const [lost, notes] = [at(s.boards, `finger_control.${key}.timing_marks_lost`), at(s.boards, `finger_control.${key}.notes`)];
+                return lost === null || !notes ? [] : [{ t: s.t, v: lost / notes }];
+              }),
+            });
+            drawTime(canvas, height, [line("funky", "funky", 0), line("plain", "plain", 1)], ctx.from, ctx.to, pct);
+          },
+        },
+      ];
+    case "reading":
+      return [
+        ...first,
+        bySteps("ar", "Misses by approach rate", `Notes grouped by the approach rate as played. ${pooled}`, "reading.by_approach_rate", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct, 100),
+        bySteps("on-screen", "Misses by notes on screen", `Notes grouped by how many other notes were on screen when the note appeared. ${pooled}`, "reading.by_notes_on_screen", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
+        bySteps("overlap", "Misses by overlap", `Clear notes, notes more than a fifth covered by the note before, and stacked notes. ${pooled}`, "reading.by_overlap", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
+        overTime("wrong-note", "Wrong-note misses", `Misses where the press landed on another note that was on screen, per 1,000 notes. ${usual}`, [{ name: "per 1,000 notes", path: "reading.wrong_note_misses_per_1000_notes" }], (v) => v.toFixed(1)),
+        bySteps("hidden", "Misses without and with Hidden", pooled, "reading.hidden", (r) => (String(r.key) === "1" ? "with Hidden" : "without"), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
+      ];
+    case "slider_tech":
+      return [
+        ...first,
+        overTime("tails", "Slider ends dropped and ticks missed", `The share of slider ends you were not holding at the last moment, and of slider ticks and repeats missed. ${usual}`,
+          [{ name: "ends dropped", path: "slider_tech.tails_dropped_share" }, { name: "ticks missed", path: "slider_tech.ticks_missed_share" }], pct),
+        overTime("head-ur", "Slider head timing against circles", `Unstable rate on slider heads minus unstable rate on ordinary circles. Below zero: your slider heads are steadier than your circles. ${usual}`, [{ name: "difference", path: "slider_tech.head_minus_circle_unstable_rate" }], (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`),
+        overTime("head-offset", "Slider head offset against circles", `Average early or late on slider heads minus the same on circles, in milliseconds. Above zero: later on slider heads. ${usual}`, [{ name: "ms", path: "slider_tech.head_minus_circle_offset_ms" }], (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} ms`),
+      ];
+    default:
+      return first;
   }
-  card.append(el("strong", { class: "sk-level" }, [String(Math.round(b.level))]));
-  const first = b.series[0]?.level;
-  const moved = typeof first === "number" ? Math.round(b.level - first) : 0;
-  card.append(
-    el("p", { class: "hint" }, [
-      `${b.plays_counted} ${b.plays_counted === 1 ? "play" : "plays"} counted`,
-      b.series.length > 1 ? ` · ${moved >= 0 ? "+" : "−"}${Math.abs(moved)} since the first` : "",
-    ]),
-  );
-  if (!b.enough) card.append(el("p", { class: "sk-early" }, [`Not settled yet: it needs ${minPlays} counted plays.`]));
-  const canvas = el("canvas", { class: "sk-line" });
-  card.append(canvas);
-  requestAnimationFrame(() => drawSeries(canvas, b));
-  return card;
 }
 
-/** How many plays were left out of levels, by reason. */
+// ---- the page -----------------------------------------------------------------------
+
+function span(): { from: number; to: number } {
+  const to = Date.now() / 1000;
+  const days = RANGES.find((r) => r.id === range)?.days ?? null;
+  if (days !== null) return { from: to - days * 86400, to };
+  // all time: from the first play, or the first point of any level's history if that is earlier
+  const series = Object.values(levels?.boards ?? {}).map((b) => b.series[0]?.played_at_unix ?? to);
+  return { from: Math.min(...allPlays().map((p) => p.date), ...series, to - 86400), to };
+}
+
+/** A graph as a tile: its title, a button to put it away, the drawing, and its note. */
+function tile(g: Graph, ctx: Ctx, onOpen?: () => void): HTMLElement {
+  const canvas = el("canvas", { class: "sk-canvas" });
+  const hide = el("button", { type: "button", class: "sk-hide", textContent: "Hide", title: "Put this graph away; it can be brought back from the bar at the bottom" });
+  hide.addEventListener("click", (e) => {
+    e.stopPropagation();
+    hidden[page] = [...new Set([...(hidden[page] ?? []), g.id])];
+    remember();
+    paint();
+  });
+  const body = el("div", { class: "sk-body" }, [canvas]);
+  const box = el("section", { class: "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, el("p", { class: "hint" }, [g.note])]);
+  if (onOpen) {
+    body.classList.add("sk-open");
+    body.title = "Open this skill's page";
+    body.addEventListener("click", onOpen);
+  }
+  // drawn once the tile has its size, so the graph fills the room it was given
+  requestAnimationFrame(() => g.draw(canvas, Math.max(170, body.clientHeight), ctx));
+  return box;
+}
+
 function leftOut(l: Levels): HTMLElement | null {
   const counts = new Map<string, number>();
   for (const reasons of Object.values(l.reasons ?? {})) for (const r of reasons) counts.set(r, (counts.get(r) ?? 0) + 1);
   if (!counts.size) return null;
-  const parts = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([r, n]) => `${n} ${LEFT_OUT_REASONS[r] ?? r}`);
+  const parts = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([r, c]) => `${c} ${LEFT_OUT_REASONS[r] ?? r}`);
   return el("p", { class: "hint" }, [`Plays that are valued but don't move your levels: ${parts.join(" · ")}. A play can have more than one reason.`]);
 }
 
 function paint() {
-  const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Skills"])]);
   const player = currentPlayer();
-  if (!player) return root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
-  if (problem) return root.replaceChildren(head, el("p", { class: "empty" }, [`Levels can't be shown: ${problem}`]));
-  if (!levels) return root.replaceChildren(head, el("p", { class: "empty" }, ["Working out your levels…"]));
+  if (!player) return root.replaceChildren(el("h1", {}, ["Skills"]), el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
+  if (problem) return root.replaceChildren(el("h1", {}, ["Skills"]), el("p", { class: "empty" }, [`Levels can't be shown: ${problem}`]));
+  if (!levels) return root.replaceChildren(el("h1", {}, ["Skills"]), el("p", { class: "empty" }, ["Working out your levels…"]));
   const l = levels;
-  const any = Object.values(l.boards).some((b) => b.level !== null);
-  const nodes: (Node | string)[] = [head];
-  if (checked === false) {
-    nodes.push(el("p", { class: "cs-warn" }, ["This build has not been through the model's reference check, so treat these numbers as unconfirmed."]));
-  }
-  nodes.push(
+  const skills = l.board_list.filter((b) => b.id !== "general");
+  if (page !== "general" && !skills.some((b) => b.id === page)) page = "general";
+
+  // the sidebar: General, then each skill with its level
+  const side = el("nav", { class: "sk-side" });
+  side.setAttribute("aria-label", "Skills");
+  const entry = (id: string, name: string, b: BoardLevel | undefined) => {
+    const button = el("button", { type: "button", class: "sk-nav" }, [el("span", {}, [name]), el("strong", {}, [b?.level != null ? String(Math.round(b.level)) : "—"])]);
+    button.setAttribute("aria-current", String(page === id));
+    button.addEventListener("click", () => open(id));
+    return button;
+  };
+  side.append(entry("general", "General", l.boards.general), ...skills.map((b) => entry(b.id, b.name, l.boards[b.id])));
+
+  // the time range
+  const pick = el("div", { class: "ci-seg" }, RANGES.map((r) => {
+    const b = el("button", { type: "button", textContent: r.label });
+    b.setAttribute("aria-pressed", String(r.id === range));
+    b.addEventListener("click", () => {
+      range = r.id;
+      remember();
+      refreshStats();
+      paint();
+    });
+    return b;
+  }));
+  pick.setAttribute("role", "group");
+  pick.setAttribute("aria-label", "Time range");
+
+  const { from, to } = span();
+  const all = stats?.groups.find((g) => g.id === "all");
+  const ctx: Ctx = {
+    from, to, levels: l,
+    all: all && all.plays > 0 ? all.boards : null,
+    sessions: (stats?.groups ?? []).filter((g) => g.id !== "all" && g.plays > 0).map((g) => ({ t: Number(g.id), boards: g.boards })).sort((a, b) => a.t - b.t),
+  };
+
+  const name = page === "general" ? "General" : (skills.find((b) => b.id === page)?.name ?? page);
+  const graphs: { g: Graph; open?: () => void }[] =
+    page === "general"
+      ? [{ g: levelGraph("general", "General") }, ...skills.map((b) => ({ g: { ...levelGraph(b.id, b.name), id: `level-${b.id}` }, open: () => open(b.id) }))]
+      : graphsOf(page, name).map((g) => ({ g }));
+  const away = hidden[page] ?? [];
+  const shown = graphs.filter((x) => !away.includes(x.g.id));
+  const put = graphs.filter((x) => away.includes(x.g.id));
+
+  const main = el("div", { class: "sk-main" });
+  main.append(el("div", { class: "sb-head" }, [el("h1", {}, [name]), pick]));
+  if (checked === false) main.append(el("p", { class: "cs-warn" }, ["This build has not been through the model's reference check, so treat these numbers as unconfirmed."]));
+  main.append(
     el("p", { class: "hint" }, [
-      "Your ",
-      termLink("oops-level", "oO!ps level"),
-      " on each skill, in points, from every counted play. The line shows how it moved, play by play. Levels appear as plays are judged and valued on the Plays tab.",
+      page === "general"
+        ? "Your level on every skill over the time range, in "
+        : "Graphs about this skill over the time range. Levels are in ",
+      termLink("oops-level", "oO!ps points"),
+      page === "general" ? ". Click a skill's graph, or its name on the left, for that skill's own page." : ". Graphs with dates show one point per session; the others use every play in the range added together. Every complete play counts here, whether or not it moves your levels.",
     ]),
   );
-  if (!any) nodes.push(el("p", { class: "empty" }, ["No counted plays yet. Plays are valued in the background on the Plays tab; come back when that has finished."]));
-  nodes.push(el("div", { class: "sk-grid" }, l.board_list.map((b) => boardCard(b.name, l.boards[b.id], l.min_plays))));
-  const out = leftOut(l);
-  if (out) nodes.push(out);
-  if (l.stamp) nodes.push(el("p", { class: "hint" }, [`Model ${l.stamp.model}, core ${l.stamp.core_version}.`]));
-  root.replaceChildren(...nodes);
+  if (page !== "general") {
+    if (statsProblem) main.append(el("p", { class: "cs-warn" }, [`The skill's own graphs can't be shown: ${statsProblem}`]));
+    else if (!stats) main.append(el("p", { class: "hint" }, ["Working the graphs out…"]));
+    else if (!ctx.all) main.append(el("p", { class: "hint" }, ["No complete plays in this time range yet (or they are still being judged on the Plays tab), so only the level graphs have anything to show."]));
+  }
+  const grid = el("div", { class: "sk-tiles" }, shown.map((x) => tile(x.g, ctx, x.open)));
+  if (!shown.length) grid.append(el("p", { class: "empty" }, ["Every graph on this page is put away. Bring one back from the bar below."]));
+  main.append(grid);
+  if (put.length) {
+    // the graphs that were put away: gone from the page, one click from coming back
+    const bar = el("div", { class: "sk-away" }, [el("span", { class: "hint" }, ["Put away:"])]);
+    for (const x of put) {
+      const b = el("button", { type: "button", class: "sk-chip", textContent: `+ ${x.g.title}`, title: "Show this graph again" });
+      b.addEventListener("click", () => {
+        hidden[page] = (hidden[page] ?? []).filter((id) => id !== x.g.id);
+        remember();
+        paint();
+      });
+      bar.append(b);
+    }
+    main.append(bar);
+  }
+  if (page === "general") {
+    const out = leftOut(l);
+    if (out) main.append(out);
+    if (l.stamp) main.append(el("p", { class: "hint" }, [`Model ${l.stamp.model}, core ${l.stamp.core_version}.`]));
+  }
+  root.replaceChildren(el("div", { class: "sk-layout" }, [side, main]));
+}
+
+function open(id: string) {
+  page = id;
+  paint();
+  if (page !== "general") refreshStats();
+  root.scrollTop = 0;
+}
+
+/** The level a group is read at for the "expected" side of a graph: the player's level on a board at that time. */
+function levelAt(l: Levels, board: string, time: number): number | null {
+  let found: number | null = null;
+  for (const p of l.boards[board]?.series ?? []) {
+    if (p.played_at_unix > time) break;
+    found = p.level;
+  }
+  return found ?? l.boards[board]?.level ?? null;
+}
+
+/** Ask the core for the range's numbers: one group per session and one for the whole range. */
+async function refreshStats() {
+  const player = currentPlayer();
+  if (!player || !levels || page === "general") return;
+  const { from, to } = span();
+  const inRange = allPlays().filter((p) => p.date >= from && p.stats);
+  const want = `${player.user_id}:${range}:${inRange.length}:${inRange.reduce((a, p) => Math.max(a, p.date), 0)}`;
+  if (want === statsFor && stats) return;
+  const run = ++loading;
+  const groups = [{ id: "all", plays: inRange.map((p) => p.replay_hash) }, ...sessions(inRange).map((s) => ({ id: String(s.start), plays: s.plays.map((p) => p.replay_hash) }))];
+  const at: Record<string, Record<string, number>> = {};
+  for (const g of groups) {
+    const aim = levelAt(levels, "aim", g.id === "all" ? to : Number(g.id));
+    if (aim !== null) at[g.id] = { aim };
+  }
+  stats = null;
+  statsProblem = "";
+  paint();
+  try {
+    const got = await loadSkillStats(player, groups, at);
+    if (run !== loading) return;
+    [stats, statsFor] = [got, want];
+  } catch (err) {
+    if (run !== loading) return;
+    statsProblem = String(err);
+  }
+  paint();
 }
 
 async function refresh() {
@@ -109,17 +494,15 @@ async function refresh() {
     levels = null;
     return paint();
   }
-  const run = ++loading;
   if (!levels) paint();
   try {
-    const got = await loadLevels(player);
-    if (run !== loading) return;
-    [levels, problem] = [got, ""];
+    levels = await loadLevels(player);
+    problem = "";
   } catch (err) {
-    if (run !== loading) return;
     problem = String(err);
   }
   paint();
+  refreshStats();
 }
 
 export function initSkills(panel: HTMLElement) {
@@ -133,22 +516,28 @@ export function initSkills(panel: HTMLElement) {
     .catch(() => {});
   let stale = true;
   document.addEventListener("oops:tab-shown", () => {
-    if (!root.hidden && stale) {
+    if (root.hidden) return;
+    if (stale) {
       stale = false;
       refresh();
-    } else if (!root.hidden) paint(); // redraws the lines at the current size
+    } else paint(); // redraws the graphs at the current size
   });
   document.addEventListener("oops:plays-updated", () => {
     if (root.hidden) stale = true;
     else refresh();
   });
   document.addEventListener("oops:player-changed", () => {
-    levels = null;
-    problem = "";
+    [levels, stats, statsFor, problem] = [null, null, "", ""];
     if (root.hidden) stale = true;
     else refresh();
   });
   document.addEventListener("oops:text-size", () => {
     if (!root.hidden) paint();
+  });
+  let resizing = 0;
+  window.addEventListener("resize", () => {
+    if (root.hidden || !levels) return;
+    clearTimeout(resizing);
+    resizing = window.setTimeout(paint, 150); // the graphs follow the window
   });
 }

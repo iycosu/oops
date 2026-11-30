@@ -8,6 +8,7 @@
     oops-core score-many --list <file> --cache <folder>
     oops-core levels --plays <file> --cache <folder>
     oops-core map --map <file> --mods <lazer's mods as JSON> --cache <folder>
+    oops-core skill-stats --input <file>
     oops-core reference-check --reference <folder> --maps <folder>
 
 It prints one line of JSON and exits. `{"ok": true, ...}` on success;
@@ -143,7 +144,8 @@ def score_many(items, cache):
             got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry if entry and entry.get("key") else None, notes=False)
             if entry is not None and entry.get("key"):
                 maps[json.dumps(entry["key"])] = map_summary(entry)
-            results.append({"id": item["id"], "header": got["header"], "map_key": got.get("map_key"), "boards": got.get("boards") or {}})
+            # "stats" is the core's small block of counts and sums for the skill pages; the app stores it and never reads inside it
+            results.append({"id": item["id"], "header": got["header"], "map_key": got.get("map_key"), "boards": got.get("boards") or {}, "stats": got.get("stats")})
         except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
             results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
     return {"stamp": stamp(), "results": results, "maps": list(maps.values())}
@@ -179,6 +181,17 @@ def levels_now(data, cache):
     rel = release()
     return {"stamp": stamp(), "board_list": [{"id": b["id"], "name": b["name"]} for b in rel["boards"]["boards"] if b.get("shown", True)],
             "min_plays": rel["boards"].get("display_level_min_plays", 20), **out}
+
+
+def skill_stats(data):
+    """The numbers for the skill pages' graphs, from stored stats blocks. data: {"blocks": {replay: block},
+    "groups": [{"id", "plays": [replay, ...]}], "levels": {group id: {board id: points}} or null}.
+    Each block is sent once however many groups it is in. Every definition is the core's (oops.skill_stats)."""
+    import oops
+
+    blocks = data.get("blocks") or {}
+    groups = [{"id": g["id"], "plays": [blocks[r] for r in g.get("plays") or [] if blocks.get(r)]} for g in data.get("groups") or []]
+    return oops.skill_stats(groups, release(), levels=data.get("levels") or None)
 
 
 def reference_check(reference, maps):
@@ -310,6 +323,8 @@ def run(argv):
     mp.add_argument("--mods", default="[]")
     mp.add_argument("--replay", help="take the mods from this replay instead of --mods")
     mp.add_argument("--cache", required=True)
+    ss = sub.add_parser("skill-stats", help="the numbers for the skill pages' graphs, from stored stats blocks")
+    ss.add_argument("--input", required=True, help='a JSON file: {"blocks": {...}, "groups": [...], "levels": {...}}')
     rc = sub.add_parser("reference-check", help="prove this copy of the core gives the release's numbers")
     rc.add_argument("--reference", required=True, help="the folder holding reference.json, the replays and the expected outputs")
     rc.add_argument("--maps", required=True, help="a folder holding the reference maps' .osu files, searched by md5")
@@ -356,6 +371,9 @@ def run(argv):
         return {"ok": True, "stamp": stamp(), "entry": entry, "points": boards["points"], "kinds": list(rel["rulers"]["kinds"]),
                 "kinds_of_board": {b["id"]: boards["kinds_of_board"].get(b["name"], []) for b in boards["boards"]},
                 "board_list": [{"id": b["id"], "name": b["name"]} for b in boards["boards"] if b.get("shown", True)]}
+
+    if args.command == "skill-stats":
+        return {"ok": True, **skill_stats(json.loads(Path(args.input).read_text(encoding="utf-8")))}
 
     if args.command == "reference-check":
         return {"ok": True, **reference_check(args.reference, args.maps)}

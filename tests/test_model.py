@@ -117,6 +117,37 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
 
 
 @pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_plays_carry_a_stats_block_and_groups_of_them_become_graph_numbers(tmp_path):
+    data = Path(DATA)
+    picks = [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()]
+    items = [{"id": p["replay_hash"], "replay": str(data / p["replay_file"]), "map": str(data / p["map_file"]), "mods": "[]"} for p in picks]
+    (tmp_path / "list.json").write_text(json.dumps(items), encoding="utf-8")
+    code, out = call("score-many", "--list", str(tmp_path / "list.json"), "--cache", str(tmp_path / "cache"))
+    blocks = {r["id"]: r["stats"] for r in out["results"] if r.get("stats")}
+    assert len(blocks) == len(picks)  # every play with board values has one
+    assert all(len(json.dumps(b)) < 20000 for b in blocks.values())  # small enough to keep for every play
+    ids = list(blocks)
+    # each block is sent once, however many groups it is in; a group can name a play that has no block
+    asked = {"blocks": blocks, "groups": [{"id": "all", "plays": ids}, {"id": "first", "plays": ids[:1] + ["no-such-play"]}, {"id": "none", "plays": []}], "levels": {"all": {"aim": 500}}}
+    (tmp_path / "in.json").write_text(json.dumps(asked), encoding="utf-8")
+    code, got = call("skill-stats", "--input", str(tmp_path / "in.json"))
+    assert code == 0 and got["ok"] and got["core_version"].count(".") == 2
+    groups = {g["id"]: g for g in got["groups"]}
+    assert (groups["all"]["plays"], groups["first"]["plays"], groups["none"]["plays"]) == (len(ids), 1, 0)
+    boards = groups["all"]["boards"]
+    # the fields the skill pages draw
+    assert 0 < boards["aim"]["offset_pct_of_radius"] < 100
+    assert boards["aim"]["by_difficulty"] and "expected_misses" in boards["aim"]["by_difficulty"][0]
+    assert {"top_speed", "press_speed", "press_share_of_top", "hardest_braking"} <= set(boards["aim_control"]["cursor"])
+    assert boards["speed"]["by_bpm"] and boards["speed"]["peak_bpm_five_hits"] > 100
+    assert {"up_to_20", "from_21_to_60", "from_61", "by_length", "comfort_bpm"} <= set(boards["streams"])
+    assert {"miss_zone", "hit_landing", "hit_grid", "by_spacing", "comfort_spacing_radii"} <= set(boards["spaced_streams"])
+    assert {"funky", "plain"} <= set(boards["finger_control"])
+    assert {"by_approach_rate", "by_notes_on_screen", "by_overlap", "hidden"} <= set(boards["reading"])
+    assert "tails_dropped_share" in boards["slider_tech"] and "head_minus_circle_unstable_rate" in boards["slider_tech"]
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
 def test_a_map_can_be_scored_on_its_own_with_every_field():
     data = Path(DATA)
     pick = next(p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file())
