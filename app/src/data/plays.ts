@@ -167,6 +167,24 @@ export interface MapModel {
 
 const mapModels = new Map<string, Promise<MapModel>>();
 
+/** A map with no play, as the Play inspector's playfield needs it. `mods` is "" or text like "HDDT". */
+export async function inspectMapAlone(mapHash: string, mods: string): Promise<Inspect> {
+  if (isTauri()) return invoke<Inspect>("map_alone", { mapHash, mods, model: false });
+  const res = await fetch("/demo-inspect.json");
+  if (!res.ok) throw new Error("Map analysis needs the desktop app.");
+  const got = (await res.json()) as Inspect;
+  return { ...got, notes: [], frames: [], presses: [] };
+}
+
+/** The same map as the model sees it. */
+export function loadMapModelAlone(mapHash: string, mods: string): Promise<MapModel> {
+  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true });
+  return fetch("/demo-map-model.json").then((r) => {
+    if (!r.ok) throw new Error("Map analysis needs the desktop app.");
+    return r.json() as Promise<MapModel>;
+  });
+}
+
 /** The map of a play as the model sees it under the play's mods. Takes up to a few seconds the first time. */
 export function loadMapModel(replayHash: string): Promise<MapModel> {
   let got = mapModels.get(replayHash);

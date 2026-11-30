@@ -16,6 +16,8 @@ import {
   inspectPlay,
   loadLevels,
   loadMapModel,
+  loadMapModelAlone,
+  inspectMapAlone,
   mapName,
   missChance,
   modList,
@@ -27,6 +29,7 @@ import { termLink } from "../data/glossary";
 import { currentPlayer } from "./player";
 import { css, fit, zoom } from "../draw";
 import { allPlays } from "./sessions";
+import { osuButton } from "../osu-link";
 import { recordPlace } from "../nav";
 
 let root: HTMLElement;
@@ -38,6 +41,8 @@ let mistakes: number[] = []; // positions in `targets`
 let sel = 0;
 let span = 3;
 let loading = 0;
+let aloneMods = ""; // that map's mods, as text ("" or "HDDT")
+let mapOnly = false; // a map opened with no play (from the trainer): only Map analysis has anything to show
 let sub: "play" | "map" = "play"; // which of the inspector's two views is showing
 let tlZoom = 1; // how far the whole-play strip is zoomed in: 1 shows the whole play
 let tlStart = 0; // the map time at the strip's left edge when zoomed
@@ -1499,7 +1504,7 @@ async function loadModel() {
   const run = loading;
   try {
     const player = currentPlayer();
-    const [m, l] = await Promise.all([loadMapModel(p.replay_hash), myLevels || !player ? Promise.resolve(myLevels) : loadLevels(player).catch(() => null)]);
+    const [m, l] = await Promise.all([mapOnly ? loadMapModelAlone(p.map_hash ?? "", aloneMods) : loadMapModel(p.replay_hash), myLevels || !player ? Promise.resolve(myLevels) : loadLevels(player).catch(() => null)]);
     if (run !== loading || play !== p) return;
     model = m;
     myLevels = l;
@@ -1594,7 +1599,7 @@ function modelSection(): HTMLElement {
 function mapView(): Node[] {
   const p = play!;
   const same = allPlays().filter((x) => x.map_hash && x.map_hash === p.map_hash);
-  if (!same.some((x) => x.replay_hash === p.replay_hash)) same.unshift(p);
+  if (!mapOnly && !same.some((x) => x.replay_hash === p.replay_hash)) same.unshift(p);
   const rows = same.map((x) => {
     const st = storedStats(x);
     const tr = el("tr", { tabIndex: 0, class: x.replay_hash === p.replay_hash ? "current" : "" }, [
@@ -1634,7 +1639,7 @@ function mapView(): Node[] {
             el("label", { class: "hint" }, ["Speed ", speedPicker()]),
           ]),
           el("p", { class: "hint" }, [
-            `The map as played with this play's mods (${modList(p).join(" ") || "none"}), without your cursor. The orange-ringed note is the selected one. Play runs the map at the speed of the play; each note leaves in the colour of its miss chance, with the chance written on it from 2% up.`,
+            `The map ${mapOnly ? "with these mods" : "as played with this play's mods"} (${modList(p).join(" ") || "none"}), without your cursor. The orange-ringed note is the selected one. Play runs the map at the speed ${mapOnly ? "these mods give" : "of the play"}; each note leaves in the colour of its miss chance, with the chance written on it from 2% up.`,
           ]),
           el("h2", {}, ["This note, as the model sees it"]),
           el("div", { id: "pi-model-note" }),
@@ -1654,7 +1659,7 @@ function mapView(): Node[] {
               el("tbody", {}, rows),
             ]),
           ]),
-          el("p", { class: "hint" }, ["Every mod combination of this map is listed. Click a play to open it."]),
+          el("p", { class: "hint" }, [same.length ? "Every mod combination of this map is listed. Click a play to open it." : "You have no play of this map yet."]),
         ]),
       ]),
     ]),
@@ -1671,6 +1676,10 @@ function build() {
   (["play", "map"] as const).forEach((v, i) => {
     const b = tabs.children[i] as HTMLButtonElement;
     b.setAttribute("aria-pressed", String(sub === v));
+    if (v === "play" && mapOnly) {
+      b.disabled = true;
+      b.title = "This map was opened without a play, so there is no play to show";
+    }
     b.addEventListener("click", () => {
       stopPlaying(); // playback belongs to the view it was started in
       sub = v;
@@ -1679,7 +1688,7 @@ function build() {
   });
   const head = el("div", { class: "pi-head" }, [
     el("div", { class: "sb-head" }, [el("h1", {}, ["Play inspector"]), tabs]),
-    el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), ` · ${when} · `, el("strong", { class: "pi-mods" }, [mods ? `Mods: ${mods}` : "No mods"])]),
+    el("p", { class: "pi-title" }, [el("strong", {}, [mapName(p)]), mapOnly ? " · the map alone, no play · " : ` · ${when} · `, el("strong", { class: "pi-mods" }, [mods ? `Mods: ${mods}` : "No mods"]), ...[mapOnly ? osuButton(p.beatmap_id) : null].filter((b): b is HTMLButtonElement => !!b)]),
   ]);
   if (!data!.header.judged || !targets.length) {
     const why = (data!.header.reasons ?? []).join(", ") || "no reason given";
@@ -1698,17 +1707,41 @@ export function inspectedPlay(): Play | null {
   return play;
 }
 
-export async function inspect(p: Play, keepView = false) {
+/**
+ * Open a map with no play, on Map analysis (from the trainer). `mods` is ""
+ * or text like "HDDT". If the player has a play of the map under exactly
+ * these mods, the latest such play is opened on Map analysis instead.
+ */
+export function inspectMap(map: { map_hash: string; beatmap_id: number | null; artist: string | null; title: string | null; difficulty_name: string | null; bpm: number | null; length_ms: number | null; status: number | null }, mods: string) {
+  const wanted = (mods.match(/.{2}/g) ?? []).sort().join("");
+  const played = allPlays().filter((x) => x.map_hash === map.map_hash && modList(x).map((m) => m.slice(0, 2)).sort().join("") === wanted && !modList(x).some((m) => m.length > 2));
+  if (played.length) {
+    sub = "map";
+    return inspect(played.sort((a, b) => b.date - a.date)[0], true);
+  }
+  const alone: Play = {
+    replay_hash: "", user_id: 0, online_id: null, date: Date.now() / 1000, rank: null, accuracy: null, max_combo: null,
+    mods: JSON.stringify((mods.match(/.{2}/g) ?? []).map((acronym) => ({ acronym }))), statistics: null, off_boards: null, in_lazer: true, archived: 0,
+    map_hash: map.map_hash, beatmap_id: map.beatmap_id, artist: map.artist, title: map.title, difficulty_name: map.difficulty_name, bpm: map.bpm, length_ms: map.length_ms,
+    ar: null, cs: null, od: null, map_archived: null, map_status: map.status, stats: null, scored: null, pp: null, pp_why: null,
+  };
+  return inspect(alone, false, mods);
+}
+
+export async function inspect(p: Play, keepView = false, alone: string | null = null) {
   recordPlace();
   stopPlaying();
+  mapOnly = alone !== null;
+  aloneMods = alone ?? "";
   if (!keepView) sub = "play";
+  if (mapOnly) sub = "map";
   const run = ++loading;
   play = p;
   data = null;
   [model, modelProblem, modelRow] = [null, "", new Map()];
   root.replaceChildren(el("h1", {}, ["Play inspector"]), el("p", { class: "empty" }, [`Reading ${mapName(p)}…`]));
   try {
-    const got = await inspectPlay(p.replay_hash);
+    const got = mapOnly ? await inspectMapAlone(p.map_hash ?? "", aloneMods) : await inspectPlay(p.replay_hash);
     if (run !== loading) return; // another play was opened meanwhile
     data = got;
     targets = got.objects.filter((o) => o.kind === "circle" || o.kind === "slider");

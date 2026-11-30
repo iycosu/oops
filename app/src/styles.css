@@ -1896,10 +1896,3 @@ td.none {
   white-space: nowrap;
 }
 
-.tr-title {
-  cursor: default;
-}
-
-.tr-title:hover:not(:disabled) {
-  text-decoration: none;
-}

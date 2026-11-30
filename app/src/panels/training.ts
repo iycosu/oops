@@ -189,9 +189,7 @@ const boardName = (id: string) => levels?.board_list.find((b) => b.id === id)?.n
 function card(p: Pick, i: number, library: Map<string, LibraryMap>): HTMLElement {
   const m = library.get(p.candidate.map_hash);
   const est = estimates.get(`${p.candidate.map_hash}:${p.candidate.mods}`)?.[p.board];
-  const title = el("span", { class: "tr-title" }, [`${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`]);
-  const inGame = osuButton(m?.beatmap_id ?? null, (err) => ((note = err), paint()));
-  if (inGame) title.append(inGame);
+  const title = mapTitle(m, p.candidate.mods, (err) => ((note = err), paint()));
   const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Swap this map for another for the same skill, and hide it from the trainers for 24 hours" });
   again.disabled = busy;
   again.addEventListener("click", () => skip(i));
@@ -246,9 +244,7 @@ async function findPp() {
 
 function ppCard(p: PpPick, i: number, library: Map<string, LibraryMap>): HTMLElement {
   const m = library.get(p.candidate.map_hash);
-  const title = el("span", { class: "tr-title" }, [`${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`]);
-  const inGame = osuButton(m?.beatmap_id ?? null, (err) => ((ppNote = err), paint()));
-  if (inGame) title.append(inGame);
+  const title = mapTitle(m, p.candidate.mods, (err) => ((ppNote = err), paint()));
   const again = el("button", { type: "button", class: "set-button", textContent: "Skip", title: "Show the next best map, and hide this one from the trainers for 24 hours" });
   again.addEventListener("click", () => {
     hide(p.candidate.map_hash);
@@ -280,6 +276,17 @@ function targetBox(): HTMLElement {
   });
   const [low, high] = zone(ask());
   return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}. Raise it for harder maps.`])]);
+}
+
+/** A map's name: a click opens it in the Play inspector's Map analysis under these mods; the O! opens it in osu!. */
+function mapTitle(m: LibraryMap | undefined, mods: string, onError: (message: string) => void): HTMLElement {
+  const name = el("button", { type: "button", class: "tr-title", textContent: `${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`, title: "Open this map in the Play inspector (Map analysis)" });
+  name.disabled = !m;
+  if (m) name.addEventListener("click", () => document.dispatchEvent(new CustomEvent("oops:inspect-map", { detail: { map: m, mods } })));
+  const box = el("span", {}, [name]);
+  const inGame = osuButton(m?.beatmap_id ?? null, onError);
+  if (inGame) box.append(inGame);
+  return box;
 }
 
 /** How Skip works, said plainly, with the count of hidden maps and a way to bring them back. */

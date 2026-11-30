@@ -123,6 +123,16 @@ impl Core {
         ])
     }
 
+    /// A map alone under a mod combination ("" or "HDDT"), as the model sees it. For Map analysis without a play.
+    pub fn map_alone(&self, map: &Path, mods: &str) -> Result<Value, String> {
+        self.run(&["map".into(), "--map".into(), map.into(), "--mods".into(), mods.into(), "--cache".into(), "unused".into()])
+    }
+
+    /// The same shape as `inspect`, for a map with no play: its objects and measurements, nothing played.
+    pub fn inspect_map(&self, map: &Path, mods: &str) -> Result<Value, String> {
+        self.run(&["inspect".into(), "--map".into(), map.into(), "--mods".into(), mods.into()])
+    }
+
     pub fn inspect(&self, replay: &Path, map: &Path) -> Result<Value, String> {
         self.run(&[
             "inspect".into(),

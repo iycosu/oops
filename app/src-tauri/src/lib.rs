@@ -228,6 +228,27 @@ async fn play_map_model(app: tauri::AppHandle, replay_hash: String) -> Result<Va
     scoring_core(&app)?.map_of_play(&replay, &map)
 }
 
+/// A map of the library with no play, for Map analysis: `model` false gives
+/// its objects (what the playfield draws), `model` true the model's entry.
+/// `mods` is "" or text like "HDDT".
+#[tauri::command]
+async fn map_alone(app: tauri::AppHandle, map_hash: String, mods: String, model: bool) -> Result<Value, String> {
+    if map_hash.is_empty() || !map_hash.chars().all(|c| c.is_ascii_hexdigit()) || !mods.chars().all(|c| c.is_ascii_uppercase()) {
+        return Err("that is not a map".to_string());
+    }
+    let rel = oops_lazer_reader::store_path(&map_hash);
+    let map = [lazer::osu_folder(&app)?.join(&rel), store::data_dir(&app)?.join("archive").join(&rel)]
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or("the beatmap file is no longer on this PC")?;
+    let core = scoring_core(&app)?;
+    if model {
+        core.map_alone(&map, &mods)
+    } else {
+        core.inspect_map(&map, &mods)
+    }
+}
+
 /// How many of the chosen player's plays haven't been judged yet.
 #[tauri::command]
 async fn judge_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, String> {
@@ -386,6 +407,7 @@ pub fn run() {
             play_judge,
             play_inspect,
             play_map_model,
+            map_alone,
             judge_waiting,
             judge_step,
             levels,
