@@ -1320,3 +1320,45 @@ td.none {
 #pi-keys-zoom {
   width: 34px;
 }
+
+/* ---- skills ---- */
+
+.sk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.sk-card {
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.sk-card h2 {
+  margin: 0 0 4px;
+}
+
+.sk-level {
+  display: block;
+  font-size: 1.9rem;
+  line-height: 1.2;
+}
+
+.sk-card .hint {
+  margin: 2px 0;
+}
+
+.sk-early {
+  margin: 2px 0;
+  font-size: 13px;
+  color: var(--hit-50);
+}
+
+.sk-line {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}

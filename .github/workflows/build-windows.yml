@@ -48,13 +48,52 @@ jobs:
           python -m pip install --disable-pip-version-check pyinstaller==6.22.3 numpy==2.5.3
           python -m PyInstaller --noconfirm --clean --onedir --console --name oops-core \
             --distpath app/src-tauri/core-dist --workpath build/pyinstaller --specpath build/pyinstaller \
-            --paths core --collect-submodules lazerpp core/cli.py
+            --paths core --collect-submodules lazerpp \
+            --hidden-import oops --hidden-import check_reference --hidden-import inspect_play \
+            --add-data "../../core/release:release" core/cli.py
           app/src-tauri/core-dist/oops-core/oops-core.exe version | tee core-version.txt
           grep -q '"numpy":"2.5.3"' core-version.txt
           grep -q '"pp_lazer_version":"20' core-version.txt
+          # the model's release must be inside the packed program and load there
+          grep -q '"model":"fit v13"' core-version.txt
           # the pp calculation is a translation of osu!'s MIT-licensed code; its notice travels with the program
           cp core/lazerpp/NOTICE.md app/src-tauri/core-dist/oops-core/LAZERPP-NOTICE.md
           du -sh app/src-tauri/core-dist/oops-core
+      # The model's reference check: three real plays through the packed
+      # program, compared with the release's stored outputs. It needs the
+      # private test data (the replays and their beatmaps), which this
+      # repository never holds. With the TEST_DATA_TOKEN secret set, the build
+      # fetches it, runs the check and stops if it fails; the result is
+      # written into the program so the app can say the build was checked.
+      # Without the secret the build still works, and the app says it was not checked.
+      - name: See whether the test data can be fetched
+        id: testdata
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.TEST_DATA_TOKEN }}
+        run: echo "have=$([ -n "$TOKEN" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - name: Fetch the private test data (needs the TEST_DATA_TOKEN secret)
+        if: steps.testdata.outputs.have == 'yes'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: iycosu/oops-test-data
+          token: ${{ secrets.TEST_DATA_TOKEN }}
+          path: test-data
+          sparse-checkout: reference
+      - name: Run the model's reference check in the packed program
+        shell: bash
+        working-directory: .
+        run: |
+          if [ ! -d test-data/reference/fit-v13 ]; then
+            echo "::warning::The model's reference check did NOT run: the TEST_DATA_TOKEN secret is not set. The app will say this build was not checked."
+            exit 0
+          fi
+          app/src-tauri/core-dist/oops-core/oops-core.exe reference-check \
+            --reference test-data/reference/fit-v13 --maps test-data/reference/fit-v13/maps | tee reference-check.json
+          grep -q '"passed":true' reference-check.json
+          cp reference-check.json app/src-tauri/core-dist/oops-core/_internal/reference-check.json
+          app/src-tauri/core-dist/oops-core/oops-core.exe version | grep -q '"reference_check":{"ok":true,"passed":true'
+          rm -rf test-data reference-check.json
       - name: Build the app and its installer
         run: npx tauri build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

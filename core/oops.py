@@ -1,0 +1,154 @@
+"""core/oops.py - the oO!ps scoring core's three calls. Plain data in, plain data out (everything returned can be written as JSON; per-note data comes as one list per field); no files but the release folder, no
+state between calls, no player.
+
+    release = load_release(folder)
+    score_map(osu_bytes, mods, mod_settings, release, notes='scoring' | 'all')      -> the map entry (cache it under entry['key'])
+    score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True)             -> the play: header, reasons, board values, per-note record
+    levels(plays, tables, release, facts=None, as_of=None)                            -> per board the level after every counted play, and where it stands
+    estimate(map_entry, player_levels, release)                                        -> for a map not played yet (any mods): what a player of those levels can expect
+
+Every output carries the model (release['model']), the code's version (core_version) and a format version. Cache under (model, core_version, key): a change of either
+makes stored entries stale, and score_play refuses an entry of another model or code version.
+No call raises on a bad file: a map or play that cannot be scored comes back with scored / judged False and a reason. Reason codes: see FIELDS.md."""
+import json, os, re, hashlib
+import numpy as np
+import judge, mapnotes, skills, rulers, expect, play as playmod
+FORMAT_VERSION = 1
+CORE_VERSION = '1.0.5'   # the code's own version: raise it with every change that can change an output
+SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share']   # what score_play reads from a map entry's notes, beside the readings and claims
+def load_release(folder):
+    R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
+    P = json.load(open(os.path.join(folder, 'mods.json'), encoding='utf-8'))
+    if not (P['read_by_model'] == judge.MODELLED_MODS == mapnotes.MAP_MOD_ORDER == judge.MAP_MOD_ORDER): raise ValueError('the release lists other mods as read by the model than this code reads')
+    return dict(model=R['model'], core_version=CORE_VERSION, rulers=R, boards=B, skills=skills.load_skill_params(S), mods=P)
+def _stamp(release, **more): return dict(format_version=FORMAT_VERSION, model=release['model'], core_version=CORE_VERSION, **more)
+def _bid(B, name): return next(b['id'] for b in B['boards'] if b['name'] == name)
+def _f(x):
+    if x is None: return None
+    if hasattr(x, 'item'): x = x.item()
+    if isinstance(x, float): return None if x != x else float('%.7g' % x)   # seven significant digits: far below anything a value can show, and it keeps stored entries small
+    return x
+def _columns(rows):
+    """a list of records as one list per field (how the calls return per-note data: smaller to store, same content); _records() turns it back"""
+    fields = list(dict.fromkeys(k for r in rows for k in r)); return {k: [_f(r.get(k)) for r in rows] for k in fields}
+def _records(cols):
+    keys = list(cols); n = len(cols[keys[0]]) if keys else 0; return [{k: cols[k][i] for k in keys} for i in range(n)]
+def map_key(osu_bytes, mods='NM', mod_settings=''):
+    """The cache key of a map under mods, without scoring anything (a few thousandths of a second): [sha256 of the .osu bytes, key mods, key settings].
+    mods as for score_map: text, or lazer's own list. Raises ValueError('bad_mods ...') for mods in another form."""
+    return list(mapnotes.map_key(osu_bytes, mods, mod_settings))
+def replay_key(osr_bytes, osu_bytes):
+    """The same key for the map a replay was played on, read from the replay's own mods, without judging the play. None when the replay cannot be read."""
+    try: r = judge.read_osr(osr_bytes); md = judge._mods(r['extra'], r['mods'])
+    except Exception: return None
+    mods = ''.join(md) or 'NM'; ms = ' '.join(a + '(' + ','.join('%s=%s' % kv for kv in st.items()) + ')' for a, st in md.items() if st)
+    try: return [hashlib.sha256(osu_bytes).hexdigest(), judge.canon_mods(mods), judge.canon_settings(mods, ms)]
+    except ValueError: return None
+def score_map(osu_bytes, mods='NM', mod_settings='', release=None, notes='scoring'):
+    """One beatmap under one mod combination. The slow call; its result depends on the map file, the mods and the release only, so it is computed once and kept.
+    mods: text ('HDDT', with mod_settings 'DT(speed_change=1.3)') or lazer's own list form (see mapnotes.mods_text).
+    notes='scoring': per note only what score_play needs (small). notes='all': every measured field, every skill score and piece as well (for an inspector).
+    A map that cannot be scored comes back with scored False and reasons: 'bad_mods', 'mode' (not an osu!standard map), 'no_notes', 'unreadable' (with 'error')."""
+    try: key = list(mapnotes.map_key(osu_bytes, mods, mod_settings))
+    except ValueError as e: return _stamp(release, key=None, scored=False, reasons=['bad_mods'], error=str(e))
+    m = re.search(rb'^[ \t]*Mode[ \t]*:[ \t]*(\d+)', osu_bytes[:20000], re.M)
+    if m and int(m.group(1)) != 0: return _stamp(release, key=key, scored=False, reasons=['mode'], error='the beatmap file is for another game mode (%d)' % int(m.group(1)))
+    try: return _score_map(osu_bytes, key, release, notes)
+    except Exception as e: return _stamp(release, key=key, scored=False, reasons=['unreadable'], error=repr(e)[:200])
+def _score_map(osu_bytes, key, release, notes):
+    REL, B = release['rulers'], release['boards']; A = mapnotes.map_notes(osu_bytes, key[1], key[2]); Q = skills.skill_scores(A, release['skills'])
+    if not Q['notes']: return _stamp(release, key=key, map=A['map'], scored=False, reasons=['no_notes'])
+    rd = rulers.read_map(A, Q, REL); sl = rulers.read_sliders(A, Q, REL); feats = {r['note_idx']: r for r in A['notes']}; sk = {r['note_idx']: r for r in Q['notes']}; T = expect.expected_marks(rd, sl, REL, B, [feats[i]['t_real_ms'] for i in rd['note_idx']]); lv = expect.map_levels(T, B)
+    slp = {i: j for j, i in enumerate(sl['note_idx'])}; SKB = B['skill_boards']; out = []
+    for j, i in enumerate(rd['note_idx']):
+        r = dict(feats[i]) if notes == 'all' else {k: feats[i].get(k) for k in SCORING_FIELDS if k in feats[i]}
+        r.update({k: sk[i].get(k) for k in (sk[i] if notes == 'all' else ('st_member', 'split_share'))}); r['note_idx'] = i
+        for k in REL['kinds']: r['hard_' + k] = _f(float(rd['eta'][k][j]) + B['anchors'][k])   # the level at which this kind of miss is a coin flip on the note, read clean
+        r.update(timing_reading=_f(float(rd['snc'][j]) + B['anchors']['timing']), knee_u=_f(rd['u'][j]), knee_r10=_f(rd['r10'][j]), knee_tapped=bool(rd['tap'][j]), knee_cf=_f(rd['cf'][j]), knee_cd=_f(rd['cd'][j]), speed_bpm_held=_f(T['speed_bpm_held'][j]), speed_claim_factor=_f(T['speed_factor'][j]))
+        for q, b in enumerate(SKB): r['claim_miss_' + _bid(B, b)] = _f(rd['claim_miss'][j, q]); r['claim_timing_' + _bid(B, b)] = _f(rd['claim_timing'][j, q])
+        if i in slp: r.update(tail_reading=_f(sl['tail_eta'][slp[i]]), tick_reading=_f(sl['tick_eta'][slp[i]]), ticks_and_repeats=_f(sl['ticks'][slp[i]]))
+        out.append(r)
+    # would a full play of this map count on each board? (the same rule as for a play: 20 claimed notes; Slider tech 10 slider marks on 20 sliders)
+    fac, _b3 = expect.speed_factor(rd['r10'], np.arange(len(rd['note_idx'])) == 0, B['speed_claim']); cfl = B['claim_floor']; MKS = B['slider_marks']; claimed = {}; counts = {}
+    for q, b in enumerate(SKB):
+        wm = np.asarray(rd['claim_miss'][:, q], float) * (fac if b == 'Speed' else 1.0); wt = np.asarray(rd['claim_timing'][:, q], float) * (fac if b == 'Speed' else 1.0); on = (wm > cfl) | (wt > cfl)
+        if b in T['boards']: claimed[_bid(B, b)] = float(wm[on].sum()); counts[_bid(B, b)] = bool(int(on.sum()) >= 3 and wm[on].sum() >= B['min_claims']['default'])
+    if 'General' in T['boards']: claimed[_bid(B, 'General')] = float(len(rd['note_idx'])); counts[_bid(B, 'General')] = bool(len(rd['note_idx']) >= B['min_claims']['default'])
+    if 'Slider tech' in T['boards']: sm = float((MKS['tail'] + MKS['tick'] * np.asarray(sl['ticks'], float)).sum()); claimed[_bid(B, 'Slider tech')] = sm; counts[_bid(B, 'Slider tech')] = bool(len(sl['note_idx']) >= 20 and sm >= B['min_claims']['slider_tech'])
+    floor = B.get('map_level_floor_points'); top = (B.get('operating_range_top') or {}).get('points', {}); ml = {_bid(B, b): (float(v) if floor is None else max(float(floor), float(v))) for b, v in lv.items()}
+    low = {_bid(B, b): bool(float(v) > top[b]) for b, v in lv.items() if b in top}   # above anything a player of the fit has played: the model's expectation, with no play behind it
+    return _stamp(release, key=key, scored=True, map=A['map'], levels_grid=T['levels'], expected={_bid(B, b): [float(x) for x in v] for b, v in T['boards'].items()}, map_level=ml, map_level_low_confidence=low, claimed=claimed, counts=counts, notes_detail=notes, notes=_columns(out))
+def _arrays(entry, B, REL):
+    """the map side score_play needs, back from a (possibly JSON-stored) map entry"""
+    N = _records(entry['notes']); SKB = B['skill_boards']; idx = [r['note_idx'] for r in N]; sl = [r for r in N if r.get('tail_reading') is not None]
+    rd = dict(note_idx=idx, od=np.array([r['od_eff'] for r in N], np.float32), r10=np.array([r['knee_r10'] for r in N], float), claim_miss=np.array([[r['claim_miss_' + _bid(B, b)] for b in SKB] for r in N], float), claim_timing=np.array([[r['claim_timing_' + _bid(B, b)] for b in SKB] for r in N], float))
+    sld = dict(note_idx=[r['note_idx'] for r in sl], tail_eta=np.array([r['tail_reading'] for r in sl], float), tick_eta=np.array([r['tick_reading'] for r in sl], float), ticks=np.array([r['ticks_and_repeats'] for r in sl], float))
+    sk = dict(notes=[dict(note_idx=r['note_idx'], st_member=r['st_member'], split_share=r['split_share']) for r in N]); names = {b['id']: b['name'] for b in B['boards']}; return rd, sld, sk, dict(boards={names[k]: np.array(v, float) for k, v in entry['expected'].items()})
+def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True, keep_map_entry=False):
+    """One play. Judges it, and values it on every board against the map entry (made here if none is passed; pass the cached one to keep this call fast).
+    reasons: a list; empty = nothing in the two files stands against the play. Reasons that depend on facts outside the files are added by levels()."""
+    REL, B = release['rulers'], release['boards']; J = judge.judge_play(osr_bytes, osu_bytes, release['mods']); h = J['header']; res = _stamp(release, header=h, boards={}, notes={})
+    if not h['judged']: return res
+    key = [h['map_sha256'], h['key_mods'], h['key_settings']]; res['map_key'] = key
+    if map_entry is None:
+        map_entry = score_map(osu_bytes, h['key_mods'], h['key_settings'], release)
+        if keep_map_entry: res['map_entry'] = map_entry   # the entry this call had to make, handed back so the caller can store it
+    if list(map_entry.get('key') or []) != key or map_entry.get('model') != release['model'] or map_entry.get('core_version') != CORE_VERSION: raise ValueError('the map entry is for another map, mod combination, model release or code version')
+    if not map_entry.get('scored'): h['reasons'] += [r for r in map_entry.get('reasons', ['no_notes']) if r not in h['reasons']]; return res
+    rd, sl, sk, table = _arrays(map_entry, B, REL); V = playmod.play_values(J, sk, rd, sl, table, REL, B); complete = V['complete']
+    if not complete and 'failed' not in h['reasons']: h['reasons'].append('incomplete')
+    res['boards'] = {_bid(B, b): {k: _f(x) for k, x in v.items()} for b, v in V['boards'].items()} if complete else {}
+    if notes:
+        by = {x['note_idx']: x for x in J['notes']}
+        rows = []
+        for j, i in enumerate(rd['note_idx']): x = dict(by[i]); x.update({'kind_' + k: (_f(V['kind'][j, q]) if x['judgement'] == 0 else None) for q, k in enumerate(playmod.KIND_ORDER)}); rows.append(x)
+        res['notes'] = _columns(rows)
+    return res
+def estimate(map_entry, player_levels, release):
+    """What a player can expect from a map they have not played (any mod combination: score the map under those mods first; no play is needed for that).
+    map_entry: a score_map result. player_levels: {board id: the player's display level in points} (levels()'s 'level'; boards left out or None are skipped).
+    Per board: counts (would a full play count on the board), map_level and its low-confidence mark, expected_marks_lost (what a player of that level is expected to lose),
+    and the value the play would get: value_as_expected (exactly that much lost; this sits a little under the player's level, further under the less the board has on the
+    map), value_half_the_marks (a good run: half of it lost) and value_clean (nothing lost: the map's level). A value above the player's level is what moves the level up.
+    Estimates, not measurements: once the map is played, score_play measures. Costs a few thousandths of a second."""
+    B = release['boards']; g = B['level_grid']; G = np.arange(g['low'], g['high'] + 0.01, g['step']); PTS = B['points']['per_level']; REF = B['points']['reference_level']; fl = B.get('value_floor_points'); out = {}
+    if not map_entry.get('scored'): return _stamp(release, key=map_entry.get('key'), scored=False, reasons=list(map_entry.get('reasons') or []), boards={})
+    for b in B['boards']:
+        bid = b['id']; lv = (player_levels or {}).get(bid)
+        if lv is None or bid not in map_entry['expected']: continue
+        tb = np.asarray(map_entry['expected'][bid], float); lw = np.log(np.maximum(tb, 1e-12)); v = float(np.clip(lv / PTS + REF, G[0], G[-1])); j = int(np.clip(np.searchsorted(G, v), 1, len(G) - 1)); fr = (v - G[j - 1]) / g['step']; E = float(np.exp(lw[j - 1] + fr * (lw[j] - lw[j - 1])))
+        val = lambda lost: _f(max(float(fl), x) if fl is not None else x) if (x := expect.value_from_table(tb, lost, B['evidence_fraction'][b['name']], B)) is not None else None
+        out[bid] = dict(counts=map_entry.get('counts', {}).get(bid), map_level=map_entry['map_level'][bid], low_confidence=map_entry.get('map_level_low_confidence', {}).get(bid, False), player_level=_f(float(lv)), expected_marks_lost=_f(E), value_as_expected=val(E), value_half_the_marks=val(E / 2), value_clean=val(0.0))
+    return _stamp(release, key=map_entry['key'], scored=True, boards=out)
+def levels(plays, tables, release, facts=None, as_of=None):
+    """The display level per board (decided by iyc 2026-11-29: Elo-like; also the level the trainer uses), worked out anew from the whole list every time it is called.
+    plays: stored score_play results (header, map_key, boards; the notes are not needed), in any order, repeats allowed (a replay counts once).
+    tables: {(map sha256, mods, settings): the map entry's 'expected'} for those plays; a play whose table is missing is left out with the reason 'no_table'.
+    facts: optional {replay_sha256: {'map_status': 'ranked' | 'loved' | ... or lazer's own number (1 = ranked ...), 'signed_in': True | False}} as the app knows them NOW;
+    which statuses count is release data. When facts are passed, a play whose map status is None or missing gets the reason 'map_status_unknown' and does not
+    count until it is known (iyc). With facts=None no status reason is added at all (for checks; the app always passes facts).
+    as_of: a time (unix seconds); only plays up to it are used. Returns per board: the level after every counted play, the level now, how many plays count, enough or not."""
+    B = release['boards']; DL = B['display_level']; Q = DL['speed_q']; DOWN = DL['down']; P0 = DL['start_unsureness_P0']; g = B['level_grid']; G = np.arange(g['low'], g['high'] + 0.01, g['step']); PTS = B['points']['per_level']; REF = B['points']['reference_level']; EF = B['evidence_fraction']
+    okst = set(B.get('counting_map_statuses', ['ranked', 'approved'])); need = B.get('display_level_min_plays', 20); ps = sorted((p for p in plays if p.get('boards') and (as_of is None or p['header']['played_at_unix'] <= as_of)), key=lambda p: (p['header']['played_at_unix'], p['header']['replay_sha256'])); out = {}; why = {}; seen = set()
+    ps = [p for p in ps if not (p['header']['replay_sha256'] in seen or seen.add(p['header']['replay_sha256']))]   # the same replay passed twice counts once; equal play times are ordered by hash, so the order passed in never matters
+    for p in ps:
+        r = list(p['header']['reasons']); f = (facts or {}).get(p['header']['replay_sha256'])
+        if facts is not None and (f is None or f.get('map_status') is None): r.append('map_status_unknown')   # iyc 2026-11-29: a play does not count until its map's status is known
+        if f is not None:
+            st = f.get('map_status'); st = B.get('map_status_names', {}).get(str(st), st) if isinstance(st, int) and not isinstance(st, bool) else st   # lazer's own number or the word
+            if st is not None and st not in okst: r.append('map_status')
+            if f.get('signed_in') is False: r.append('signed_out')
+        if tuple(p['map_key']) not in tables: r.append('no_table')   # the caller did not pass this play's map table: left out, and said so
+        why[p['header']['replay_sha256']] = r
+    for b in B['boards']:
+        bid = b['id']; f = EF[b['name']]; v = None; P = P0; series = []
+        for p in ps:
+            x = p['boards'].get(bid)
+            if x is None or not x['counts'] or why[p['header']['replay_sha256']]: continue
+            lw = np.log(np.maximum(np.asarray(tables[tuple(p['map_key'])][bid], float), 1e-12)); vp = x['value_before_rule'] / PTS + REF
+            if v is None: v = vp
+            j = int(np.clip(np.searchsorted(G, v), 1, len(G) - 1)); fr = (v - G[j - 1]) / g['step']; E = float(np.exp(lw[j - 1] + fr * (lw[j] - lw[j - 1]))); s = max(float(-(lw[j] - lw[j - 1]) / g['step']), 1e-3); gr = f * (E - x['marks_lost']) * s; I = f * E * s * s
+            if gr < 0: gr *= DOWN
+            nv = v + P * gr / (1 + P * I); nv = min(nv, max(v, vp)) if nv > v else max(nv, min(v, vp)); P = P / (1 + P * I) + Q; v = nv; series.append(dict(replay_sha256=p['header']['replay_sha256'], played_at_unix=p['header']['played_at_unix'], level=PTS * (v - REF)))
+        out[bid] = dict(level=series[-1]['level'] if series else None, plays_counted=len(series), enough=len(series) >= need, sureness=None if not series else 1.0 / P, series=series)
+    return _stamp(release, as_of=as_of, boards=out, reasons={k: v for k, v in why.items() if v})

@@ -43,11 +43,96 @@ export interface Play {
   map_status: number | null;
   /** the scoring core's play header as JSON text, once the play has been judged */
   stats: string | null;
+  /** the play's map key and values on the boards as JSON text, once the model has valued it */
+  scored: string | null;
   /** pp by osu!'s published formula, worked out on this PC; null while not worked out, or when the play has none */
   pp: number | null;
   /** why the play has no pp: failed, mod, map, map_gone, score; null while not worked out or when it has a number */
   pp_why: string | null;
 }
+
+/** A play's value on one board of the model. */
+export interface BoardValue {
+  value: number;
+  value_before_rule: number;
+  marks_lost: number;
+  claimed: number;
+  misses: number;
+  counts: boolean;
+}
+
+const valued = new Map<string, Record<string, BoardValue> | null>();
+
+/** A play's values on the model's boards, by board id; null if it has none. */
+export function boardValues(play: Play): Record<string, BoardValue> | null {
+  if (!play.scored) return null;
+  const known = valued.get(play.scored);
+  if (known !== undefined) return known;
+  let out: Record<string, BoardValue> | null = null;
+  try {
+    const boards = (JSON.parse(play.scored) as { boards?: Record<string, BoardValue> }).boards;
+    out = boards && Object.keys(boards).length ? boards : null;
+  } catch {
+    out = null;
+  }
+  valued.set(play.scored, out);
+  return out;
+}
+
+/** A play's value on a board in points, if the board counts the play. */
+export function boardValue(play: Play, board: string): number | null {
+  const b = boardValues(play)?.[board];
+  return b && b.counts && typeof b.value === "number" ? b.value : null;
+}
+
+export interface BoardLevel {
+  level: number | null;
+  plays_counted: number;
+  enough: boolean;
+  sureness: number | null;
+  series: { replay_sha256: string; played_at_unix: number; level: number }[];
+}
+
+export interface Levels {
+  stamp: { model: string; core_version: string } | null;
+  board_list: { id: string; name: string }[];
+  min_plays: number;
+  boards: Record<string, BoardLevel>;
+  /** per replay, why it was left out */
+  reasons: Record<string, string[]>;
+}
+
+/** The player's level on each board, from every valued play. */
+export async function loadLevels(player: Player): Promise<Levels> {
+  if (isTauri()) return invoke("levels", { userId: player.user_id });
+  const names = ["General", "Aim", "Aim control", "Speed", "Streams", "Spaced streams", "Finger control", "Reading", "Slider tech"];
+  const boards: Record<string, BoardLevel> = {};
+  names.forEach((n, i) => {
+    const count = i === 5 ? 7 : 40 + i * 9;
+    let level = 380 + i * 14;
+    const series = Array.from({ length: count }, (_, k) => ({ replay_sha256: `d${k}`, played_at_unix: 1.79e9 + k * 86400, level: (level += Math.sin(k * 1.7 + i) * 6 + 1.6) }));
+    boards[n.toLowerCase().replace(/ /g, "_")] = { level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series };
+  });
+  return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
+}
+
+/** Why a play is left out of levels, in words. */
+export const LEFT_OUT_REASONS: Record<string, string> = {
+  failed: "failed",
+  incomplete: "did not reach the end of the map",
+  fun_mod: "played with a mod the model does not read",
+  too_short: "map too short",
+  too_few_hits: "too few notes hit",
+  wrong_map: "the map was updated since the play",
+  map_status: "map not ranked",
+  map_status_unknown: "map's status not known yet",
+  signed_out: "played while signed out",
+  no_table: "the map could not be scored",
+  auto_mod: "Relax, Autopilot or Auto",
+  no_notes: "the map has no notes",
+  mode: "not osu!standard",
+  unreadable: "the files could not be read",
+};
 
 /** Why a play has no pp, in words. */
 export const NO_PP_REASONS: Record<string, string> = {
@@ -212,7 +297,7 @@ export interface SessionSummary {
   judged: number;
   slider_breaks: number;
   tails_dropped: number;
-  notelocks: number;
+  wrongNoteMisses: number;
   extra_presses: number;
 }
 
@@ -234,7 +319,7 @@ export function summarise(list: Play[]): SessionSummary {
     judged: stats.length,
     slider_breaks: sum((s) => s.slider_breaks),
     tails_dropped: sum((s) => s.tails_dropped),
-    notelocks: sum((s) => s.notelocks),
+    wrongNoteMisses: sum((s) => s.wrong_note_misses),
     extra_presses: sum((s) => s.extra_presses),
   };
 }
@@ -285,7 +370,8 @@ export interface PlayStats {
   slider_breaks?: number | null;
   tails_dropped?: number | null;
   ticks_missed?: number | null;
-  notelocks?: number | null;
+  /** misses where the press landed on another visible note */
+  wrong_note_misses?: number | null;
   extra_presses?: number | null;
   press_dist_mean_radii?: number | null;
 }
@@ -330,7 +416,7 @@ export async function judgePlay(replayHash: string): Promise<PlayStats> {
   } else {
     stats = {
       judged: true, reasons: [], failed: false, notes: 611, notes_reached: 611, unstable_rate: 93.8, offset_ms: -2.4,
-      share_early: 0.56, slider_breaks: 2, tails_dropped: 5, ticks_missed: 0, notelocks: 1, extra_presses: 4, press_dist_mean_radii: 0.41,
+      share_early: 0.56, slider_breaks: 2, tails_dropped: 5, ticks_missed: 0, wrong_note_misses: 1, extra_presses: 4, press_dist_mean_radii: 0.41,
     };
   }
   judged.set(replayHash, stats);
@@ -424,7 +510,7 @@ export function statsPhrases(s: PlayStats): string[] {
   if (typeof s.slider_breaks === "number") out.push(count(s.slider_breaks, "slider break", "slider breaks"));
   if (typeof s.tails_dropped === "number") out.push(count(s.tails_dropped, "slider end dropped", "slider ends dropped"));
   if (typeof s.ticks_missed === "number") out.push(count(s.ticks_missed, "slider tick missed", "slider ticks missed"));
-  if (typeof s.notelocks === "number") out.push(count(s.notelocks, "notelock", "notelocks"));
+  if (typeof s.wrong_note_misses === "number") out.push(count(s.wrong_note_misses, "wrong-note miss", "wrong-note misses"));
   if (typeof s.extra_presses === "number") out.push(count(s.extra_presses, "extra press", "extra presses"));
   if (typeof s.press_dist_mean_radii === "number") out.push(`presses ${Math.round(s.press_dist_mean_radii * 100)}% of the way to the circle's edge on average`);
   if (s.failed && typeof s.notes_reached === "number" && typeof s.notes === "number") out.push(`failed after ${s.notes_reached} of ${s.notes} notes`);
@@ -432,9 +518,9 @@ export function statsPhrases(s: PlayStats): string[] {
 }
 
 /** Is the scoring core inside this install there and answering? */
-export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null; pp_lazer_version?: string | null }> {
+export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null; pp_lazer_version?: string | null; stamp_text?: string | null; stamp_error?: string | null; reference_check?: { passed: boolean } | null }> {
   if (isTauri()) return invoke("core_check");
-  return { format_version: 1, cli_version: 1, python: "demo", numpy: "demo", pp_lazer_version: "demo" };
+  return { format_version: 1, cli_version: 1, python: "demo", numpy: "demo", pp_lazer_version: "demo", stamp_text: "demo", reference_check: null };
 }
 
 // Outside the desktop app (developing the screens in a browser): made-up plays.
@@ -463,9 +549,10 @@ function demoPlays(): Play[] {
       off_boards: i === 5 ? "signed_out" : null, in_lazer: i !== 9, archived: 1,
       map_hash: `map${m[1]}`, beatmap_id: 100 + maps.indexOf(m), artist: m[0], title: m[1], difficulty_name: m[2],
       bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1, map_status: i % 11 === 3 ? 4 : 1,
+      scored: fail || i % 7 === 6 ? null : JSON.stringify({ map_key: [`map${m[1]}`, dt ? "DT" : "NM", ""], boards: { general: { value: Math.round(420 + m[3] * 0.6 - miss * 11 + (dt ? 90 : 0)), value_before_rule: 0, marks_lost: miss, claimed: 600, misses: miss, counts: i % 9 !== 2 } } }),
       pp: fail || i === 4 ? null : Math.round((120 + m[3] * 0.9 - miss * 9 - ok * 0.6 + (dt ? 80 : 0)) * 100) / 100,
       pp_why: fail ? "failed" : i === 4 ? "mod" : null,
-      stats: i % 7 === 6 ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: 80 + Math.floor(rnd() * 900) / 10, offset_ms: Math.floor(rnd() * 120 - 60) / 10, share_early: 0.5, slider_breaks: miss % 3, tails_dropped: miss, ticks_missed: 0, notelocks: 0, extra_presses: 3, press_dist_mean_radii: 0.4 }),
+      stats: i % 7 === 6 ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: 80 + Math.floor(rnd() * 900) / 10, offset_ms: Math.floor(rnd() * 120 - 60) / 10, share_early: 0.5, slider_breaks: miss % 3, tails_dropped: miss, ticks_missed: 0, wrong_note_misses: 0, extra_presses: 3, press_dist_mean_radii: 0.4 }),
     });
     t -= i % 14 === 13 ? 9 * 3600 : 240 + Math.floor(rnd() * 300);
   }

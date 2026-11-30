@@ -21,7 +21,10 @@ import {
   speed,
   storedStats,
   syncPlays,
+  LEFT_OUT_REASONS,
   NO_PP_REASONS,
+  boardValue,
+  boardValues,
   ppStep,
   ppText,
   ppWaiting,
@@ -58,6 +61,7 @@ let watching = false;
 let chosen: string | null = null; // the play last opened in the inspector
 let judgeRun = 0; // bumped to stop an older judging loop
 let judging = false;
+let worth: "pp" | "oops" = "pp"; // what the worth column shows: pp, or the play's oO!ps value (General)
 let ppRun = 0; // bumped to stop an older pp loop
 let ppBusy: Promise<void> = Promise.resolve(); // the pp step in flight, so judging can wait for it
 
@@ -105,6 +109,23 @@ function bpm(play: Play): number | null {
   return play.bpm === null ? null : play.bpm * speed(play);
 }
 
+/** A play's oO!ps value on the General board: points, a dash when it has none, nothing while waiting. */
+function oopsText(p: Play): string {
+  const v = boardValue(p, "general");
+  if (v !== null) return String(Math.round(v));
+  return storedStats(p) ? "—" : "";
+}
+
+/** Why a play has no oO!ps value, for the cell's hover text. */
+function oopsWhy(p: Play): string {
+  if (boardValue(p, "general") !== null) return "";
+  const st = storedStats(p);
+  if (!st) return "";
+  const reasons = (st.reasons ?? []).map((r) => LEFT_OUT_REASONS[r] ?? r);
+  if (reasons.length) return `No value: ${reasons.join(", ")}`;
+  return boardValues(p) ? "The map has too little for the General board" : "No value";
+}
+
 // ---- the table -------------------------------------------------------------
 
 const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
@@ -115,7 +136,7 @@ const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: "acc", label: "Accuracy", numeric: true },
   { key: "combo", label: "Combo", numeric: true },
   { key: "miss", label: "300 / 100 / 50 / miss", numeric: true },
-  { key: "pp", label: "pp", numeric: true },
+  { key: "pp", label: "pp", numeric: true }, // the heading follows the pp / oO!ps choice
   { key: "ur", label: "UR", numeric: true },
   { key: "bpm", label: "BPM", numeric: true },
   { key: "length", label: "Length", numeric: true },
@@ -130,7 +151,7 @@ function sortValue(p: Play, key: SortKey): number | string {
     case "acc": return p.accuracy ?? -1;
     case "combo": return p.max_combo ?? -1;
     case "miss": return hits(p).miss;
-    case "pp": return p.pp ?? -1;
+    case "pp": return (worth === "pp" ? p.pp : boardValue(p, "general")) ?? -1;
     case "ur": return storedStats(p)?.unstable_rate ?? -1;
     case "bpm": return bpm(p) ?? -1;
     case "length": return mapLength(p) ?? -1;
@@ -191,7 +212,9 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
     el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
     el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
-    el("td", { class: "n", title: p.pp_why ? (NO_PP_REASONS[p.pp_why] ?? "") : "" }, [ppText(p)]),
+    worth === "pp"
+      ? el("td", { class: "n", title: p.pp_why ? (NO_PP_REASONS[p.pp_why] ?? "") : "" }, [ppText(p)])
+      : el("td", { class: "n", title: oopsWhy(p) }, [oopsText(p)]),
     el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
     el("td", { class: "n" }, [b === null ? "" : String(Math.round(b))]),
     el("td", { class: "n" }, [lengthText(p)]),
@@ -204,7 +227,7 @@ function table(list: Play[], withDay: boolean): HTMLElement {
   const head = el("tr");
   for (const c of COLUMNS) {
     const th = el("th", { class: c.numeric ? "n" : "" });
-    const b = el("button", { type: "button", class: "sb-sort", textContent: c.label });
+    const b = el("button", { type: "button", class: "sb-sort", textContent: c.key === "pp" && worth === "oops" ? "oO!ps" : c.label });
     if (c.key === sortKey) {
       b.append(sortDown ? " ▾" : " ▴");
       th.setAttribute("aria-sort", sortDown ? "descending" : "ascending");
@@ -286,6 +309,7 @@ function allView(): HTMLElement {
 
 function paint() {
   root.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+  root.querySelectorAll<HTMLButtonElement>("[data-worth]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.worth === worth)));
   q("#sb-search").hidden = view !== "all";
   q("#sb-body").replaceChildren(view === "sessions" ? sessionsView() : allView());
 }
@@ -345,6 +369,7 @@ async function offerJudging(player: Player) {
     waiting = await judgeWaiting(player);
   } catch (err) {
     judgeBar(`Plays can't be judged on this install: ${err}`);
+    startPp(player); // pp doesn't need the model
     return;
   }
   if (waiting === 0) {
@@ -353,9 +378,9 @@ async function offerJudging(player: Player) {
   }
   if (waiting <= JUDGE_WITHOUT_ASKING) return void judgeAll(player, waiting);
   startPp(player); // pp doesn't need the judging, so it goes ahead while the player decides
-  const minutes = Math.max(1, Math.round((waiting * 0.15) / 60));
+  const minutes = Math.max(1, Math.round((waiting * 0.2) / 60));
   judgeBar(
-    `${num(waiting)} plays haven't been judged yet (UR, slider breaks and more). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
+    `${num(waiting)} plays haven't been judged and valued yet (UR, slider breaks, and each play's oO!ps value). It takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}, uses one processor core at the lowest priority, and can be paused.`,
     { label: "Judge them now", act: () => judgeAll(player, waiting) },
   );
 }
@@ -455,7 +480,7 @@ function summarise() {
 
 /** Changes when the list of plays, or what is known about them, changes. */
 function fingerprint(list: Play[]): string {
-  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}${p.stats ? 1 : 0}${p.pp ?? p.pp_why ?? ""}`).join(",");
+  return list.map((p) => `${p.replay_hash}${p.in_lazer ? 1 : 0}${p.off_boards ?? ""}${p.title ? 1 : 0}${p.stats ? 1 : 0}${p.pp ?? p.pp_why ?? ""}${p.scored ? 1 : 0}`).join(",");
 }
 
 /** Regroup the plays, keeping the same session open if it still exists. */
@@ -561,6 +586,18 @@ export function initSessions(panel: HTMLElement) {
       paint();
     });
   });
+  const worthSeg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "pp" }), el("button", { type: "button", textContent: "oO!ps" })]);
+  worthSeg.setAttribute("role", "group");
+  worthSeg.setAttribute("aria-label", "Which number each play shows");
+  (["pp", "oops"] as const).forEach((v, i) => {
+    const b = worthSeg.children[i] as HTMLButtonElement;
+    b.dataset.worth = v;
+    b.title = v === "pp" ? "Show each play's pp" : "Show each play's oO!ps value on the General board";
+    b.addEventListener("click", () => {
+      worth = v;
+      paint();
+    });
+  });
   const searchBox = el("input", { type: "search", id: "sb-search", placeholder: "Search artist, title, difficulty or mod", hidden: true });
   searchBox.setAttribute("aria-label", "Search plays");
   searchBox.addEventListener("input", () => {
@@ -577,14 +614,14 @@ export function initSessions(panel: HTMLElement) {
   const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
   ppLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, searchBox, refresh]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthSeg, searchBox, refresh]),
     statusLine,
     judgeLine,
     ppLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
       "New plays appear here on their own within about 20 seconds of osu!lazer saving them. Click a column heading to sort, a map's name to open it in osu!, or anywhere else on a play to open it in the Play inspector. What the columns mean: ",
-      termLink("pp", "pp"), ", ", termLink("ur", "UR"), ", ", termLink("hits", "300 / 100 / 50 / miss"), ", ", termLink("grade", "grade"), ", ", termLink("bpm-length", "BPM and length"), ", ", termLink("session", "session"), ".",
+      termLink("pp", "pp"), ", ", termLink("oops-level", "oO!ps"), ", ", termLink("ur", "UR"), ", ", termLink("hits", "300 / 100 / 50 / miss"), ", ", termLink("grade", "grade"), ", ", termLink("bpm-length", "BPM and length"), ", ", termLink("session", "session"), ".",
     ]),
   );
   sortDown = true; // the list of all plays starts newest first

@@ -76,8 +76,9 @@ def _presses(frames):
     return out
 
 
-def inspect_play(osr_bytes, osu_bytes):
-    judged = judge.judge_play(osr_bytes, osu_bytes)
+def inspect_play(osr_bytes, osu_bytes, policy=None):
+    """policy: the release's mods.json, as judge_play takes it."""
+    judged = judge.judge_play(osr_bytes, osu_bytes, policy)
     header = judged["header"]
     if not header.get("judged"):
         return {"header": header, "map": None, "objects": [], "notes": [], "facts": [], "frames": [], "presses": []}

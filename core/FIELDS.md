@@ -1,0 +1,171 @@
+# oO!ps core: every field the three calls return
+
+Model `fit v13`, core version `1.0.5`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
+
+Units used below
+- **points**: the scale shown to players. points = 144.27 x (level - (-4.1414)). About 144 points per model level.
+- **level**: the model's own scale, the grid -5.5 ... 12 in steps of 0.25 (71 values, `levels_grid`): about -196 to 2,330 points.
+- **real ms**: milliseconds with the rate mod taken out (a DT play's times are divided by its rate). **map ms** is the .osu file's own time.
+- **radii**: distance divided by the circle's radius under the mods played.
+- **marks**: what a board counts. A miss is 1 mark; a 100 is 2/3, a 50 is 5/6 of a mark on timing; a dropped slider tail 0.5, a missed tick or repeat 0.1.
+- Per-note data comes as **one list per field** (all lists equally long, one entry per note, in map order). `null` = does not apply.
+
+## Stamp on every output
+| field | meaning |
+|---|---|
+| `format_version` | shape of the output (1) |
+| `model` | the release the numbers come from (`fit v13`) |
+| `core_version` | version of the code; cache under (model, core_version, key) |
+
+## Reason codes
+A play or map with any reason does not count. `reasons` is always a list.
+
+| code | set by | meaning |
+|---|---|---|
+| `mode` | score_play, score_map | not osu!standard |
+| `auto_mod` | score_play | Relax, Autopilot, Auto or Cinema |
+| `wrong_map` | score_play | the .osu file is not the one the replay was played on (md5 differs): usually the map was updated since |
+| `too_few_hits` | score_play | fewer than 10 notes were hit |
+| `unreadable` | both | the file could not be read or judged; `error` says why |
+| `bad_mods` | score_map | the mods or a setting passed in are not in an accepted form |
+| `no_notes` | both | the map has no circles or sliders |
+| `failed` | score_play | the replay is marked failed (lazer rank F) |
+| `incomplete` | score_play | the play did not reach the end of the map; no board values |
+| `fun_mod` | score_play | a mod or setting the model does not read (`unmodelled_mods` names them) |
+| `too_short` | score_play | the map has fewer than 20 circles and sliders |
+| `map_status` | levels | the map's status passed in is not a counting one (ranked, approved). Pass the word or lazer's own number: -4 `edited_locally`, -3 `not_submitted`, -2 `graveyard`, -1 `wip`, 0 `pending`, 1 `ranked`, 2 `approved`, 3 `qualified`, 4 `loved`. |
+| `map_status_unknown` | levels | facts were passed and this play's map status is `None` or missing: the play does not count until the status is known **(iyc)**. It comes back by itself on the next call once the app passes a status |
+| `signed_out` | levels | the app says the play was made signed out |
+| `no_table` | levels | the play's map table was not passed to levels |
+
+## The key, without scoring
+- `map_key(osu_bytes, mods, mod_settings='')` gives the cache key of a map under mods (text or lazer's list) in a few thousandths of a second.
+- `replay_key(osr_bytes, osu_bytes)` gives the same key for the map a replay was played on, from the replay's own mods, without judging it; `None` when the replay cannot be read.
+- `score_play(..., keep_map_entry=True)` hands back, as `map_entry`, the entry it had to make when none was passed.
+
+## score_map: the map entry
+| field | meaning |
+|---|---|
+| `key` | [sha256 of the .osu bytes, key mods in the order EZ HD HR DT HT FL DA, their settings]. NC is DT, DC is HT. Only settings the model reads are kept (DT / HT `speed_change`; DA `approach_rate`, `circle_size`, `overall_difficulty`), numbers written one way, defaults left out |
+| `scored` | true when the entry holds numbers; false comes with `reasons` |
+| `map.rate` | speed of the map under the mods (1.5 for DT) |
+| `map.od_eff`, `ar_eff`, `cs_eff` | OD, AR, CS as played (mods and rate applied) |
+| `map.radius_px` | circle radius in osu! pixels |
+| `map.notes`, `map.sliders` | objects in the file (spinners included); sliders |
+| `levels_grid` | the 71 levels the tables are given at |
+| `expected.<board>` | 71 numbers: the marks a player of each grid level is expected to lose on this board. This is the table `levels` needs |
+| `map_level.<board>` | points, never below 0. The value of a play that loses nothing: the level at which a full combo with perfect timing is a coin flip. 0 = the board has next to nothing on this map |
+| `map_level_low_confidence.<board>` | true when the map's level is above the highest value any player of the fit has played on that board (`boards.json`, `operating_range_top`: about 1,000 to 1,200 points). The number is still the level the model expects; nothing has tested it. Show it with a "low confidence" mark |
+| `claimed.<board>`, `counts.<board>` | how much of the map the board claims, and whether a full play of this map would count on the board (the same rule as for a play). Use `counts` to decide whether a board has anything to say about the map |
+| `notes_detail` | `scoring` or `all` |
+
+Boards (ids): `general`, `aim`, `aim_control`, `speed`, `streams`, `spaced_streams`, `finger_control`, `reading`, `slider_tech`.
+
+### Per note, `notes='scoring'` (36 fields; circles and sliders only)
+| field | unit | meaning |
+|---|---|---|
+| `note_idx` | | index of the object in the .osu file's object list, spinners counted |
+| `obj_type` | | 0 circle, 1 slider |
+| `t_real_ms` | real ms | the note's time |
+| `od_eff` | | OD as played (same for every note) |
+| `st_member` | 0 / 1 | the note is part of a stream |
+| `split_share` | 0..1 | how much of the note's tapping goes to Streams rather than Speed |
+| `hard_aim`, `hard_ssaim`, `hard_tap`, `hard_stream`, `hard_read` | level | how hard the note is for each kind of miss (aim, spaced-stream aim, tapping, stream, reading): the level at which that miss is a coin flip, read clean |
+| `timing_reading` | level | the same for the note's timing |
+| `knee_u`, `knee_r10`, `knee_tapped`, `knee_cf`, `knee_cd` | internal | the pieces of the speed knee for the note (`knee_r10` = its tap rate in BPM / 10) |
+| `speed_bpm_held` | BPM | the fastest rate the note holds over a run of 3 notes |
+| `speed_claim_factor` | | what Speed's claim on the note is multiplied by (the wall curve) |
+| `claim_miss_<board>`, `claim_timing_<board>` | 0..1 | the share of the note's miss / timing evidence each of the seven skill boards claims |
+| `tail_reading`, `tick_reading` | internal | sliders only: the slider rulers' readings for a dropped tail and a missed tick |
+| `ticks_and_repeats` | count | sliders only |
+
+### Per note, `notes='all'` (172 fields)
+The 36 above, plus the 54 measured fields of the map (times, the move in and out, tap gaps and rates, spacing, slider shape and checkpoints, what is on screen, overlaps, visible time, rhythm) and the 78 skill fields (score, run and memory numbers, pieces `p_*`, and each note's rank inside its map for every skill). Their definitions are in `notes\skill-model.md` and in `mapnotes.py` / `skills.py`; they are not repeated here. Spinners are not in the per-note lists in either form.
+
+## score_play
+### `header`
+| field | unit | meaning |
+|---|---|---|
+| `replay_sha256`, `map_sha256` | | hashes of the two files' bytes |
+| `judged` | | false = the play could not be judged; `reasons` has one code and `error` the text |
+| `reasons` | | list of reason codes; empty = nothing in the two files stands against the play |
+| `mode` | | 0 |
+| `client` | | `lazer` or `stable` |
+| `game_version` | | as stored in the replay |
+| `player_name` | | as stored in the replay |
+| `played_at_unix` | seconds, UTC | when the play was made |
+| `map_md5`, `map_md5_matches` | | the map hash stored in the replay, and whether the .osu file passed in has it |
+| `mods_played`, `mod_settings_played` | | every mod of the replay, with settings, as text |
+| `key_mods`, `key_settings` | | the part that goes into the map key |
+| `unmodelled_mods` | | mods and settings the model does not read (the cause of `fun_mod`) |
+| `failed` | | the replay is marked failed |
+| `counts_300`, `counts_100`, `counts_50`, `counts_miss` | | as stored in the replay (lazer's own count; spinners included) |
+| `notes`, `notes_reached` | | circles and sliders of the map; how many the play got to |
+| `judged_300`, `judged_100`, `judged_50`, `judged_miss` | | as judged here, circles and slider heads, by lazer's rules. Equal to the replay's own miss count on about 80 to 90% of plays, within 1 on over 92% |
+| `slider_breaks`, `tails_dropped`, `ticks_missed` | count | sliders where tracking broke; slider ends dropped; ticks and repeats missed |
+| `wrong_note_misses` | count | misses where the press landed on another visible note (a misread) |
+| `extra_presses` | count | presses that hit nothing, near a note (doubles and strays) |
+| `unstable_rate` | | 10 x the spread of the hit errors in real ms (null under 10 hits) |
+| `offset_ms` | real ms | mean hit error; minus = early |
+| `share_early` | 0..1 | share of hits that were early |
+| `press_dist_mean_radii` | radii | mean distance of the hits from the note's centre |
+| `rate` | | speed of the play (1.5 for DT) |
+
+### `boards.<board>`
+Empty when the play is incomplete or could not be judged. A board is missing when the map has nothing for it.
+
+| field | unit | meaning |
+|---|---|---|
+| `marks_lost` | marks | what the play lost on the board |
+| `claimed` | | how much of the map the board claims (General: the notes) |
+| `misses` | | misses counted for the 1% rule (Slider tech: dropped tails and ticks) |
+| `value_before_rule` | points | the play's value before the 1% rule; never below 0 |
+| `value` | points | the play's value: 1% off per miss past three. Never below 0 |
+| `counts` | | the board has enough of the map to count the play (20 claimed notes; Slider tech 10 slider marks) |
+| `bpm_of_claims` | BPM | Speed only: the rate its claims sit at |
+| `slider_marks` | marks | General only: slider marks in the map |
+
+### `notes` (28 fields, one entry per circle and slider)
+| field | unit | meaning |
+|---|---|---|
+| `note_idx` | | as in the map entry |
+| `reached` | 0 / 1 | the play got to the note |
+| `judgement` | | 300, 100, 50 or 0 (miss); null when not reached |
+| `hit_err_ms` | real ms | timing of the hit; minus = early |
+| `off_dist` | radii | how far from the centre the hit landed |
+| `off_along`, `off_side` | radii | the same split along and across the move from the previous note |
+| `key` | | 1 or 2 = which key; 3 = both at the same instant |
+| `miss_type` | letter | how the note was missed. Aim: `n` near, `f` far (capital = overshot). `t` pressed just outside the 50 window. `d` cursor on the note, no press. `s` cursor not there, no press. `u` unclear. In a stream: `m` no press, `w` off to the side, `o` ahead, `b` behind |
+| `wrong_note` | 0 / 1 | misses only: the press landed on another visible note |
+| `press_err_ms`, `press_dist` | real ms, radii | misses only: the nearest unused press, its timing and distance; null = no press |
+| `extra_presses`, `extra_double`, `extra_stray` | count | extra presses given to this note; doubles (right after a hit) and strays |
+| `slider_break`, `sb_cause` | | sliders: tracking broke; `k` key let go, `a` cursor left |
+| `ticks`, `ticks_missed`, `tail_dropped` | | sliders: ticks and repeats, how many were missed, the end dropped |
+| `cur_min`, `cur_min_dt`, `cur_at` | radii, real ms, radii | misses only: the closest the cursor came inside the 50 window, when, and where it was at the note's own time |
+| `kind_aim`, `kind_ssaim`, `kind_tap`, `kind_stream`, `kind_read` | 0..1 | misses only: the shares of the five miss kinds the miss is sorted into (they add up to 1) |
+
+## estimate (for the trainer: a map not played yet, under any mods)
+`estimate(map_entry, player_levels, release)`; `player_levels` = `{board id: display level in points}`. Score the map under the mods wanted first (`score_map` needs no play). Per board:
+
+| field | unit | meaning |
+|---|---|---|
+| `counts` | | a full play would count on the board |
+| `map_level`, `low_confidence` | points | as in the map entry |
+| `player_level` | points | as passed in |
+| `expected_marks_lost` | marks | what a player of that level is expected to lose on this map |
+| `value_as_expected` | points | the value of a play that loses exactly that. A little under the player's level, further under the less the board has on the map |
+| `value_half_the_marks` | points | a good run: half the expected marks lost |
+| `value_clean` | points | nothing lost: the map's level |
+
+These are estimates from the map alone. A play's real value comes from `score_play` once it is played.
+
+## levels
+| field | unit | meaning |
+|---|---|---|
+| `as_of` | seconds | the time passed in, or null |
+| `boards.<board>.level` | points | the display level now; null with no counted play |
+| `boards.<board>.plays_counted` | | plays that moved the level |
+| `boards.<board>.enough` | | 20 or more plays counted |
+| `boards.<board>.sureness` | | larger = the level moves less per play |
+| `boards.<board>.series` | | one record per counted play in play order: `replay_sha256`, `played_at_unix`, `level` after it |
+| `reasons` | | per replay hash, the reasons it was left out (the play's own and those from the facts passed in) |

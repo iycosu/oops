@@ -1,0 +1,859 @@
+{
+ "_about": "Every adjustable setting of the per-note skill scores (analyzer/note-skills.py), in one place so they can be fitted later on all plays. value = what is used now; range = what a fit may try; status = guess (set by hand, not fitted yet) / fixed (a unit or a game rule, never fitted) / fitted. Nothing in the existing system reads this file. Explained in notes/skill-model.md.",
+ "version": "s21",
+ "skills": {
+  "aim": {
+   "SPEED_POW": {
+    "value": 1.0,
+    "range": [
+     0.5,
+     2.0
+    ],
+    "status": "guess",
+    "what": "how strongly move speed (radii per second) counts: effort grows as speed^SPEED_POW"
+   },
+   "DIST_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "extra weight for distance on its own (big moves harder even at the same speed); 0 = speed only"
+   },
+   "ANGLE_W": {
+    "value": 0.05,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "extra cost by turn angle at the previous note; near 0 since 2026-11-17: across 1,206 maps (1.69M attempts), with map and speed held equal, wide angles and reversals were about average. Kept with a fit range so the full fit can bring it back"
+   },
+   "ANGLE_POW": {
+    "value": 2.0,
+    "range": [
+     1.0,
+     4.0
+    ],
+    "status": "guess",
+    "what": "how the angle bonus grows from 0 to 180 degrees (2 = mostly near-reversals) (barely matters while ANGLE_W is near 0)"
+   },
+   "ACC_W": {
+    "value": 0.25,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "extra cost of a sudden speed-up after the previous move (per doubling of speed, up to ACC_CAP doublings)"
+   },
+   "ACC_CAP": {
+    "value": 1.0,
+    "range": [
+     0.5,
+     3.0
+    ],
+    "status": "guess",
+    "what": "largest speed-up (in doublings) that still adds cost"
+   },
+   "RUN_HALF_S": {
+    "value": 1.0,
+    "range": [
+     0.3,
+     5.0
+    ],
+    "status": "guess",
+    "what": "memory block: extra fade during a rest longer than a normal move (seconds to halve)"
+   },
+   "RUN_W": {
+    "value": 8.0,
+    "range": [
+     0.0,
+     16.0
+    ],
+    "status": "guess",
+    "what": "s21: only used for aim_score (picking the aim board's own notes, reports). The fit takes effort, short memory and run as three separate inputs. how much the jump run raises the score (s11: 8; both players fit clearly better than the old 0.5: steady runs of big jumps cost more than the old score said)"
+   },
+   "V_REF": {
+    "value": 40.0,
+    "range": null,
+    "status": "fixed",
+    "what": "reference speed (radii per second) the run is measured against; a unit, not fitted (RUN_W carries the strength)"
+   },
+   "MIN_MOVE_S": {
+    "value": 0.025,
+    "range": null,
+    "status": "fixed",
+    "what": "shortest move time counted (same 25 ms floor as lazer and replay-ur.py)"
+   },
+   "SLIDER_LENIENCY": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "share of slider leniency used: 1 = move measured from the latest point you can leave a slider with full score (tail judged early, inside the follow circle); 0 = from the slider's end"
+   },
+   "RUN_KEEP": {
+    "value": 0.9,
+    "range": [
+     0.5,
+     0.97
+    ],
+    "status": "guess",
+    "what": "memory block: share of the jump run kept per move (0.9: mostly the last ~10 moves; 10 moves = 65% full, 20 = 88%)"
+   },
+   "EXIT_TURN_W": {
+    "value": 0.4,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "s19: how much turning back at the note lowers the exit (1 = a full reversal cancels it). iyc and Toby both: reversing is easier than carrying on at an angle"
+   },
+   "EXIT_GAP_MS": {
+    "value": 210.0,
+    "range": [
+     150.0,
+     300.0
+    ],
+    "status": "guess",
+    "what": "s19: centre of the soft gate on the time to the next note (real ms). The exit effect was gone at 200-250 ms for both players"
+   },
+   "EXIT_SOFT_MS": {
+    "value": 15.0,
+    "range": [
+     5.0,
+     40.0
+    ],
+    "status": "guess",
+    "what": "s19: how gradual the gate is (ms); no hard line"
+   },
+   "SHORT_KEEP": {
+    "value": 0.3,
+    "range": [
+     0.1,
+     0.6
+    ],
+    "status": "guess",
+    "what": "s21: short memory of effort, share kept per move (about the last 1-2 moves); aim-strain.md"
+   },
+   "SHORT_HALF_S": {
+    "value": 1.0,
+    "range": [
+     0.3,
+     5.0
+    ],
+    "status": "guess",
+    "what": "s21: extra fade of the short memory during a rest (seconds to halve)"
+   }
+  },
+  "aim_control": {
+   "SPEED_SOFT": {
+    "value": 5.0,
+    "range": null,
+    "status": "fixed",
+    "what": "radii per second added to both speeds before comparing, so tiny moves don't make huge 'changes'"
+   },
+   "RUN_HALF_S": {
+    "value": 0.5,
+    "range": [
+     0.3,
+     5.0
+    ],
+    "status": "guess",
+    "what": "memory block: extra fade during a rest longer than a normal move (seconds to halve)"
+   },
+   "MIN_MOVE_S": {
+    "value": 0.025,
+    "range": null,
+    "status": "fixed",
+    "what": "shortest move time counted"
+   },
+   "SLIDER_LENIENCY": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "same as jumps: moves out of sliders measured from where you can leave them with full score"
+   },
+   "SPEED_CHG_CAP": {
+    "value": 2.0,
+    "range": [
+     1.0,
+     4.0
+    ],
+    "status": "guess",
+    "what": "largest speed change (in doublings) that still counts: coming out of a rest into a fast move is not more control the longer the rest"
+   },
+   "SIZE_REF": {
+    "value": 2.0,
+    "range": [
+     1.0,
+     8.0
+    ],
+    "status": "guess",
+    "what": "move size (radii) at which the aim control effect is halved; smooth fade, not a cut-off (both players: about 2)"
+   },
+   "SIZE_POW": {
+    "value": 4.0,
+    "range": [
+     1.0,
+     8.0
+    ],
+    "status": "guess",
+    "what": "how quickly the effect fades past SIZE_REF (both players: about 4, nearly gone by 4 radii)"
+   },
+   "SLIDER_PREV_SPEED": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "for a move out of a slider, how much the previous speed is the slider ball speed (1) rather than the move into the slider head (0)"
+   },
+   "RUN_KEEP": {
+    "value": 0.75,
+    "range": [
+     0.4,
+     0.95
+    ],
+    "status": "guess",
+    "what": "memory block: share of the speed-change run kept per move (0.75: mostly the last ~4 moves; 4 moves = 68% full)"
+   }
+  },
+  "speed": {
+   "SPEED_POW": {
+    "value": 2.0,
+    "range": [
+     1.0,
+     6.0
+    ],
+    "status": "guess",
+    "what": "how steeply faster tap rates get harder: score grows as (rate / R_REF)^SPEED_POW"
+   },
+   "R_REF": {
+    "value": 12.0,
+    "range": null,
+    "status": "fixed",
+    "what": "unit: tap rate with score 1, presses per second (12/s = 180 BPM 1/4). With rate only it just sets the scale"
+   },
+   "MIN_GAP_MS": {
+    "value": 25.0,
+    "range": null,
+    "status": "fixed",
+    "what": "shortest gap counted (40 presses per second); guards against simultaneous notes"
+   }
+  },
+  "streams": {
+   "CHAIN_MS": {
+    "value": 150.0,
+    "range": [
+     90.0,
+     250.0
+    ],
+    "status": "guess",
+    "what": "gap length (real ms) at which a gap half-counts as continuing a chain; soft, not a cut-off (150 ms = 1/4 at 100 BPM)"
+   },
+   "CHAIN_POW": {
+    "value": 8.0,
+    "range": [
+     2.0,
+     12.0
+    ],
+    "status": "guess",
+    "what": "how sharply the chain gate falls off past CHAIN_MS"
+   },
+   "EVEN_K": {
+    "value": 0.0,
+    "range": [
+     0.5,
+     6.0
+    ],
+    "status": "guess",
+    "what": "how much an uneven gap breaks the chain. 0 since s13: with tap rate held equal, chains that keep going through rhythm changes explain both players' 100s/50s and misses best (rhythm is finger control's part)"
+   },
+   "LEN_W": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     10.0
+    ],
+    "status": "guess",
+    "what": "how much chain length raises the stream score: x log2(1 + capped chain). s19 (2026-11-18): 3 -> 1 with the soft cap; the old uncapped weight 3 overrated long streams for misses (iyc, Toby, Grog)"
+   },
+   "ANGLE_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     1.5
+    ],
+    "status": "guess",
+    "what": "how much a bend in the path at the previous note adds (share of 180 degrees). Set to 0 on 2026-11-17: with tap rate and spacing held equal, bends in the path did not raise your misses (all plays); fit range left open"
+   },
+   "FLIP_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     1.5
+    ],
+    "status": "guess",
+    "what": "how much a zigzag (turning the other way than last time) adds. Set to 0 on 2026-11-17: with tap rate and spacing held equal, zigzags did not raise your misses (all plays); fit range left open"
+   },
+   "ENTRY_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "extra cost at the start of a chain, fading as the chain goes on. Set to 0 on 2026-11-17: with tap rate and spacing held equal, the start of a chain did not raise your misses (all plays); fit range left open"
+   },
+   "ENTRY_HALF": {
+    "value": 2.0,
+    "range": [
+     0.5,
+     8.0
+    ],
+    "status": "guess",
+    "what": "chain notes for the start-of-chain cost to halve"
+   },
+   "EXIT_W": {
+    "value": 0.3,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "extra cost on the last note of a chain (getting out cleanly)"
+   },
+   "LEN_CAP": {
+    "value": 8.0,
+    "range": [
+     4.0,
+     16.0
+    ],
+    "status": "guess",
+    "what": "s19: soft cap on the chain count in the stream score: capped = chain x LEN_CAP / (chain + LEN_CAP), no hard line. Burst length mattered up to about 8 notes for all three players (2026-11-18)"
+   }
+  },
+  "spaced_streams": {
+   "SS_POW": {
+    "value": 1.0,
+    "range": [
+     0.5,
+     4.0
+    ],
+    "status": "guess",
+    "what": "how steeply bigger spacing counts (after the s11 jump fix: 1 for short bursts on iyc, 1-2 overall on both players)"
+   },
+   "EXIT_GAP_MS": {
+    "value": 210.0,
+    "range": [
+     150.0,
+     300.0
+    ],
+    "status": "guess",
+    "what": "s19: centre of the soft gate on the time to the next note (real ms), same start as jumps' exit (each skill keeps its own setting)"
+   },
+   "EXIT_SOFT_MS": {
+    "value": 15.0,
+    "range": [
+     5.0,
+     40.0
+    ],
+    "status": "guess",
+    "what": "s19: how gradual the gate is (ms)"
+   },
+   "EXIT_RATE_POW": {
+    "value": 3.0,
+    "range": [
+     1.0,
+     6.0
+    ],
+    "status": "guess",
+    "what": "s19: how fast the exit grows with tap rate. The next-note effect on stream misses rose roughly with BPM^3 for iyc, more steeply for Toby (2026-11-18)"
+   },
+   "R_REF": {
+    "value": 12.0,
+    "range": null,
+    "status": "fixed",
+    "what": "s19: reference tap rate for the exit (12 taps/s = 180 BPM 1/4 notes); a unit, not fitted"
+   },
+   "MIN_GAP_MS": {
+    "value": 25.0,
+    "range": null,
+    "status": "fixed",
+    "what": "shortest gap counted (same 25 ms floor as speed and lazer)"
+   },
+   "SLIDER_LENIENCY": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "guess",
+    "what": "same as jumps and aim control (s20, 2026-11-18): spaced moves out of sliders measured from where you can leave them with full score, so there is one definition of a move"
+   },
+   "SS_RATE_POW": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "s21: how strongly tapping pace into the note counts in the spaced-stream score (0 = spacing only, as s20). The score now measures spacing while streaming at pace, shared with aim by the split"
+   }
+  },
+  "finger_control": {
+   "MIX_W": {
+    "value": 0.5,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "last 8 notes mix straight and triplet divisions (poly_mix): harder for iyc, not for Toby"
+   },
+   "TRIP_W": {
+    "value": 0.5,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "triplet-type gap (1/3, 1/6, 1/12): harder for iyc, not for Toby"
+   },
+   "CHG_W": {
+    "value": 0.25,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "rhythm change into the note, doublings (capped 2): no measurable cost for either player once tap rate and burst position are equal; kept small, fit range open"
+   },
+   "KEEP": {
+    "value": 0.75,
+    "range": [
+     0.4,
+     0.95
+    ],
+    "status": "guess",
+    "what": "memory block keep per note (sustained irregular placement)"
+   },
+   "REST_HALF_S": {
+    "value": 0.5,
+    "range": [
+     0.2,
+     5.0
+    ],
+    "status": "guess",
+    "what": "memory block extra fade during rests"
+   },
+   "SYNC_W": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "off-beat note the rhythm changes onto (syncopation): harder for both iyc (+234) and Toby (+87)"
+   },
+   "OFF_STEADY_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "off-beat note inside a steady rhythm (e.g. the in-between notes of a 1/4 stream): harder for iyc only (+687, Toby +1), so likely technique; 0 in the score, player-side in the fit"
+   }
+  },
+  "slider_tech": {
+   "SLACK_R": {
+    "value": 2.4,
+    "range": [
+     1.4,
+     4.8
+    ],
+    "status": "guess",
+    "what": "radii between consecutive checkpoints that need no movement: the follow circle (2.4) and re-acquiring the ball (within 1 radius) absorb it. 1.4-3.4 fit iyc about equally; 2.4 best"
+   },
+   "MIN_SEG_S": {
+    "value": 0.025,
+    "range": null,
+    "status": "fixed",
+    "what": "shortest time between checkpoints counted"
+   }
+  },
+  "reading": {
+   "CLUTTER_POW": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "clutter when the note appears (s16): clearly beats clutter at the hit for both players (slopes iyc 1.33 vs 0.14, Toby 0.83 vs 0.22)"
+   },
+   "SURP_W": {
+    "value": 0.5,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "surprise: how far the move breaks from carrying on the previous move (alone: more skipped/far misses for both players)"
+   },
+   "SURP_CROWD_W": {
+    "value": 0.5,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "how much more surprise counts when the screen was crowded as the note appeared"
+   },
+   "VIS_POW": {
+    "value": 0.25,
+    "range": [
+     -1.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "visible time (AR after mods) across maps, on top of lead time; constant within a map, so only the fit across maps or DA plays can check it"
+   },
+   "VIS_REF_MS": {
+    "value": 600.0,
+    "range": null,
+    "status": "fixed",
+    "what": "unit for visible time (600 ms is about AR 9.3)"
+   },
+   "OV_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "overlap with the previous/next note: came out easier for both players (overlaps are mostly in streams and tight patterns); expectation-driven misreads need more than overlap; 0 for now"
+   },
+   "SV_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "slider speed change vs the previous slider (moved here from slider tech): no effect for either player; 0 for now"
+   },
+   "CLUTTER_HIT_POW": {
+    "value": 0.15,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "clutter at the hit, on top of clutter at appearance (small for both; more for Toby's wrong-note misses)"
+   },
+   "SURP2_W": {
+    "value": 0.25,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "surprise against the move two back (pattern repetition): harder for iyc (+177), not Toby"
+   },
+   "LEAD_W": {
+    "value": 0.3,
+    "range": [
+     -1.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "lead time: how long the note has been visible when the previous note is hit (s). Longer = harder for both (iyc +2,105, Toby +241): the approach-rate effect, note by note"
+   },
+   "DISTR_W": {
+    "value": 0.5,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "distractor: another visible note sits nearer to where the pattern would put the next note than the real next note (harder for both: +170 / +71)"
+   },
+   "ORDER_W": {
+    "value": 0.5,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "order ambiguity: the note after next looks closer than the next (harder for both: +49 / +55)"
+   },
+   "RSURP_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "rhythm surprise (gap vs the last few gaps): came out easier for both players (burst-edge confound, as in finger control); 0 for now"
+   },
+   "EXIT_GAP_MS": {
+    "value": 210.0,
+    "range": [
+     150.0,
+     300.0
+    ],
+    "status": "guess",
+    "what": "s19: centre of the soft gate on the time to the next note (real ms) for reading's exit (same start as jumps' and spaced streams', each skill keeps its own)"
+   },
+   "EXIT_SOFT_MS": {
+    "value": 15.0,
+    "range": [
+     5.0,
+     40.0
+    ],
+    "status": "guess",
+    "what": "s19: how gradual the gate is (ms)"
+   }
+  },
+  "hd": {
+   "QUEUE_W": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "invisible notes queued when you start moving towards this note (harder for both players within HD plays)"
+   },
+   "GONE_W": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "this note had faded out before you started moving towards it (harder for both players within HD plays)"
+   }
+  },
+  "flashlight": {
+   "FL_SIZE": {
+    "value": 125.0,
+    "range": null,
+    "status": "fixed",
+    "what": "lazer OsuModFlashlight default size (read from your lazer's code); x0.8125 from 100 combo, x0.625 from 200 combo"
+   },
+   "FL_SIZE_UNIT": {
+    "value": 1.0,
+    "range": [
+     0.5,
+     2.0
+    ],
+    "status": "guess",
+    "what": "osu! pixels of light radius per unit of lazer size; assumed 1 (radius in osu! pixels) until checked on a real FL replay"
+   },
+   "FL_FOLLOW_MS": {
+    "value": 120.0,
+    "range": null,
+    "status": "fixed",
+    "what": "the light trails the cursor by this much (lazer default_follow_delay)"
+   },
+   "OUT_W": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "how far the note is beyond the light when you start moving towards it"
+   },
+   "LIT_W": {
+    "value": 1.0,
+    "range": [
+     0.0,
+     3.0
+    ],
+    "status": "guess",
+    "what": "how short a time the note is lit before you hit it"
+   },
+   "LIT_REF_MS": {
+    "value": 400.0,
+    "range": null,
+    "status": "fixed",
+    "what": "lit time below which it starts to count"
+   }
+  },
+  "consistency": {
+   "_what": {
+    "value": null,
+    "range": null,
+    "status": "fixed",
+    "what": "s19 placeholder skill (iyc, 2026-11-18): staying consistent through a map. Its only number for now is time into the map (con_time_s, seconds since the first note). No settings yet"
+   }
+  },
+  "split": {
+   "ANGLE_DEG": {
+    "value": 90.0,
+    "range": [
+     45.0,
+     135.0
+    ],
+    "status": "hand-set",
+    "what": "s21 aim / spaced-streams split: turn angle at which a move is half stream-like (smaller turns flow). To tune by hand after labelling maps (iyc, 2026-11-19)"
+   },
+   "ANGLE_SOFT": {
+    "value": 15.0,
+    "range": [
+     5.0,
+     40.0
+    ],
+    "status": "hand-set",
+    "what": "how gradual the turn-angle line is (degrees)"
+   },
+   "RUN_NOTES": {
+    "value": 3.0,
+    "range": [
+     1.0,
+     8.0
+    ],
+    "status": "hand-set",
+    "what": "tapping run (soft chain count, largest over this note and the next LOOK_AHEAD) at which a move is half stream-like"
+   },
+   "RUN_SOFT": {
+    "value": 0.75,
+    "range": [
+     0.25,
+     3.0
+    ],
+    "status": "hand-set",
+    "what": "how gradual the tapping-run line is (notes)"
+   },
+   "LOOK_AHEAD": {
+    "value": 4,
+    "range": [
+     0,
+     8
+    ],
+    "status": "hand-set",
+    "what": "how many notes ahead the tapping run is looked up, so the first notes of a stream count as stream-like"
+   }
+  }
+ },
+ "model": {
+  "_about": "Settings of the later fit that ties scores to your results (not built yet). Listed so the data is collected with them in mind.",
+  "ABILITY_PERIOD": {
+   "value": "week",
+   "status": "guess",
+   "what": "how often each skill's ability level is re-estimated"
+  },
+  "INTERACTIONS": {
+   "value": "pairs",
+   "status": "guess",
+   "what": "skill pairs whose overlap gets its own term (start with all pairs, test triples later)"
+  },
+  "COMBINE": {
+   "what": "how independent skill scores combine when predicting results (fit side, not part of any skill score). In logs these are sums plus overlap terms; each skill keeps its own ability.",
+   "AC_W": {
+    "value": 2.0,
+    "range": [
+     0.0,
+     6.0
+    ],
+    "status": "guess",
+    "what": "jumps x (1 + AC_W x ac_score): how much aim control raises jump difficulty (iyc and Toby: about 2)"
+   },
+   "SS_W": {
+    "value": 2.0,
+    "range": [
+     0.05,
+     8.0
+    ],
+    "status": "guess",
+    "what": "(jumps x speed x streams) x (1 + SS_W x ss_score): how much spaced streams adds (iyc and Toby: 1-4)"
+   },
+   "EXIT_GATE_W": {
+    "value": -0.3,
+    "range": [
+     -1.5,
+     1.5
+    ],
+    "status": "guess",
+    "what": "s19: weight of jumps' exit gate (the next note is due within ~210 ms) on the aim-miss link, added in log-odds, not multiplied. Beside the exit number it is small and negative for both players (2026-11-18: iyc -0.42, Toby -0.23)"
+   },
+   "EXIT_W": {
+    "value": 0.6,
+    "range": [
+     0.0,
+     1.5
+    ],
+    "status": "guess",
+    "what": "s19: weight of jumps' exit number (gate x log(1 + next move speed) x (1 - EXIT_TURN_W x turn)) on the aim-miss link, added in log-odds. 2026-11-18, beside jumps, all other skills and carry-over: iyc +0.67 (+1,893 log-likelihood with the gate), Toby +0.55 (+341)"
+   },
+   "SS_EXIT_W": {
+    "value": 0.4,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "guess",
+    "what": "s19: weight of log(1 + spaced streams' exit) on the stream-miss link, added in log-odds. 2026-11-18, beside all skills, jumps' exit and carry-over: iyc +0.40 (+36 log-likelihood), Toby +0.45 (+15). Small, same direction for both"
+   },
+   "RD_EXIT_W": {
+    "value": 0.45,
+    "range": [
+     0.0,
+     1.5
+    ],
+    "status": "guess",
+    "what": "s19: weight of log(1 + reading's exit) on the reading-miss link (skips and wrong-note misses), added in log-odds. 2026-11-18 on the stored rd_exit, beside all skills, jumps' exit and carry-over: iyc +0.62 (+66 log-likelihood), Toby +0.28 (+23)"
+   },
+   "CON_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     1.0
+    ],
+    "status": "fixed",
+    "what": "s19: weight of consistency (time into the map) in the fit. Held at 0 by iyc's decision (2026-11-18) until it's decided whether lateness in a map belongs in grading; 2026-11-18 it raised aim misses beyond every other score (iyc +483, Toby +187 log-likelihood)"
+   },
+   "ST_LEN_MISS_W": {
+    "value": -0.5,
+    "range": [
+     -1.5,
+     0.5
+    ],
+    "status": "guess",
+    "what": "s19: weight of streams' full chain length (st_length = log2(1 + chain)) on the stream-miss link, added in log-odds. 2026-11-18 beside the capped score: iyc -0.81, Toby -0.59, Grog -0.31 (deeper in a long stream, fewer misses than the capped score predicts)"
+   },
+   "ST_LEN_TIMING_W": {
+    "value": 0.1,
+    "range": [
+     0.0,
+     0.5
+    ],
+    "status": "guess",
+    "what": "s19: weight of st_length on timing error (log |error|) for stream notes. 2026-11-18: iyc +0.19, Toby +0.02, Grog +0.07 (timing spreads the longer a stream goes)"
+   },
+   "SS_LAND_W": {
+    "value": 0.0,
+    "range": [
+     0.0,
+     2.0
+    ],
+    "status": "placeholder (2026-11-18): built in, weight 0 until the next fit",
+    "what": "weight of the stream landing result in the spaced-streams play value: the landing offset along the stream (off_along, radii) on stream notes, from hits, censored by over-aimed ('o') and under-aimed ('b') stream misses (iyc: 'the arm sets the pace'). Its own mean and spread are fitted from all skill numbers; impact looked at after the next fit."
+   }
+  }
+ }
+}

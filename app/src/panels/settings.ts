@@ -179,7 +179,9 @@ export async function initSettings(panel: HTMLElement) {
     .then((v) => {
       const maths = v.numpy && v.numpy !== "broken" ? `maths library ${v.numpy} working` : "maths library NOT working (tell the developer)";
       const pp = v.pp_lazer_version ? ` pp follows osu!lazer ${v.pp_lazer_version}'s formula.` : "";
-      coreLine.textContent = `Scoring core: working (output format ${v.format_version}; ${maths}). It judges plays on this PC; nothing is sent anywhere.${pp}`;
+      const model = v.stamp_text ? ` Model: ${v.stamp_text}.` : ` The model can't run in this install: ${v.stamp_error ?? "no reason given"}.`;
+      const checked = v.reference_check?.passed ? " This build passed the model's reference check." : " This build has NOT been through the model's reference check; treat oO!ps numbers as unconfirmed.";
+      coreLine.textContent = `Scoring core: working (${maths}). It judges plays on this PC; nothing is sent anywhere.${model}${checked}${pp}`;
     })
     .catch((err) => {
       coreLine.textContent = `Scoring core: not working. ${err}`;

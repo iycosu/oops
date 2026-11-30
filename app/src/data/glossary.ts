@@ -25,10 +25,13 @@ export const TERMS: Term[] = [
   },
   {
     id: "oops-level",
-    name: "oO!ps level",
-    also: ["level", "skills"],
+    name: "oO!ps level and points",
+    also: ["level", "skills", "points", "board", "value"],
     text: [
-      "The app's own measure of how good you are at each skill (aim, speed, timing, reading and more), built from what happened on every single note of your plays. It is still being finished; the Skills tab will show it once it is ready.",
+      "The app's own measure of how good you are at each of nine skills (General, Aim, Aim control, Speed, Streams, Spaced streams, Finger control, Reading, Slider tech), built from what happened on every single note of your plays. It is given in points; about 144 points is one step of the model's scale.",
+      "Every play gets a value in points on each skill its map has enough of. A map has a level on each skill too: the value of a play that loses nothing on it. A play's value is never above its map's level.",
+      "Your level on a skill moves a little with every counted play, up when you do better than the model expects of you on that map and down when you do worse. It needs 20 counted plays before it is treated as settled.",
+      "Plays that don't count are still valued and kept: failed plays, plays that stop before the end, maps that aren't ranked, plays made while signed out, and plays with mods the model does not read.",
     ],
   },
   {
@@ -96,10 +99,11 @@ export const TERMS: Term[] = [
     ],
   },
   {
-    id: "notelock",
-    name: "Notelock",
+    id: "wrong-note",
+    name: "Wrong-note miss",
+    also: ["notelock", "misread"],
     text: [
-      "A press that the game ignored because an earlier note hadn't been hit or missed yet. It usually shows up as a miss on a note you did press.",
+      "A miss where you did press, but the press landed on another note that was on screen: usually reading the notes in the wrong order, or pressing a later note early.",
     ],
   },
   {

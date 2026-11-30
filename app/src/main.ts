@@ -1,4 +1,5 @@
 import { initGlossary, showTerm } from "./panels/glossary";
+import { initSkills } from "./panels/skills";
 import { getVersion } from "@tauri-apps/api/app";
 import { checkedInToday, loadCheckins, today } from "./data/checkins";
 import { initCheckin } from "./panels/checkin";
@@ -81,6 +82,8 @@ window.addEventListener("DOMContentLoaded", () => {
     showTab("inspector");
     inspect((e as CustomEvent<Play>).detail);
   });
+  const skills = document.querySelector<HTMLElement>("#skills");
+  if (skills) initSkills(skills);
   const glossary = document.querySelector<HTMLElement>("#glossary");
   if (glossary) initGlossary(glossary);
   // An underlined word on any screen opens its entry in the Glossary.
