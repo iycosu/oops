@@ -10,11 +10,12 @@ state between calls, no player.
 Every output carries the model (release['model']), the code's version (core_version) and a format version. Cache under (model, core_version, key): a change of either
 makes stored entries stale, and score_play refuses an entry of another model or code version.
 No call raises on a bad file: a map or play that cannot be scored comes back with scored / judged False and a reason. Reason codes: see FIELDS.md."""
+import bisect
 import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.9'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.12'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -59,13 +60,14 @@ def _score_map(osu_bytes, key, release, notes):
     REL, B = release['rulers'], release['boards']; A = mapnotes.map_notes(osu_bytes, key[1], key[2]); Q = skills.skill_scores(A, release['skills'])
     if not Q['notes']: return _stamp(release, key=key, map=A['map'], scored=False, reasons=['no_notes'])
     rd = rulers.read_map(A, Q, REL); sl = rulers.read_sliders(A, Q, REL); feats = {r['note_idx']: r for r in A['notes']}; sk = {r['note_idx']: r for r in Q['notes']}; T = expect.expected_marks(rd, sl, REL, B, [feats[i]['t_real_ms'] for i in rd['note_idx']]); lv = expect.map_levels(T, B)
-    slp = {i: j for j, i in enumerate(sl['note_idx'])}; SKB = B['skill_boards']; out = []
+    slp = {i: j for j, i in enumerate(sl['note_idx'])}; SKB = B['skill_boards']; out = []; btt, bbl = statsmod.beat_lengths(osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n')); rate_ = float((A.get('map') or {}).get('rate') or 1.0)
     for j, i in enumerate(rd['note_idx']):
         r = dict(feats[i]) if notes == 'all' else {k: feats[i].get(k) for k in SCORING_FIELDS if k in feats[i]}
-        r.update({k: sk[i].get(k) for k in (sk[i] if notes == 'all' else ('st_member', 'split_share', 'split_w'))}); r['note_idx'] = i
+        r.update({k: sk[i].get(k) for k in (sk[i] if notes == 'all' else ('st_member', 'split_share', 'split_w', 'rd_clutter_appear'))}); r['note_idx'] = i
         for k in REL['kinds']: r['hard_' + k] = _f(float(rd['eta'][k][j]) + B['anchors'][k])   # the level at which this kind of miss is a coin flip on the note, read clean
         r.update(timing_reading=_f(float(rd['snc'][j]) + B['anchors']['timing']), knee_u=_f(rd['u'][j]), knee_r10=_f(rd['r10'][j]), knee_tapped=bool(rd['tap'][j]), knee_cf=_f(rd['cf'][j]), knee_cd=_f(rd['cd'][j]), speed_bpm_held=_f(T['speed_bpm_held'][j]), speed_claim_factor=_f(T['speed_factor'][j]))
         for q, b in enumerate(SKB): r['claim_miss_' + _bid(B, b)] = _f(rd['claim_miss'][j, q]); r['claim_timing_' + _bid(B, b)] = _f(rd['claim_timing'][j, q])
+        gp = feats[i].get('gap_prev_ms'); r['gap_beats'] = _f((gp * rate_) / bbl[max(0, bisect.bisect_right(btt, feats[i]['t_real_ms'] * rate_) - 1)]) if (gp and bbl) else None   # the gap before the note in beats of the map's tempo (0.25 = a quarter note); for the skill stats' runs
         if i in slp: r.update(tail_reading=_f(sl['tail_eta'][slp[i]]), tick_reading=_f(sl['tick_eta'][slp[i]]), ticks_and_repeats=_f(sl['ticks'][slp[i]]))
         out.append(r)
     # would a full play of this map count on each board? (the same rule as for a play: 20 claimed notes; Slider tech 10 slider marks on 20 sliders)
@@ -98,7 +100,7 @@ def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True, keep_m
     rd, sl, sk, table = _arrays(map_entry, B, REL); V = playmod.play_values(J, sk, rd, sl, table, REL, B); complete = V['complete']
     if not complete and 'failed' not in h['reasons']: h['reasons'].append('incomplete')
     res['boards'] = {_bid(B, b): {k: _f(x) for k, x in v.items()} for b, v in V['boards'].items()} if complete else {}
-    if complete: res['stats'] = statsmod.play_stats(_records(map_entry['notes']), {x['note_idx']: x for x in J['notes']}, V['kind'], playmod.KIND_ORDER, h, map_entry.get('map') or {}, dict(statsmod.DEFAULTS, **(B.get('skill_stats') or {})))   # the skill pages' block: counts and sums only (1.0.7)
+    if complete and not h.get('failed') and not h.get('no_fail'): res['stats'] = statsmod.play_stats(_records(map_entry['notes']), {x['note_idx']: x for x in J['notes']}, V['kind'], playmod.KIND_ORDER, h, map_entry.get('map') or {}, dict(statsmod.DEFAULTS, **(B.get('skill_stats') or {})))   # the skill pages' block: counts and sums only (1.0.7); none for a failed play or a No Fail play (iyc 2026-11-30)
     if notes:
         by = {x['note_idx']: x for x in J['notes']}
         rows = []

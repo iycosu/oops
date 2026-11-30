@@ -137,13 +137,13 @@ def test_plays_carry_a_stats_block_and_groups_of_them_become_graph_numbers(tmp_p
     boards = groups["all"]["boards"]
     # the fields the skill pages draw
     assert 0 < boards["aim"]["offset_pct_of_radius"] < 100
-    assert boards["aim"]["by_difficulty"] and "expected_misses" in boards["aim"]["by_difficulty"][0]
+    assert "by_difficulty" not in boards["aim"]  # graph 3 was dropped at core 1.0.12
     assert {"top_speed", "press_speed", "press_share_of_top", "hardest_braking"} <= set(boards["aim_control"]["cursor"])
     assert boards["speed"]["by_bpm"] and boards["speed"]["peak_bpm_five_hits"] > 100
     assert {"up_to_20", "from_21_to_60", "from_61", "by_length", "comfort_bpm"} <= set(boards["streams"])
     assert {"miss_zone", "hit_landing", "hit_grid", "by_spacing", "comfort_spacing_radii"} <= set(boards["spaced_streams"])
     assert {"funky", "plain"} <= set(boards["finger_control"])
-    assert {"by_approach_rate", "by_notes_on_screen", "by_overlap", "hidden"} <= set(boards["reading"])
+    assert {"by_approach_rate", "by_clutter", "by_difficulty", "by_overlap", "hidden"} <= set(boards["reading"])
     assert "tails_dropped_share" in boards["slider_tech"] and "head_minus_circle_unstable_rate" in boards["slider_tech"]
 
 
