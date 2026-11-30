@@ -116,6 +116,64 @@ export async function loadLevels(player: Player): Promise<Levels> {
   return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
 }
 
+/** One map under one mod combination as the model sees it, with what is needed to read its numbers. */
+export interface MapModel {
+  entry: {
+    scored: boolean;
+    reasons?: string[];
+    error?: string;
+    key: [string, string, string] | null;
+    map_level?: Record<string, number>;
+    map_level_low_confidence?: Record<string, boolean>;
+    counts?: Record<string, boolean>;
+    /** one list per field, all equally long, one entry per circle and slider */
+    notes?: Record<string, (number | string | boolean | null)[]>;
+  };
+  /** points = per_level x (level - reference_level) */
+  points: { per_level: number; reference_level: number };
+  /** the kinds of miss the model tells apart, in its own order */
+  kinds: string[];
+  /** per board id, the kinds of miss it is about (the first is its main one) */
+  kinds_of_board: Record<string, string[]>;
+  board_list: { id: string; name: string }[];
+  stamp: { model: string; core_version: string } | null;
+}
+
+const mapModels = new Map<string, Promise<MapModel>>();
+
+/** The map of a play as the model sees it under the play's mods. Takes up to a few seconds the first time. */
+export function loadMapModel(replayHash: string): Promise<MapModel> {
+  let got = mapModels.get(replayHash);
+  if (!got) {
+    got = isTauri()
+      ? invoke<MapModel>("play_map_model", { replayHash })
+      : fetch("/demo-map-model.json").then((r) => {
+          if (!r.ok) throw new Error("Map analysis needs the desktop app.");
+          return r.json() as Promise<MapModel>;
+        });
+    got.catch(() => mapModels.delete(replayHash)); // a failure can be tried again
+    mapModels.set(replayHash, got);
+    if (mapModels.size > 12) mapModels.delete(mapModels.keys().next().value as string); // each is about a megabyte
+  }
+  return got;
+}
+
+/** A level of the model's own scale as points. */
+export function toPoints(level: number, m: MapModel): number {
+  return m.points.per_level * (level - m.points.reference_level);
+}
+
+/**
+ * The chance of one kind of miss on a note for a player at `points`, read
+ * clean (no carry-over from earlier mistakes): 1 / (1 + e^(v - hard)), where
+ * v is the player's level on the model's scale and `hard` the note's level
+ * for that kind of miss. This is the model session's own formula.
+ */
+export function missChance(points: number, hard: number, m: MapModel): number {
+  const v = points / m.points.per_level + m.points.reference_level;
+  return 1 / (1 + Math.exp(v - hard));
+}
+
 /** Why a play is left out of levels, in words. */
 export const LEFT_OUT_REASONS: Record<string, string> = {
   failed: "failed",

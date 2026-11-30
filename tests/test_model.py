@@ -115,3 +115,10 @@ def test_a_map_can_be_scored_on_its_own_with_every_field():
     assert code == 0 and entry["scored"] and entry["key"][1] == "HDDT" and "1.25" in entry["key"][2]
     assert entry["notes_detail"] == "all" and len(entry["notes"]) > 100
     assert len(entry["notes"]["hard_aim"]) == len(entry["notes"]["note_idx"])
+    # what the screens need for points and miss chances comes with it, from the release
+    assert out["points"]["per_level"] > 100 and out["points"]["reference_level"] < 0
+    assert out["kinds"] == ["aim", "ssaim", "tap", "stream", "read"]
+    assert out["kinds_of_board"]["aim"] == ["aim"] and len(out["board_list"]) == 9
+    # the same map from a replay's own mods
+    code, same = call("map", "--map", str(data / pick["map_file"]), "--replay", str(data / pick["replay_file"]), "--cache", "unused")
+    assert code == 0 and same["entry"]["scored"] and same["entry"]["key"][0] == entry["key"][0]

@@ -102,6 +102,20 @@ impl Core {
 
     /// Everything the Play inspector shows for one play: the judged notes,
     /// the map's objects and measurements, the cursor and every key press.
+    /// One map as the model sees it under a replay's mods, with every
+    /// per-note field: for Map analysis. Takes a quarter of a second to a few seconds.
+    pub fn map_of_play(&self, replay: &Path, map: &Path) -> Result<Value, String> {
+        self.run(&[
+            "map".into(),
+            "--map".into(),
+            map.into(),
+            "--replay".into(),
+            replay.into(),
+            "--cache".into(),
+            "unused".into(),
+        ])
+    }
+
     pub fn inspect(&self, replay: &Path, map: &Path) -> Result<Value, String> {
         self.run(&[
             "inspect".into(),
