@@ -12,6 +12,12 @@ def diff(a, b, path, out):
     elif isinstance(a, float) or isinstance(b, float):
         if a is None or b is None or isinstance(a, (str, bool)) or isinstance(b, (str, bool)) or abs(a - b) > 1e-5 * max(1.0, abs(a), abs(b)): out.append(path + ': %r against %r' % (a, b))
     elif a != b: out.append(path + ': %r against %r' % (a, b))
+def stats_of(plays, REL):
+    """skill_stats over the reference plays that carry a stats block: one group for all of them and one for each"""
+    bl = [(p['header']['replay_sha256'][:8], p['stats']) for p in plays if p.get('stats')]; return oops.skill_stats([dict(id='all', plays=[b for _, b in bl])] + [dict(id=h, plays=[b]) for h, b in bl] + [dict(id='none', plays=[])], REL)
+def trace_of(osr, osu, REL):
+    """cursor_trace of one reference play, thinned to every 50th frame (the whole trace is about 0.7 MB)"""
+    T = oops.cursor_trace(osr, osu, REL); return {k: (v[::50] if isinstance(v, list) else v) for k, v in T.items()}
 def run(release_dir, maps_dir):
     REL = oops.load_release(release_dir); R = os.path.join(release_dir, 'reference'); idx = json.load(open(os.path.join(R, 'reference.json'))); want = {p['map_md5'] for p in idx['plays']}; found = {}
     for d, _, fs in os.walk(maps_dir):
@@ -31,5 +37,9 @@ def run(release_dir, maps_dir):
         q = dict(P); q['notes'] = {}; plays.append(q); tables[tuple(P['map_key'])] = M['expected']
     if len(plays) == len(idx['plays']):
         out = []; diff(rj(oops.levels(plays, tables, REL)), json.load(open(os.path.join(R, idx['expected_levels']))), 'levels', out); print('levels: %s' % ('same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
+    if len(plays) == len(idx['plays']) and idx.get('expected_stats'):
+        out = []; diff(rj(stats_of(plays, REL)), json.load(open(os.path.join(R, idx['expected_stats']))), 'stats', out); print('skill stats: %s' % ('same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
+    if idx.get('expected_trace') and idx['plays'][0]['map_md5'] in found:
+        out = []; diff(rj(trace_of(open(os.path.join(R, idx['plays'][0]['replay']), 'rb').read(), open(found[idx['plays'][0]['map_md5']], 'rb').read(), REL)), json.load(open(os.path.join(R, idx['expected_trace']))), 'trace', out); print('cursor trace: %s' % ('same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
     print('REFERENCE CHECK ' + ('PASSED' if not bad else 'FAILED')); return not bad
 if __name__ == '__main__': sys.exit(0 if run(sys.argv[1], sys.argv[2]) else 1)

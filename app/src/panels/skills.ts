@@ -184,9 +184,6 @@ function graphsOf(board: string, name: string): Graph[] {
         overTime("offset", "Aim offset", `How far from the centre your presses land on hit notes, as a percentage of the circle's radius (100% is the edge). Lower is more centred. ${usual}`, [{ name: "offset", path: "aim.offset_pct_of_radius" }], (v) => `${v.toFixed(0)}%`),
         overTime("near", "Near misses", `Aim misses where the press landed just off the note, per 1,000 notes. ${usual}`, [{ name: "per 1,000 notes", path: "aim.near_misses_per_1000_notes" }], (v) => v.toFixed(1)),
         overTime("near-share", "Share of aim misses that were near misses", `Of your aim misses, how many were only just off the note. ${usual}`, [{ name: "share", path: "aim.near_miss_share_of_aim_misses" }], pct),
-        bySteps("difficulty", "Aim misses against expected, by note difficulty", `Notes grouped by how hard the model rates them for aim (in points, easier on the left). Compare the two shapes: the expected line is the model's clean reading and runs low, so being above it does not by itself mean you are worse than expected. ${pooled}`,
-          "aim.by_difficulty", (r) => String(Math.round(((n(r.low_points) ?? 0) + (n(r.high_points) ?? 0)) / 2)),
-          [{ name: "your aim misses", value: (r) => n(r.misses) }, { name: "expected at your level", value: (r) => n(r.expected_misses) }], (v) => v.toFixed(1)),
         overTime("along", "Along the jump", `On hits after a move of at least one radius: where the press landed along the move, as a percentage of its length. Above zero is past the note, below is short of it. ${usual}`, [{ name: "along", path: "aim.along_pct_of_jump" }], (v) => `${v.toFixed(1)}%`),
         overTime("on-circle", "Time on the circle before the hit", `On hits: how long the cursor had been on the circle when the key went down, in milliseconds. ${usual}`, [{ name: "ms", path: "aim.on_circle_ms" }], (v) => `${v.toFixed(0)} ms`),
       ];
@@ -291,7 +288,10 @@ function graphsOf(board: string, name: string): Graph[] {
       return [
         ...first,
         bySteps("ar", "Misses by approach rate", `Notes grouped by the approach rate as played. ${pooled}`, "reading.by_approach_rate", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct, 100),
-        bySteps("on-screen", "Misses by notes on screen", `Notes grouped by how many other notes were on screen when the note appeared. ${pooled}`, "reading.by_notes_on_screen", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
+        bySteps("clutter", "Misses by clutter", `Notes grouped by how many other notes were around when the note appeared (0 to 12). Reading misses are rare, so this is thin over short time ranges. ${pooled}`, "reading.by_clutter", (r) => String(r.key ?? ""),
+          [{ name: "miss rate", value: (r) => n(r.miss_rate) }, { name: "reading miss rate", value: (r) => n(r.reading_miss_rate) }], pct),
+        bySteps("difficulty", "Misses by reading difficulty", `Notes grouped by how hard the model rates them to read (in points, easier on the left). Thin over short time ranges, like the graph before. ${pooled}`, "reading.by_difficulty", (r) => String(Math.round(((n(r.low_points) ?? 0) + (n(r.high_points) ?? 0)) / 2)),
+          [{ name: "miss rate", value: (r) => n(r.miss_rate) }, { name: "reading miss rate", value: (r) => n(r.reading_miss_rate) }], pct),
         bySteps("overlap", "Misses by overlap", `Clear notes, notes more than a fifth covered by the note before, and stacked notes. ${pooled}`, "reading.by_overlap", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
         overTime("wrong-note", "Wrong-note misses", `Misses where the press landed on another note that was on screen, per 1,000 notes. ${usual}`, [{ name: "per 1,000 notes", path: "reading.wrong_note_misses_per_1000_notes" }], (v) => v.toFixed(1)),
         bySteps("hidden", "Misses without and with Hidden", pooled, "reading.hidden", (r) => (String(r.key) === "1" ? "with Hidden" : "without"), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
@@ -432,13 +432,13 @@ function paint() {
         ? "Your level on every skill over the time range, in "
         : "Graphs about this skill over the time range. Levels are in ",
       termLink("oops-level", "oO!ps points"),
-      page === "general" ? ". Click a skill's graph, or its name on the left, for that skill's own page." : ". Graphs with dates show one point per session; the others use every play in the range added together. Every complete play counts here, whether or not it moves your levels.",
+      page === "general" ? ". Click a skill's graph, or its name on the left, for that skill's own page." : ". Graphs with dates show one point per session; the others use every play in the range added together. Every complete play counts here, whether or not it moves your levels; failed plays and No Fail plays are left out.",
     ]),
   );
   if (page !== "general") {
     if (statsProblem) main.append(el("p", { class: "cs-warn" }, [`The skill's own graphs can't be shown: ${statsProblem}`]));
     else if (!stats) main.append(el("p", { class: "hint" }, ["Working the graphs out…"]));
-    else if (!ctx.all) main.append(el("p", { class: "hint" }, ["No complete plays in this time range yet (or they are still being judged on the Plays tab), so only the level graphs have anything to show."]));
+    else if (!ctx.all) main.append(el("p", { class: "hint" }, ["No complete plays in this time range yet, leaving out failed and No Fail plays (or they are still being judged on the Plays tab), so only the level graphs have anything to show."]));
   }
   const grid = el("div", { class: "sk-tiles" }, shown.map((x) => tile(x.g, ctx, x.open)));
   if (!shown.length) grid.append(el("p", { class: "empty" }, ["Every graph on this page is put away. Bring one back from the bar below."]));
@@ -473,36 +473,21 @@ function open(id: string) {
   root.scrollTop = 0;
 }
 
-/** The level a group is read at for the "expected" side of a graph: the player's level on a board at that time. */
-function levelAt(l: Levels, board: string, time: number): number | null {
-  let found: number | null = null;
-  for (const p of l.boards[board]?.series ?? []) {
-    if (p.played_at_unix > time) break;
-    found = p.level;
-  }
-  return found ?? l.boards[board]?.level ?? null;
-}
-
 /** Ask the core for the range's numbers: one group per session and one for the whole range. */
 async function refreshStats() {
   const player = currentPlayer();
   if (!player || !levels || page === "general") return;
-  const { from, to } = span();
+  const { from } = span();
   const inRange = allPlays().filter((p) => p.date >= from && p.stats);
   const want = `${player.user_id}:${range}:${inRange.length}:${inRange.reduce((a, p) => Math.max(a, p.date), 0)}`;
   if (want === statsFor && stats) return;
   const run = ++loading;
   const groups = [{ id: "all", plays: inRange.map((p) => p.replay_hash) }, ...sessions(inRange).map((s) => ({ id: String(s.start), plays: s.plays.map((p) => p.replay_hash) }))];
-  const at: Record<string, Record<string, number>> = {};
-  for (const g of groups) {
-    const aim = levelAt(levels, "aim", g.id === "all" ? to : Number(g.id));
-    if (aim !== null) at[g.id] = { aim };
-  }
   stats = null;
   statsProblem = "";
   paint();
   try {
-    const got = await loadSkillStats(player, groups, at);
+    const got = await loadSkillStats(player, groups, {});
     if (run !== loading) return;
     [stats, statsFor] = [got, want];
   } catch (err) {

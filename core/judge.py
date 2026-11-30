@@ -1115,7 +1115,7 @@ def judge_play(osr_bytes, osu_bytes, policy=None):
     md = _mods(r['extra'], r['mods']); mods = ''.join(md) or 'NM'; msets = ' '.join(a + '(' + ','.join('%s=%s' % (k, v) for k, v in st.items()) + ')' for a, st in md.items() if st)
     head.update(mode=0, client='lazer' if r['extra'] is not None else 'stable', game_version=r['version'], player_name=player, played_at_unix=ts, map_md5=md5, map_md5_matches=hashlib.md5(osu_bytes).hexdigest() == md5,
                 mods_played=mods, mod_settings_played=msets, key_mods=canon_mods(mods), key_settings=canon_settings(mods, msets), unmodelled_mods=sorted([a for a in md if MOD_ALIAS.get(a, a) not in MODELLED_MODS and a not in HARM and a not in AUTO] + ['%s(%s)' % (a, k) for a, ks in UNREAD.items() for k in ks if k in (md.get(a) or {})]),
-                failed=ex.get('rank') == 'F', counts_300=r['n300'], counts_100=r['n100'], counts_50=r['n50'], counts_miss=r['miss'])
+                failed=ex.get('rank') == 'F', no_fail='NF' in md, counts_300=r['n300'], counts_100=r['n100'], counts_50=r['n50'], counts_miss=r['miss'])
     if set(md) & AUTO: return fail('auto_mod')
     if not head['map_md5_matches']: return fail('wrong_map', 'the beatmap file is not the one the replay was played on (another version of the map, or another map)')
     try: P = prep(osu_text, md); rows, ref, probs = note_outcomes(osr_bytes, osu_text, r, md, P)

@@ -1,6 +1,6 @@
 # oO!ps core: every field the three calls return
 
-Model `fit v13`, core version `1.0.9`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
+Model `fit v13`, core version `1.0.12`, format version 1. Written 2026-11-29 from the code; where a field is internal to the model it says so.
 
 Units used below
 - **points**: the scale shown to players. points = 144.27 x (level - (-4.1414)). About 144 points per model level.
@@ -193,3 +193,12 @@ Per note of a play (`score_play` `notes`, now 35 fields):
 `oops.cursor_trace(osr_bytes, osu_bytes, release)`: the whole cursor track on demand (not stored): `traced`, `frames`, `radius_px`, `rate`, and lists of equal length `t_real_ms`, `x`, `y` (osu! pixels), `speed` (radii per second), `accel` (radii per second squared), `jerk` (radii per second cubed); null at the start. About 0.03 s and 0.7 MB as JSON for a three-minute play. `traced` false with `error` when the files cannot be read.
 
 The `stats` block is format 3. New in `skill_stats`: `aim.on_circle_ms`; `aim_control.cursor` (`top_speed`, `press_speed`, `press_share_of_top`, `hardest_braking`, `jerk_rms`); `spaced_streams.miss_zone` with `miss_zone_misses`; `spaced_streams.hit_landing` with `hit_landing_hits` and `hit_grid`. Gone: `spaced_streams.landing`, `landing_notes`.
+
+## Added in core 1.0.10 (2026-11-30)
+Per note of a map entry: `gap_beats` = the gap before the note in beats of the map's own tempo (0.25 = a quarter note; null for the first note). The `stats` block is format 4.
+
+## Core 1.0.11 (2026-11-30)
+No field added. `finger_control.funky` / `.plain`: a funky note is one whose `gap_beats` is not a whole number of quarter beats (more than 0.12 of a quarter beat off). The `stats` block is format 5.
+
+## Core 1.0.12 (2026-11-30)
+Header: `no_fail` (the play was made with No Fail). A failed play or a No Fail play has no `stats`. Map entry notes: `rd_clutter_appear`. `skill_stats`: `aim.by_difficulty` gone; `reading.by_notes_on_screen` replaced by `reading.by_clutter`; new `reading.by_difficulty`. The `stats` block is format 6. Reference folder: `stats.json`, `trace.json`.
