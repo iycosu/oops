@@ -242,11 +242,13 @@ def export_plays(data):
 
     rel = release()
     rule = getattr(oops, "export_wanted", None)
+    rule_version = None
     chosen, missing = [], 0
     for p in data.get("plays") or []:
         if rule is not None:
             got = rule(p.get("header") or {}, p.get("facts") or {}, rel)
             wanted, with_map = bool(got.get("wanted")), bool(got.get("map", True))
+            rule_version = got.get("rule_version", rule_version)
         else:
             wanted, with_map = p.get("left_out") is not None and not p["left_out"], True
         if not wanted:
@@ -266,8 +268,16 @@ def export_plays(data):
         n += 1
         name = f"oops-{data['player_id']}-{today}-{n}.zip"
     part = folder / (name + ".part")
-    manifest = {"player_id": data["player_id"], "made": today, "app_version": data.get("app_version"), "stamp": stamp(), "rule": out["rule"],
-                "plays": [{"replay": p["id"], "map": p.get("map_hash") if m else None, "facts": p.get("facts") or {}} for p, m in chosen]}
+    def line(p, with_map):
+        # what lets the fit find the map (by its md5) and check that its own run of the same core agrees with the sender's
+        h = p.get("header") or {}
+        return {"replay": p["id"], "map": p.get("map_hash") if with_map else None, "facts": p.get("facts") or {},
+                **{k: h.get(k) for k in ("map_md5", "key_mods", "key_settings", "played_at_unix", "judged_300", "judged_100", "judged_50", "judged_miss")},
+                "general_value": p.get("general_value")}
+
+    manifest = {"player_id": data["player_id"], "made": today, "app_version": data.get("app_version"), "stamp": stamp(), "rule": out["rule"], "rule_version": rule_version,
+                "made_by": "the oO!ps app, when the player pressed Make the file in Settings",
+                "plays": [line(p, m) for p, m in chosen]}
     maps = set()
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=1))
@@ -496,6 +506,10 @@ def run(argv):
 
         out = {"ok": True, "cli_version": CLI_VERSION, "format_version": judge.FORMAT_VERSION, "python": sys.version.split()[0], "numpy": numpy_check(),
                "pp_lazer_version": lazerpp.LAZER_VERSION}
+        try:
+            out["trainer"] = release()["boards"].get("trainer")  # the trainer's zone is the release's (boards.json)
+        except Exception:  # noqa: BLE001 - the stamp error below says why
+            out["trainer"] = None
         try:
             out.update(stamp=stamp(), stamp_text=stamp_text())
         except Exception as e:  # noqa: BLE001 - the app says the model can't run, and judging still works

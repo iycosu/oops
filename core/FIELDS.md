@@ -202,3 +202,19 @@ No field added. `finger_control.funky` / `.plain`: a funky note is one whose `ga
 
 ## Core 1.0.12 (2026-11-30)
 Header: `no_fail` (the play was made with No Fail). A failed play or a No Fail play has no `stats`. Map entry notes: `rd_clutter_appear`. `skill_stats`: `aim.by_difficulty` gone; `reading.by_notes_on_screen` replaced by `reading.by_clutter`; new `reading.by_difficulty`. The `stats` block is format 6. Reference folder: `stats.json`, `trace.json`.
+
+## Added 2026-11-30 (afternoon), still core 1.0.12: export_wanted and two release blocks
+No output of an existing call changes.
+
+`oops.export_wanted(header, facts, release)`: can the fit use a play. `header` = a stored `score_play` header; `facts` = that play's `{'map_status', 'signed_in'}` or None. Returns the stamp and:
+
+| field | meaning |
+|---|---|
+| `wanted` | the fit can use the play |
+| `map` | the beatmap file should travel with it (false for every play while `fit_wants.map_file_travels` is false) |
+| `reasons` | why not: the header's own reasons, `map_status_unknown`, `map_status`, `signed_out`, and `no_fail`, `mod_left_out` (a mod the model reads but the fit leaves out: DA), `mod_settings` (a read mod at a setting other than its standard one) |
+| `rule_version` | the number of the rule (`fit_wants.rule_version`) |
+
+`boards.json` `fit_wants`: `map_statuses`, `signed_in_needed`, `header_reasons_allowed` (header reasons the fit takes anyway; none), `harmless_mods_left_out` (NF), `read_mods_left_out` (DA), `standard_mod_settings_only`, `map_file_travels`, `rule_version`.
+
+`boards.json` `trainer`: `zone_distance` (words), `zone_target_points`, `zone_half_width_points`, `playable_points` (low and high end of "hard but playable", from the fit's players). Read by the app from the loaded release; no call.

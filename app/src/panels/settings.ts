@@ -236,7 +236,7 @@ export async function initSettings(panel: HTMLElement) {
   const exportNote = document.createElement("p");
   exportNote.className = "hint";
   exportNote.textContent =
-    "The model gets better with more players' plays. This button puts your plays, and their beatmap files, into one zip file in your Downloads folder, named from your player ID and the date. oO!ps sends nothing anywhere: you pass the file on yourself (ask in the Discord where to). Only plays the model can use are included, and a play that went into an earlier file is not included again.";
+    "The model gets better with more players' plays. This button puts the replays of your plays into one zip file in your Downloads folder, named from your player ID and the date. Beatmap files are not included. oO!ps sends nothing anywhere: you pass the file on yourself (ask in the Discord where to). Only plays the model's fit can use are included (the model's own rule: passed plays on ranked maps, signed in, with no No Fail, no Difficulty Adjust and no custom speed), and a play that went into an earlier file is not included again.";
   const exportStatus = document.createElement("p");
   exportStatus.className = "hint";
   exportStatus.setAttribute("role", "status");
@@ -256,9 +256,10 @@ export async function initSettings(panel: HTMLElement) {
     exportAgain.hidden = !r.already_sent;
     exportButton.disabled = !r.plays;
     if (!r.levels_known) return (exportStatus.textContent = "Your levels have not been worked out yet (open the Skills tab once your plays are judged); until then there is nothing to choose from.");
-    if (made && r.file) return (exportStatus.textContent = `Done: ${r.plays.toLocaleString("en-US")} plays and ${r.maps.toLocaleString("en-US")} beatmaps, ${mb(r.bytes)}. The file is ${r.file}.${gone}`);
+    const maps = r.maps ? ` and ${r.maps.toLocaleString("en-US")} beatmaps` : "";
+    if (made && r.file) return (exportStatus.textContent = `Done: ${r.plays.toLocaleString("en-US")} plays${maps}, ${mb(r.bytes)}. The file is ${r.file}.${gone}`);
     exportStatus.textContent = r.plays
-      ? `${r.plays.toLocaleString("en-US")} plays on ${r.maps.toLocaleString("en-US")} beatmaps are ready to go into a file.${before}${gone}`
+      ? `${r.plays.toLocaleString("en-US")} plays${maps} are ready to go into a file.${before}${gone}`
       : `Nothing new to send.${before}${gone}`;
   };
   const count = (forget = false) => {
