@@ -236,9 +236,10 @@ async fn judge_waiting(app: tauri::AppHandle, user_id: i64) -> Result<i64, Strin
 
 /// Judge a few more of the chosen player's plays and store the results.
 /// The screens call this repeatedly, so it can be paused between calls.
-/// Runs on one processor core at the lowest priority.
+/// Runs at the lowest priority on `workers` processor cores (one unless the
+/// player chose more in Settings).
 #[tauri::command]
-async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<Value, String> {
+async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64, workers: Option<usize>) -> Result<Value, String> {
     let data = store::data_dir(&app)?;
     let archive = data.join("archive");
     let osu = lazer::osu_folder(&app)?;
@@ -249,7 +250,8 @@ async fn judge_step(app: tauri::AppHandle, user_id: i64, limit: i64) -> Result<V
         &[&archive, &osu],
         &data.join("work"),
         &data.join("model-cache"),
-        limit.clamp(1, 200),
+        limit.clamp(1, 400),
+        workers.unwrap_or(1),
         now(),
     )?;
     serde_json::to_value(step).map_err(|e| e.to_string())

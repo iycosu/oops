@@ -14,7 +14,7 @@ import {
   stepTextSize,
 } from "../data/settings";
 import { DISCORD, openLink } from "../data/links";
-import { checkCore } from "../data/plays";
+import { checkCore, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 
 export async function initSettings(panel: HTMLElement) {
@@ -140,6 +140,34 @@ export async function initSettings(panel: HTMLElement) {
   sizeNote.textContent = "Also from the keyboard, on any screen: Ctrl + bigger, Ctrl - smaller, Ctrl 0 standard.";
   sizeBox.append(sizeHead, sizeRow, sizeNote, sizeStatus);
 
+  // Judging speed
+  const speedBox = document.createElement("section");
+  speedBox.className = "ci-sub";
+  const speedHead = document.createElement("h2");
+  speedHead.textContent = "Judging speed";
+  const speedRow = document.createElement("div");
+  speedRow.className = "ci-seg";
+  speedRow.setAttribute("role", "group");
+  speedRow.setAttribute("aria-label", "Processor cores used for judging");
+  const most = mostJudgeWorkers();
+  const steps = [...new Set([1, 2, 4, 6, 8, 12, 16].filter((n) => n < most).concat(most))];
+  const speedButtons = steps.map((n) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = n === 1 ? "1 core" : `${n} cores`;
+    b.addEventListener("click", () => {
+      saveJudgeWorkers(n);
+      speedButtons.forEach((x, i) => x.setAttribute("aria-pressed", String(steps[i] === n)));
+    });
+    b.setAttribute("aria-pressed", String(n === judgeWorkers()));
+    return b;
+  });
+  speedRow.append(...speedButtons);
+  const speedNote = document.createElement("p");
+  speedNote.className = "hint";
+  speedNote.textContent = "How many processor cores judge your plays at once. More cores finish a full re-judge sooner; the work still runs at the lowest priority, but the PC will run warmer and osu! may stutter if you play meanwhile. A change takes effect within a few seconds, even while judging is running.";
+  speedBox.append(speedHead, speedRow, speedNote);
+
   // Community
   const talkBox = document.createElement("section");
   talkBox.className = "ci-sub";
@@ -187,7 +215,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, box, sizeBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());

@@ -502,9 +502,34 @@ export async function judgeWaiting(player: Player): Promise<number> {
   return 0;
 }
 
+/** The most processor cores judging may use on this PC: all but one, and never more than 16. */
+export function mostJudgeWorkers(): number {
+  const cores = typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 1;
+  return Math.max(1, Math.min(16, cores - 1));
+}
+
+/** How many processor cores judging uses: 1 unless the player chose more in Settings. */
+export function judgeWorkers(): number {
+  try {
+    const v = Number(localStorage.getItem("oops.judge-workers"));
+    return Number.isInteger(v) && v >= 1 ? Math.min(v, mostJudgeWorkers()) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function saveJudgeWorkers(n: number) {
+  try {
+    localStorage.setItem("oops.judge-workers", String(n));
+  } catch {
+    // it stays at one
+  }
+}
+
 /** Judge a few more plays and store the results. */
 export async function judgeStep(player: Player, limit: number): Promise<{ done_now: number; remaining: number }> {
-  if (isTauri()) return invoke("judge_step", { userId: player.user_id, limit });
+  const workers = judgeWorkers();
+  if (isTauri()) return invoke("judge_step", { userId: player.user_id, limit: limit * workers, workers });
   return { done_now: 0, remaining: 0 };
 }
 
