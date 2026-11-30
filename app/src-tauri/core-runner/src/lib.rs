@@ -530,6 +530,20 @@ pub fn trainer_data(core: &Core, conn: &oops_db::Connection) -> Result<Value, St
     Ok(serde_json::json!({ "library": library, "maps": maps }))
 }
 
+/// The maps the player's pp comes from: their highest pp plays, each with the
+/// map's level on every board under the play's mods, as [replay, pp, map hash, {board: level}].
+pub fn top_pp_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, limit: i64) -> Result<Value, String> {
+    let rows = oops_db::top_pp_maps(conn, owner_id, &core_stamp(core)?, limit)?;
+    Ok(Value::Array(
+        rows.into_iter()
+            .filter_map(|(replay, pp, map, summary)| {
+                let s: Value = serde_json::from_str(&summary).ok()?;
+                s["map_level"].is_object().then(|| serde_json::json!([replay, pp, map, s["map_level"]]))
+            })
+            .collect(),
+    ))
+}
+
 /// What the player can expect from a few maps (the core's estimate at the
 /// player's levels). `picks` are [map hash, mods]. Each map is scored again
 /// for this (a quarter second each), since only its summary is kept.
@@ -974,6 +988,12 @@ mod tests {
                 > 1.0
         );
         assert!(!dir.join("skill-stats.json").exists());
+        // the pp trainer's starting point: the highest pp plays, each with its map's level on the boards
+        let top = top_pp_maps(&core, &conn, 4049894, 30).unwrap();
+        let top = top.as_array().unwrap();
+        assert_eq!(top.len(), with_pp.min(30).min(judged), "every judged play with pp has its map's summary");
+        assert!(top[0][1].as_f64().unwrap() >= top[top.len() - 1][1].as_f64().unwrap());
+        assert!(top[0][3]["aim"].as_f64().unwrap() > 100.0);
         // export: the plays the core's levels count go into one zip named from the date and the player's id; none is sent twice
         let out = dir.join("out");
         let dry = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", true, 6).unwrap();

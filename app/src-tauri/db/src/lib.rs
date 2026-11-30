@@ -480,6 +480,28 @@ pub fn play_maps(conn: &Connection, owner_id: i64) -> Result<std::collections::H
     Ok(rows)
 }
 
+/// The player's plays with the most pp, each with its map's summary under the
+/// play's mods (the map's level on each board): (replay, pp, map hash, summary as JSON).
+/// For the pp trainer, which looks for maps like the ones the player's pp comes from.
+pub fn top_pp_maps(conn: &Connection, owner_id: i64, stamp: &str, limit: i64) -> Result<Vec<(String, f64, String, String)>, String> {
+    let mut q = conn
+        .prepare(
+            "SELECT p.replay_hash, pp.pp, p.map_hash, s.summary
+             FROM plays p JOIN pp ON pp.replay_hash = p.replay_hash AND pp.pp IS NOT NULL
+                          JOIN judged j ON j.replay_hash = p.replay_hash AND j.stamp = ?2 AND j.scored IS NOT NULL
+                          JOIN map_summaries s ON s.key = json_extract(j.scored, '$.map_key') AND s.stamp = ?2
+             WHERE p.owner_id = ?1 AND p.map_hash IS NOT NULL
+             ORDER BY pp.pp DESC LIMIT ?3",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map(rusqlite::params![owner_id, stamp, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
 /// Note that these maps were suggested to the player now.
 pub fn log_suggested(conn: &Connection, owner_id: i64, picks: &[(String, String)], now: i64) -> Result<(), String> {
     for (hash, mods) in picks {

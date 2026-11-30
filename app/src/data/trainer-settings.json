@@ -22,5 +22,7 @@
   ],
   "pp_pool": 200,
   "pp_top_plays": 50,
-  "pp_shown": 3
+  "pp_shown": 3,
+  "pp_profile_maps": 25,
+  "pp_stretch_points": 30
 }
