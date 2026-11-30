@@ -508,8 +508,13 @@ function drawPlayfield(id: string, withCursor: boolean) {
 
 // ---- playback: the play running at the speed it was made -------------------------
 
-/** How long before its time a note appears, in the map's own ms. */
-const preempt = () => (data?.map?.preempt_ms ?? 600) * rate();
+/**
+ * How long before its time a note appears, in the map's own ms. This is the
+ * map's approach rate as played (Hard Rock, Easy and Difficulty Adjust
+ * included). DT and HT don't change it here: they run the whole map faster
+ * or slower, which shortens or stretches it in real time by itself.
+ */
+const preempt = () => data?.map?.preempt_ms ?? 600;
 const hidden = () => (play ? modList(play).includes("HD") : false);
 
 /** A point a share of the way along a slider's path (0 its start, 1 its end). */
@@ -593,7 +598,7 @@ function drawPlaying(now: number) {
     // a circle fades in over 400 ms (less above AR 10); with Hidden it fades in over
     // the first 40% of its approach time and out over the next 30%.
     const age = (now - (o.t - pre)) / pre; // 0 as it appears, 1 at its time
-    const fadeIn = (400 * Math.min(1, pre / r / 450) * r) / pre; // lazer's fade-in time, as a share of the approach time
+    const fadeIn = (400 * Math.min(1, pre / 450)) / pre; // lazer's fade-in time, as a share of the approach time
     let alpha = Math.min(1, age / fadeIn);
     if (hd) alpha = age < 0.4 ? age / 0.4 : Math.max(0, 1 - (age - 0.4) / 0.3);
     const isSlider = !!o.path && o.path.length >= 2 && o.end > o.t;
@@ -732,7 +737,7 @@ function drawPlaying(now: number) {
   g.font = "12px ui-monospace, monospace";
   g.textAlign = "left";
   g.textBaseline = "top";
-  g.fillText(`${clockAt(now)}  ·  ${Math.round(playSpeed * 100)}%`, 8, 8);
+  g.fillText(`${clockAt(now)}  ·  ${Math.round(playSpeed * 100)}%  ·  AR ${fmt(data.map.ar_eff)} (notes appear ${Math.round(pre / r)} ms ahead)`, 8, 8);
 }
 
 /** One frame of playback: move the clock on, draw, and keep the rest of the screen on the current note. */
@@ -832,10 +837,10 @@ function drawKeys() {
   }
   const o = targets[mark];
   const centre = head ?? o.t;
-  const from = head !== null ? head - (700 * r) / keyZoom : o.t - (o.t - (targets[Math.max(0, sel - span)].t - 150 * r)) / keyZoom;
+  const from = head !== null ? head - (1000 * r) / keyZoom : o.t - (o.t - (targets[Math.max(0, sel - span)].t - 150 * r)) / keyZoom;
   const to =
     head !== null
-      ? head + (700 * r) / keyZoom
+      ? head + (1000 * r) / keyZoom
       : o.t + (Math.max(...targets.slice(sel, Math.min(targets.length, sel + span + 1)).map((t) => t.end)) + 150 * r - o.t) / keyZoom;
   const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
   const label = maybe("#pi-keys-zoom");
@@ -1057,10 +1062,14 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
   }
   if (n.wrong_note) out.push(["Notelock", "a press meant for this note went to another"]);
   if ((n.extra_presses ?? 0) > 0) out.push(["Extra presses", `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)`]);
+  // the two slider rows are always there, so the rows below them don't jump about from note to note
   if (o.kind === "slider") {
     out.push(["Slider break", n.slider_break ? (n.sb_cause === "k" ? "yes, the key was let go" : n.sb_cause === "a" ? "yes, the cursor left the ball" : "yes") : "no"]);
-    if ((n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
     out.push(["Slider end", n.tail_dropped ? "dropped" : "held"]);
+    if ((n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
+  } else {
+    out.push(["Slider break", "not a slider"]);
+    out.push(["Slider end", "not a slider"]);
   }
   return out;
 }
@@ -1110,6 +1119,7 @@ function summary(): HTMLElement {
   const num = (k: string) => (typeof h[k] === "number" ? (h[k] as number) : null);
   const cards: [string, (Node | string)[]][] = [
     ["Mods", [modList(p).join(" ") || "None"]],
+    ["BPM", [p.bpm === null ? "—" : String(Math.round(p.bpm * rate()))]],
     ["Grade", [grade(p) || "—"]],
     ["Accuracy", [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`]],
     ["Combo", [p.max_combo === null ? "—" : `${p.max_combo}x`]],
@@ -1400,11 +1410,16 @@ export function initInspector(panel: HTMLElement) {
     if (root.hidden) stopPlaying(); // leaving the tab pauses playback
     if (!root.hidden) drawAll();
   });
+  // Space plays and pauses even when a button was just clicked: without this,
+  // the button that has the focus would be pressed again when Space is let go.
+  window.addEventListener("keyup", (e) => {
+    if (root.hidden || !data || sub !== "play" || e.key !== " ") return;
+    if ((e.target as HTMLElement | null)?.tagName === "BUTTON") e.preventDefault();
+  });
   window.addEventListener("keydown", (e) => {
     if (root.hidden || !data || e.ctrlKey || e.altKey || e.metaKey) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (tag === "BUTTON" && e.key === " ") return; // Space on a button presses that button
     if (e.key === " " && sub === "play") {
       e.preventDefault();
       if (playing) stopPlaying();
