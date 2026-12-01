@@ -1322,17 +1322,19 @@ function drawAll() {
   drawCursor();
 }
 
-function select(i: number) {
+/** Pick a note. While playing, playback carries on from just before it, or with `exact` from the note's own moment. */
+function select(i: number, exact = false) {
   sel = Math.max(0, Math.min(targets.length - 1, i));
   resumeT = null; // a note was picked: Play starts from that note, not from where it was paused
-  if (playing) playT = targets[sel].t - preempt(); // playback carries on from the note that was picked
+  // `exact` is for the arrow keys: playback then stands on the picked note, so the next press moves on from it
+  if (playing) playT = targets[sel].t - (exact ? 0 : preempt());
   followSelection();
   drawAll();
 }
 
-function stepMistake(direction: 1 | -1) {
+function stepMistake(direction: 1 | -1, exact = false) {
   const next = direction > 0 ? mistakes.find((m) => m > sel) : [...mistakes].reverse().find((m) => m < sel);
-  if (next !== undefined) select(next);
+  if (next !== undefined) select(next, exact);
 }
 
 // ---- building the screen -------------------------------------------------------
@@ -1505,7 +1507,7 @@ function playView(): Node[] {
           el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Each graph's scale is set by the 20 seconds around the note, so it stays steady as you step through. Speeds are in osu! pixels per second (the playfield is 512 by 384), acceleration in osu! pixels per second squared. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
         ]),
       ]),
-      el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; while playing, ← and → skip 5 seconds."]),
+      el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; the keys do the same while playing."]),
     ]),
   ];
 }
@@ -1966,13 +1968,10 @@ export function initInspector(panel: HTMLElement) {
       return;
     }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    if (playing) {
-      e.preventDefault();
-      return skip(e.key === "ArrowRight" ? 5 : -5); // while playing, the arrows skip like a video
-    }
+    // the arrow keys only ever move one note (with Shift, one mistake), playing or not; the 5 s buttons are for the mouse
     e.preventDefault();
     const dir = e.key === "ArrowRight" ? 1 : -1;
-    if (e.shiftKey) stepMistake(dir);
-    else select(sel + dir);
+    if (e.shiftKey) stepMistake(dir, true);
+    else select(sel + dir, true);
   });
 }
