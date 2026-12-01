@@ -30,6 +30,7 @@ import {
 import { termLink } from "../data/glossary";
 import { currentPlayer } from "./player";
 import { css, fit, zoom } from "../draw";
+import { setProbe } from "../charts";
 import { allPlays } from "./sessions";
 import { osuButton } from "../osu-link";
 import { recordPlace } from "../nav";
@@ -215,6 +216,15 @@ function followSelection() {
   if (t < t0 + edge || t > t1 - edge) tlStart = t - (t1 - t0) / 2;
 }
 
+/** The note nearest a map time. */
+function nearestNote(t: number): number {
+  let best = 0;
+  targets.forEach((o, i) => {
+    if (Math.abs(o.t - t) < Math.abs(targets[best].t - t)) best = i;
+  });
+  return best;
+}
+
 function drawTimeline() {
   const canvas = maybe<HTMLCanvasElement>("#pi-tl");
   if (!canvas) return;
@@ -326,6 +336,20 @@ function drawTimeline() {
     if (tlGrab !== null) tlDragged = true; // the click that ends a drag doesn't also pick a note
     tlGrab = null;
   };
+  // with the pointer: the note under it, its number and time, and what happened on it
+  setProbe(canvas, (x) => {
+    if (x < lw || x > W - 4 || tlGrab !== null) return null;
+    const i = nearestNote(t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0));
+    const n = noteOf.get(targets[i].i);
+    const said: string[] = [];
+    if (n?.reached) {
+      said.push(n.judgement === 0 ? "miss" : `${n.judgement}${typeof n.hit_err_ms === "number" ? `, ${Math.abs(n.hit_err_ms).toFixed(0)} ms ${n.hit_err_ms < 0 ? "early" : "late"}` : ""}`);
+      if (n.slider_break) said.push("slider break");
+      else if ((n.ticks_missed ?? 0) > 0) said.push("missed tick");
+      else if (n.tail_dropped) said.push("slider end dropped");
+    } else said.push("not reached");
+    return { x: X(targets[i].t), top: 0, bottom: rows.length * rh, title: `Note ${i + 1} of ${targets.length} · ${clockAt(targets[i].t)}`, rows: said.map((text) => ({ text })) };
+  });
   const label = maybe("#pi-tl-zoom");
   if (label) label.textContent = tlZoom > 1 ? `×${tlZoom}` : "whole play";
   canvas.onwheel = (e) => {
@@ -1618,6 +1642,14 @@ function drawRisk() {
     });
     select(best);
   };
+  // with the pointer: the note under it, its number and time, and its chances
+  setProbe(canvas, (x) => {
+    if (x < lw || x > W - 4) return null;
+    const i = nearestNote(t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0));
+    const c = noteChances(i);
+    const said = c ? [`Any miss ${percent(c.any)}`, ...kinds.flatMap((k) => { const p = c.kinds[k]; return typeof p === "number" && p >= 0.003 ? [`${KIND_NAMES[k] ?? k} ${percent(p)}`] : []; })] : ["no chances for this note"];
+    return { x: X(targets[i].t), top: 0, bottom: rows.length * rh, title: `Note ${i + 1} of ${targets.length} · ${clockAt(targets[i].t)}`, rows: said.map((text) => ({ text })) };
+  });
   const sum = maybe("#pi-risk-sum");
   if (sum) sum.textContent = `About ${expected < 10 ? expected.toFixed(1) : Math.round(expected)} misses expected over the map at ${levelFrom === "ref" ? `a level of ${refLevel} points` : "your levels"}.`;
 }
