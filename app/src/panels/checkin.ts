@@ -226,13 +226,14 @@ function build() {
   });
   q<HTMLInputElement>("#ci-time").addEventListener("change", (e) => {
     draft.time = (e.target as HTMLInputElement).value || draft.time;
+    timeByHand = true;
     touched();
   });
   q<HTMLSelectElement>("#ci-which").addEventListener("change", (e) => {
     const id = (e.target as HTMLSelectElement).value;
     const found = all.find((c) => c.id === id);
     if (found) open(found);
-    else startNew(draft.date);
+    else startNew(draft.date, dateByHand || draft.date !== localDate(new Date()));
   });
   q<HTMLTextAreaElement>("#ci-notes").addEventListener("input", (e) => {
     draft.notes = (e.target as HTMLTextAreaElement).value;
@@ -352,17 +353,35 @@ function setWhyRead() {
   }
 }
 
-function startNew(date: string) {
+// A new check-in's time (and date) follow the clock until it is saved, unless the player set them by hand:
+// the app may have been open for hours before the check-in is filled in.
+let timeByHand = false;
+let dateByHand = false;
+
+/** Bring a new, unsaved check-in's time and date up to now, leaving alone what was set by hand. */
+function followClock() {
+  if (!isNew || !draft) return;
+  const now = new Date();
+  if (!timeByHand) draft.time = localTime(now);
+  if (!dateByHand) draft.date = localDate(now);
+  const [dateBox, timeBox] = [root?.querySelector<HTMLInputElement>("#ci-date"), root?.querySelector<HTMLInputElement>("#ci-time")];
+  if (timeBox && document.activeElement !== timeBox && timeBox.value !== draft.time) timeBox.value = draft.time;
+  if (dateBox && document.activeElement !== dateBox && dateBox.value !== draft.date) dateBox.value = draft.date;
+}
+
+function startNew(date: string, byHand = false) {
   const now = new Date();
   draft = blank(date, localTime(now));
   isNew = true;
+  timeByHand = false;
+  dateByHand = byHand;
   paint(ofDay(date).length ? "New check-in. Sleep and caffeine are carried over from earlier today." : "New check-in.");
 }
 
 function openDay(date: string) {
   const day = ofDay(date);
   if (day.length) open(day[day.length - 1]);
-  else startNew(date);
+  else startNew(date, true); // the player picked this day
 }
 
 function openDefault() {
@@ -377,6 +396,7 @@ function openDefault() {
 
 async function save() {
   const button = q<HTMLButtonElement>("#ci-save");
+  followClock(); // a new check-in is stamped with the moment it is saved, not the moment the form was opened
   const now = new Date().toISOString();
   const entry = copy(draft);
   if (isNew) {
@@ -406,6 +426,7 @@ export async function initCheckin(panel: HTMLElement) {
   root = panel;
   build();
   draft = blank(localDate(new Date()), localTime(new Date()));
+  window.setInterval(followClock, 15000);
   try {
     all = await loadCheckins();
     openDefault();

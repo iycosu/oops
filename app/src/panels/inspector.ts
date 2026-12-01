@@ -1186,12 +1186,14 @@ function drawCursor() {
   wantTrace();
   // the note's own numbers; always the same rows, so nothing jumps
   const n = noteOf.get(targets[sel].i);
-  const show = (v: number | null | undefined, digits: number, unit: string) => (typeof v === "number" ? `${v.toFixed(digits)} ${unit}` : "—");
+  // the core gives the cursor's numbers in circle radii; they are shown in osu! pixels (radii times the circle's radius on this map)
+  const px = data.map?.radius_px ?? null;
+  const show = (v: number | null | undefined, unit: string, scale: number | null = 1) => (typeof v === "number" && scale !== null ? `${Math.round(v * scale).toLocaleString("en-US")} ${unit}` : "—");
   const rows: [string, string][] = [
-    ["On the circle before the press", show(n?.on_circle_ms, 0, "ms")],
-    ["Top speed on the way in", show(n?.cur_top, 1, "radii/s")],
-    ["Speed at the press", show(n?.cur_press, 1, "radii/s")],
-    ["Hardest braking", show(n?.cur_brake, 0, "radii/s²")],
+    ["On the circle before the press", show(n?.on_circle_ms, "ms")],
+    ["Top speed on the way in", show(n?.cur_top, "osu!px/s", px)],
+    ["Speed at the press", show(n?.cur_press, "osu!px/s", px)],
+    ["Hardest braking", show(n?.cur_brake, "osu!px/s²", px)],
   ];
   rowsBox.replaceChildren(rowsTable(rows));
 
@@ -1282,7 +1284,8 @@ function drawCursor() {
     g.textAlign = "left";
     g.fillText(band.name, 0, top + 10);
     g.fillStyle = css("--muted");
-    const size = peak >= 1e6 ? `${(peak / 1e6).toFixed(1)}M` : peak >= 1000 ? `${Math.round(peak / 1000)}k` : peak.toFixed(peak < 10 ? 1 : 0);
+    const shown = peak * (px ?? 1); // in osu! pixels
+    const size = shown >= 1e9 ? `${(shown / 1e9).toFixed(1)}B` : shown >= 1e6 ? `${(shown / 1e6).toFixed(1)}M` : shown >= 1000 ? `${Math.round(shown / 1000)}k` : shown.toFixed(shown < 10 ? 1 : 0);
     g.fillText(`${band.signed ? "±" : "0 to "}${size}`, 0, top + 26);
   });
   g.fillStyle = css("--muted");
@@ -1499,7 +1502,7 @@ function playView(): Node[] {
           el("h2", { class: "pi-gap" }, ["The cursor around this note"]),
           el("div", { id: "pi-cursor-rows" }),
           el("canvas", { id: "pi-cursor" }),
-          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Each graph's scale is set by the 20 seconds around the note, so it stays steady as you step through. Speeds are in circle radii per second. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
+          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Each graph's scale is set by the 20 seconds around the note, so it stays steady as you step through. Speeds are in osu! pixels per second (the playfield is 512 by 384), acceleration in osu! pixels per second squared. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; while playing, ← and → skip 5 seconds."]),

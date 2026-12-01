@@ -2086,3 +2086,12 @@ td.none {
   margin-top: 14px;
   font-size: 15px;
 }
+
+.st-ack {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
