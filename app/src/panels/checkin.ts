@@ -198,11 +198,26 @@ function build() {
       ]),
       el("p", { class: "hint" }, ["Click a row to open and edit that check-in."]),
     ]),
-    el("section", { class: "ci-why" }, [
+    el("section", { class: "ci-why", id: "ci-why" }, [
       el("h2", {}, ["Why check in"]),
       el("p", {}, [WHY_CHECK_IN]),
     ]),
   );
+  // The first time the app is opened, "Why check in" stands at the top in large type until the player clicks OK;
+  // after that it lives at the bottom, as above.
+  if (!whyRead()) {
+    const why = q("#ci-why");
+    const ok = el("button", { type: "button", class: "primary", textContent: "OK, I read this" });
+    ok.addEventListener("click", () => {
+      setWhyRead();
+      ok.remove();
+      why.classList.remove("ci-why-first");
+      root.append(why);
+    });
+    why.classList.add("ci-why-first");
+    why.append(ok);
+    root.prepend(why);
+  }
   q("#ci-status").setAttribute("role", "status");
 
   q<HTMLInputElement>("#ci-date").addEventListener("change", (e) => {
@@ -319,6 +334,22 @@ function open(c: Checkin) {
   unset = new Set();
   isNew = false;
   paint(`Saved ${c.date}${c.time ? " " + c.time : ""}.`);
+}
+
+function whyRead(): boolean {
+  try {
+    return localStorage.getItem("oops.checkin.why") === "read";
+  } catch {
+    return false;
+  }
+}
+
+function setWhyRead() {
+  try {
+    localStorage.setItem("oops.checkin.why", "read");
+  } catch {
+    // it is shown on top again next time
+  }
 }
 
 function startNew(date: string) {

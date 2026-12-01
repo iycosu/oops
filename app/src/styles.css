@@ -2068,3 +2068,21 @@ td.none {
 .bd-total .term {
   font-size: 1.4rem;
 }
+
+/* "Why check in" on the very first visit: on top, large, until OK is clicked */
+.ci-why.ci-why-first {
+  max-width: 60ch;
+  margin: 6px 0 22px;
+  padding: 16px 20px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+}
+
+.ci-why.ci-why-first button {
+  margin-top: 14px;
+  font-size: 15px;
+}
