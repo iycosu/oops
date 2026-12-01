@@ -84,6 +84,12 @@ function copy(c: Checkin): Checkin {
 
 // ---- building the panel ----------------------------------------------------
 
+/** What a score means in words: the tag that follows the pointer along a slider. */
+function scoreWords(body: boolean, v: number): string {
+  if (body) return v === 0 ? "nothing" : v <= 2 ? "barely noticeable" : v <= 4 ? "mild" : v <= 6 ? "clearly there" : v === 7 ? "you'd hesitate to stress it" : v <= 9 ? "painful" : "can't play";
+  return v < 5 ? "worse than normal" : v === 5 ? "normal" : "better than normal";
+}
+
 function slider(key: ScoreKey, label: string): HTMLElement {
   const value = el("output", { class: "ci-value" });
   const input = el("input", { type: "range", min: "0", max: "10", step: "1", id: `ci-${key}` });
@@ -101,7 +107,26 @@ function slider(key: ScoreKey, label: string): HTMLElement {
     if (e.key !== "Tab" && e.key !== "Shift") set();
   });
   const text = el("label", { class: "ci-label", htmlFor: `ci-${key}` }, [label]);
-  const row = el("div", { class: "ci-row" }, [text, input, value]);
+  // The tag: the score under the pointer and what it means, shown while the pointer is on the slider.
+  const tag = el("span", { class: "ci-tag", hidden: true });
+  const body = BODY_AREAS.some((a) => a.key === key);
+  const showTag = (v: number, share: number) => {
+    tag.textContent = `${v} · ${scoreWords(body, v)}`;
+    tag.classList.toggle("ci-tag-strong", body && v >= 7);
+    tag.style.left = `${input.offsetLeft + share * input.offsetWidth}px`;
+    tag.hidden = false;
+  };
+  input.addEventListener("pointermove", (e) => {
+    const r = input.getBoundingClientRect();
+    const share = Math.max(0, Math.min(1, r.width ? (e.clientX - r.left) / r.width : 0));
+    // while dragging: the score being set; otherwise the score a click here would give
+    showTag(e.buttons ? Number(input.value) : Math.round(share * 10), share);
+  });
+  input.addEventListener("pointerleave", () => (tag.hidden = true));
+  // with the keyboard: the tag sits at the score just set
+  input.addEventListener("keyup", () => showTag(Number(input.value), Number(input.value) / 10));
+  input.addEventListener("blur", () => (tag.hidden = true));
+  const row = el("div", { class: "ci-row" }, [text, input, value, tag]);
   row.dataset.row = key;
   return row;
 }
@@ -152,17 +177,9 @@ function build() {
     el("section", { class: "ci-sub" }, [
       el("h2", {}, ["Body"]),
       el("div", { class: "ci-groups" }, [tap, aim]),
-      el("p", { class: "hint" }, [
-        "0 nothing · 1–2 barely noticeable · 3–4 mild · 5–6 clearly there · ",
-        el("strong", {}, ["7 you'd hesitate to stress it"]),
-        " · 8–9 painful · 10 can't play",
-      ]),
     ]),
     el("section", { class: "ci-sub" }, [
-      el("div", { class: "ci-subhead" }, [
-        el("h2", {}, ["General"]),
-        el("div", { class: "ci-scale" }, ["0 worse · 5 normal · 10 better"]),
-      ]),
+      el("div", { class: "ci-subhead" }, [el("h2", {}, ["General"])]),
       general,
     ]),
     el("section", { class: "ci-sub" }, [
