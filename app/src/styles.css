@@ -2153,4 +2153,120 @@ td.none {
 
 .ci-tag[hidden] {
   display: none;
+
+/* Training: a pasted session */
+.tr-paste {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  min-height: 150px;
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  font: 13px/1.4 ui-monospace, monospace;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.tr-format {
+  margin-top: 12px;
+}
+
+.tr-format summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.tr-format pre {
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  font: 12px/1.45 ui-monospace, monospace;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.tr-planhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tr-progress {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.tr-plan {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tr-try {
+  display: grid;
+  grid-template-columns: 20px 26px minmax(0, 1fr) auto 150px;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.tr-try input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tr-try.tr-done {
+  opacity: 0.55;
+}
+
+.tr-try.tr-done .tr-title {
+  text-decoration: line-through;
+}
+
+.tr-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  align-items: center;
+}
+
+.tr-role,
+.tr-count {
+  padding: 2px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.tr-role {
+  color: var(--text);
+}
+
+.tr-result {
+  text-align: right;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.tr-planfoot {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
 }
