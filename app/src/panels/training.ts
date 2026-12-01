@@ -3,7 +3,8 @@
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
-import { checkCore, loadLevels, type Levels } from "../data/plays";
+import { checkCore, hits, loadLevels, type Levels } from "../data/plays";
+import { PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -57,7 +58,7 @@ let chosen: string[] = [];
 let mods: string[] = [""];
 let count = TRAINER.set_sizes[1];
 let target: number | null = null; // how far above the player's level a map's level should sit; null until the player sets it: the release's own
-let view: "skills" | "pp" = "skills";
+let view: "skills" | "pp" | "session" = "skills";
 type Found = { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null };
 let ppFound: Found[] = []; // every map pp was worked out for in this search
 let ppSearching = false;
@@ -73,7 +74,7 @@ const SAVED = "oops.trainer";
 try {
   const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number; target?: number; view?: string };
   if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500 && (v as { targetSet?: boolean }).targetSet) target = v.target;
-  if (v.view === "pp") view = "pp";
+  if (v.view === "pp" || v.view === "session") view = v.view;
   if (typeof (v as { ppTarget?: number }).ppTarget === "number" && (v as { ppTarget: number }).ppTarget > 0) ppTarget = (v as { ppTarget: number }).ppTarget;
   if (typeof (v as { stretch?: number }).stretch === "number") stretch = Math.max(-300, Math.min(600, (v as { stretch: number }).stretch));
   if (v.mode === "weak" || v.mode === "balanced" || v.mode === "chosen") mode = v.mode;
@@ -447,6 +448,166 @@ function mapTitle(m: LibraryMap | undefined, mods: string, onError: (message: st
   return box;
 }
 
+// ---- a pasted session ----------------------------------------------------------------
+//
+// The player pastes a session (from Claude, or typed): an ordered list of tries. The app
+// lists it in its own style, opens each map in osu!, and ticks a try off when a play of
+// that map arrives. Nothing here chooses maps.
+
+interface Held {
+  /** what was pasted, kept so a removed session can be loaded again */
+  raw: string;
+  plan: Plan;
+  /** when it was loaded, in seconds: only plays after this count as tries */
+  loaded_at: number;
+  /** ticks set by hand, by row; a row without one follows its play */
+  ticks: Record<number, boolean>;
+}
+
+let held: Held | null = null;
+let heldFor: number | null = null;
+let pasteText = "";
+let pasteProblem = "";
+const heldKey = (player: number) => `oops.session.${player}`;
+
+function loadHeld(player: number) {
+  if (heldFor === player) return;
+  [heldFor, held, pasteText, pasteProblem] = [player, null, "", ""];
+  try {
+    const v = JSON.parse(localStorage.getItem(heldKey(player)) ?? "null") as Held | null;
+    if (v && Array.isArray(v.plan?.tries) && typeof v.loaded_at === "number") held = { raw: String(v.raw ?? ""), plan: v.plan, loaded_at: v.loaded_at, ticks: v.ticks ?? {} };
+  } catch {
+    // nothing kept
+  }
+}
+
+function saveHeld() {
+  if (heldFor === null) return;
+  try {
+    if (held) localStorage.setItem(heldKey(heldFor), JSON.stringify(held));
+    else localStorage.removeItem(heldKey(heldFor));
+  } catch {
+    // it holds while the app is open
+  }
+}
+
+const viewSeg = () =>
+  seg<"skills" | "pp" | "session">("Which trainer", [{ id: "skills", text: "Skill trainer" }, { id: "pp", text: "pp trainer" }, { id: "session", text: "Pasted session" }], view, (id) => ((view = id), remember(), paint()));
+
+const PASTE_EXAMPLE = `{"${PLAN_MARK}": 1,
+ "title": "Dec 1: aim and streams",
+ "note": "Top to bottom, about 45 minutes.",
+ "tries": [
+  {"map": 1876015, "role": "warm-up", "repeat": 2},
+  {"map": 2153914, "mods": "HD", "role": "streams", "note": "Streams +230"}
+ ]}`;
+
+function pasteBox(): HTMLElement {
+  const box = el("textarea", { class: "tr-paste", placeholder: "Paste the session here", value: pasteText });
+  box.spellcheck = false;
+  box.addEventListener("input", () => (pasteText = box.value));
+  const load = el("button", { type: "button", class: "set-button tr-go", textContent: "Load session" });
+  load.addEventListener("click", () => {
+    try {
+      const plan = parsePlan(pasteText);
+      held = { raw: pasteText, plan, loaded_at: Math.floor(Date.now() / 1000), ticks: {} };
+      [pasteText, pasteProblem] = ["", ""];
+      saveHeld();
+    } catch (err) {
+      pasteProblem = err instanceof Error ? err.message : String(err);
+    }
+    paint();
+  });
+  return el("section", { class: "ci-sub tr-controls" }, [
+    el("h2", {}, ["Paste a session"]),
+    el("p", { class: "hint" }, [
+      "Paste a training session made for you, for example by Claude, and the app lists it here: every try in order, each with an O! button, ticked off as you play it. The app does not choose these maps or check them; it only reads the list.",
+    ]),
+    box,
+    ...(pasteProblem ? [el("p", { class: "cs-warn" }, [pasteProblem])] : []),
+    load,
+    el("details", { class: "tr-format" }, [
+      el("summary", {}, ["What the app can read"]),
+      el("p", { class: "hint" }, ["Either the block below (anything around it is ignored), where \"map\" is the difficulty's beatmap id, the number at the end of its osu! link:"]),
+      el("pre", {}, [PASTE_EXAMPLE]),
+      el("p", { class: "hint" }, ["Or plain lines, one map per line: a link to the difficulty or its beatmap id, then if you like +HD for mods, x2 for two tries in a row, and a few words on what it is for. A first line without a map is the title."]),
+      el("pre", {}, ["Evening set\nhttps://osu.ppy.sh/b/1876015 x2 warm-up\nosu://b/2153914 +HD streams"]),
+    ]),
+  ]);
+}
+
+function sessionView(head: HTMLElement, player: number) {
+  loadHeld(player);
+  const children: (Node | string)[] = [head, viewSeg()];
+  if (!held) return root.replaceChildren(...children, pasteBox());
+  const plan = held.plan;
+  const plays = allPlays();
+  const mine = matchPlays(plan.tries, plays, held.loaded_at);
+  const counts = tryCounts(plan.tries);
+  const byId = new Map((data?.library ?? []).filter((m) => m.beatmap_id !== null).map((m) => [m.beatmap_id as number, m]));
+  const isDone = (i: number) => held!.ticks[i] ?? mine[i] !== null;
+  const done = plan.tries.filter((_, i) => isDone(i)).length;
+  const rows = plan.tries.map((t, i) => {
+    const m = byId.get(t.map);
+    const play = mine[i];
+    const any = play ?? plays.find((p) => p.beatmap_id === t.map); // for the name, when the library does not have the map
+    const known = m ? `${m.artist ?? "?"} - ${m.title ?? "?"} [${m.difficulty_name ?? "?"}]` : any ? `${any.artist ?? "?"} - ${any.title ?? "?"} [${any.difficulty_name ?? "?"}]` : t.name || `Beatmap ${t.map}`;
+    const name = el("button", { type: "button", class: "tr-title", textContent: known, title: play ? "Open this try in the Play inspector" : m ? "Open this map in the Play inspector (Map analysis)" : "" });
+    name.disabled = !play && !m;
+    if (play) name.addEventListener("click", () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: play })));
+    else if (m) name.addEventListener("click", () => document.dispatchEvent(new CustomEvent("oops:inspect-map", { detail: { map: m, mods: t.mods } })));
+    const title = el("span", {}, [name]);
+    const inGame = osuButton(t.map, (err) => ((pasteProblem = err), paint()));
+    if (inGame) title.append(inGame);
+    const tick = el("input", { type: "checkbox", checked: isDone(i), title: "Done" });
+    tick.setAttribute("aria-label", `Done: ${known}`);
+    tick.addEventListener("change", () => {
+      held!.ticks[i] = tick.checked;
+      saveHeld();
+      paint();
+    });
+    const facts = [m?.stars ? `${m.stars.toFixed(2)} stars without mods` : "", m?.bpm ? `${Math.round(m.bpm)} BPM` : "", length(m?.length_ms ?? null), !m && !any ? "not in your library" : "", t.note].filter(Boolean).join(" · ");
+    const h = play ? hits(play) : null;
+    return el("li", { class: `tr-try${isDone(i) ? " tr-done" : ""}` }, [
+      tick,
+      el("span", { class: "tr-n" }, [String(i + 1)]),
+      el("div", { class: "tr-name" }, [title, el("span", { class: "tr-facts" }, [facts])]),
+      el("div", { class: "tr-tags" }, [
+        ...(t.role ? [el("span", { class: "tr-role" }, [t.role])] : []),
+        ...(t.mods ? [el("span", { class: "tr-mods" }, [t.mods])] : []),
+        ...(counts[i].of > 1 ? [el("span", { class: "tr-count" }, [`try ${counts[i].n} of ${counts[i].of}`])] : []),
+      ]),
+      el("span", { class: "tr-result" }, play && h ? [`${typeof play.accuracy === "number" ? (play.accuracy * 100).toFixed(2) + "%" : "—"} · `, el("span", { class: h.miss ? "sb-miss" : "" }, [`${h.miss} ${h.miss === 1 ? "miss" : "misses"}`])] : []),
+    ]);
+  });
+  const clear = el("button", { type: "button", class: "set-button", textContent: "Clear my ticks", title: "Forget the ticks set by hand; tries you played stay ticked" });
+  clear.addEventListener("click", () => {
+    held!.ticks = {};
+    saveHeld();
+    paint();
+  });
+  const remove = el("button", { type: "button", class: "set-button", textContent: "Remove session", title: "Take this session away; its text is put back in the paste box in case you want it again" });
+  remove.addEventListener("click", () => {
+    [pasteText, pasteProblem] = [held!.raw, ""];
+    held = null;
+    saveHeld();
+    paint();
+  });
+  children.push(
+    el("section", { class: "ci-sub" }, [
+      el("div", { class: "tr-planhead" }, [el("h2", {}, [plan.title]), el("span", { class: "tr-progress" }, [`${done} / ${plan.tries.length} done`])]),
+      ...(plan.note ? [el("p", {}, [plan.note])] : []),
+      ...(pasteProblem ? [el("p", { class: "cs-warn" }, [pasteProblem])] : []),
+      el("ol", { class: "tr-plan" }, rows),
+      el("div", { class: "tr-planfoot" }, [clear, remove]),
+      el("p", { class: "hint" }, [
+        `Play top to bottom. O! opens the map in osu!. A try is ticked when a play of that map made after you loaded the session (${new Date(held.loaded_at * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}) reaches oO!ps: the first such play goes to the map's first row, the next to its second. Only plays that left a replay are seen, so tick a try yourself if it was not picked up. Click a played try to open it in the Play inspector. This list was pasted in: the app did not choose or check the maps.`,
+      ]),
+    ]),
+  );
+  root.replaceChildren(...children);
+}
+
 /** How Skip works, said plainly, with the count of hidden maps and a way to bring them back. */
 function skipNote(): HTMLElement {
   const n = hiddenNow().length;
@@ -489,7 +650,8 @@ function paint() {
   const player = currentPlayer();
   const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Training"]), osuLegend()]);
   if (!player) return root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
-  if (problem) return root.replaceChildren(head, el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
+  if (view === "session") return sessionView(head, player.user_id); // works without levels or a rated library
+  if (problem) return root.replaceChildren(head, viewSeg(), el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
   const children: (Node | string)[] = [head];
   children.push(el("p", { class: "hint" }, ["Maps from your own osu!lazer library, chosen by each map's level on a skill against your level on it, in ", termLink("oops-level", "oO!ps points"), ". Ranked maps only, and none you played or were shown here in the last ", String(TRAINER.no_repeat_days), " days. The rules are a first version: say what feels wrong."]));
   const high = sore();
@@ -500,8 +662,7 @@ function paint() {
   if (!skills.some((b) => typeof levels?.boards[b.id]?.level === "number")) {
     return root.replaceChildren(...children, el("p", { class: "empty" }, ["You have no level on any skill yet (see the Skills tab), so there is nothing to choose by."]));
   }
-  const views = seg<"skills" | "pp">("Which trainer", [{ id: "skills", text: "Skill trainer" }, { id: "pp", text: "pp trainer" }], view, (id) => ((view = id), remember(), paint()));
-  children.splice(1, 0, views);
+  children.splice(1, 0, viewSeg());
   const modChips = () =>
     chips("Mods allowed", TRAINER.mods.map((m) => ({ id: m, text: modName(m) })), mods, (id) => {
       const next = mods.includes(id) ? mods.filter((x) => x !== id) : [...mods, id];
@@ -629,10 +790,14 @@ export function initTraining(panel: HTMLElement) {
     if (!root.hidden) refresh();
   });
   document.addEventListener("oops:player-changed", () => {
+    heldFor = null; // the other player's session is read when the tab is next drawn
     ppRun++;
     [levels, data, set, note, ppFound, ppNote, ppSearching, ppProgress] = [null, null, [], "", [], "", false, { done: 0, total: 0 }];
     estimates = new Map();
     if (!root.hidden) refresh();
+  });
+  document.addEventListener("oops:plays-updated", () => {
+    if (!root.hidden && view === "session") paint(); // a try just played gets its tick
   });
   document.addEventListener("oops:checkin-saved", () => {
     if (!root.hidden) refresh();
