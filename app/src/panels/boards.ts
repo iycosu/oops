@@ -1,6 +1,7 @@
 // The Top plays tab: one board at a time. The board's number big at the top,
 // how it moved over time under it, then the best plays on that board.
 import { css, fit } from "../draw";
+import { setProbe } from "../charts";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../data/plays";
@@ -38,7 +39,7 @@ const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("en
 /** A number over time as a line, with its lowest and highest value and first and last day written on. */
 function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: number }[]) {
   const { g, W, H } = fit(canvas, 220);
-  if (points.length < 2) return;
+  if (points.length < 2) return setProbe(canvas, null);
   const lo = Math.min(...points.map((p) => p.value));
   const hi = Math.max(...points.map((p) => p.value));
   const [left, right, top, bottom] = [56, 10, 12, 24];
@@ -65,6 +66,12 @@ function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: numb
   g.fillText(day(points[0].date), left, H - bottom + 6);
   g.textAlign = "right";
   g.fillText(day(points[points.length - 1].date), W - right, H - bottom + 6);
+  // with the pointer: the play under it (plays are spaced evenly), its day and the value after it
+  setProbe(canvas, (x) => {
+    if (x < left || x > W - right) return null;
+    const i = Math.max(0, Math.min(points.length - 1, Math.round(((x - left) / (W - left - right || 1)) * (points.length - 1))));
+    return { x: X(i), top, bottom: H - bottom, title: day(points[i].date), rows: [{ colour: css("--accent"), text: num(points[i].value) }] };
+  });
 }
 
 /** The map (with its mods) a stored play was on: the core's map key as text. */

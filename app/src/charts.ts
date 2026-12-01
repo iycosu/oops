@@ -13,6 +13,100 @@ export interface TimeSeries {
 const short = (v: number) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en-US") : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
 const dayText = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+// ---- reading a graph with the pointer ---------------------------------------------
+//
+// Moving the pointer across a graph shows an upright line and the graph's values
+// there. It stands in for a grid and finer scales. Each drawing says how to read
+// itself by setting a probe; a drawing with nothing to read clears it.
+
+/** What a graph says at one place across it. All positions are in the canvas's own units. */
+export interface Reading {
+  /** where the upright goes */
+  x: number;
+  top: number;
+  bottom: number;
+  /** what the place is: a day, a BPM, a step's name */
+  title: string;
+  rows: { colour?: string; text: string }[];
+}
+
+export type Probe = (x: number) => Reading | null;
+
+const probes = new WeakMap<HTMLCanvasElement, Probe>();
+const tips = new WeakMap<HTMLCanvasElement, { line: HTMLElement; tip: HTMLElement }>();
+
+function hideReading(canvas: HTMLCanvasElement) {
+  const t = tips.get(canvas);
+  if (t) t.line.hidden = t.tip.hidden = true;
+}
+
+/** Say how a canvas is read with the pointer (null: it has nothing to read). */
+export function setProbe(canvas: HTMLCanvasElement, probe: Probe | null) {
+  if (!probe) {
+    probes.delete(canvas);
+    return hideReading(canvas);
+  }
+  const first = !probes.has(canvas) && !tips.has(canvas);
+  probes.set(canvas, probe);
+  if (!first) return;
+  canvas.addEventListener("mouseleave", () => hideReading(canvas));
+  canvas.addEventListener("mousemove", (e) => {
+    const read = probes.get(canvas);
+    const parent = canvas.parentElement;
+    if (!read || !parent) return;
+    const r = canvas.getBoundingClientRect();
+    const k = r.width ? canvas.clientWidth / r.width : 1; // the text-size setting scales the page
+    const at = read((e.clientX - r.left) * k);
+    if (!at || !at.rows.length) return hideReading(canvas);
+    let t = tips.get(canvas);
+    if (!t || !t.line.isConnected) {
+      if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
+      t = { line: document.createElement("div"), tip: document.createElement("div") };
+      t.line.className = "gr-line";
+      t.tip.className = "gr-tip";
+      parent.append(t.line, t.tip);
+      tips.set(canvas, t);
+    }
+    t.line.hidden = t.tip.hidden = false;
+    const [ox, oy] = [canvas.offsetLeft, canvas.offsetTop];
+    Object.assign(t.line.style, { left: `${ox + at.x}px`, top: `${oy + at.top}px`, height: `${at.bottom - at.top}px` });
+    const title = document.createElement("strong");
+    title.textContent = at.title;
+    t.tip.replaceChildren(
+      title,
+      ...at.rows.map((row) => {
+        const line = document.createElement("span");
+        if (row.colour) {
+          const dot = document.createElement("i");
+          dot.style.background = row.colour;
+          line.append(dot);
+        }
+        line.append(row.text);
+        return line;
+      }),
+    );
+    // beside the upright, on whichever side has the room, and off the pointer
+    const leftSide = at.x > canvas.clientWidth / 2;
+    Object.assign(t.tip.style, {
+      top: `${oy + at.top + 6}px`,
+      left: leftSide ? "" : `${ox + at.x + 10}px`,
+      right: leftSide ? `${parent.clientWidth - (ox + at.x) + 10}px` : "",
+    });
+  });
+}
+
+/** The value of a line made of points at `x`, joined straight; null outside the line. */
+function along(points: { x: number; v: number }[], x: number): number | null {
+  if (!points.length || x < points[0].x || x > points[points.length - 1].x) return null;
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    if (x <= b.x) return b.x === a.x ? b.v : a.v + ((x - a.x) / (b.x - a.x)) * (b.v - a.v);
+  }
+  return points[points.length - 1].v;
+}
+
+const fullDay = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+
 function frame(canvas: HTMLCanvasElement, height: number) {
   const { g, W, H } = fit(canvas, height);
   const box = { left: 52, right: 10, top: 10, bottom: 22 };
@@ -23,6 +117,7 @@ function frame(canvas: HTMLCanvasElement, height: number) {
 }
 
 function nothing(canvas: HTMLCanvasElement, height: number, text: string) {
+  setProbe(canvas, null);
   const { g, W, H } = fit(canvas, height);
   g.fillStyle = css("--muted");
   g.font = "13px sans-serif";
@@ -77,6 +172,7 @@ export function drawTime(canvas: HTMLCanvasElement, height: number, series: Time
       g.fillText("0", box.left - 5, Y(0));
     }
   }
+  const drawn: { name: string; colour: string; line: { x: number; v: number }[] }[] = [];
   for (const s of series) {
     const pts = [...s.points].sort((a, b) => a.t - b.t);
     g.strokeStyle = g.fillStyle = s.colour;
@@ -92,6 +188,7 @@ export function drawTime(canvas: HTMLCanvasElement, height: number, series: Time
     }
     // the line: as it is, or a running average of five points
     const line = s.smooth ? pts.map((p, i) => ({ t: p.t, v: avg(pts.slice(Math.max(0, i - 2), i + 3).map((q) => q.v)) })) : pts;
+    drawn.push({ name: s.name, colour: s.colour, line: line.map((p) => ({ x: p.t, v: p.v })) });
     g.lineWidth = 1.8;
     g.lineJoin = "round";
     g.beginPath();
@@ -105,6 +202,17 @@ export function drawTime(canvas: HTMLCanvasElement, height: number, series: Time
   }
   axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), dayText(from), dayText(to));
   legend(g, W, box, series);
+  // with the pointer: the day, and each line's value on it
+  setProbe(canvas, (x) => {
+    if (x < box.left || x > W - box.right) return null;
+    const t = from + ((x - box.left) / (W - box.left - box.right || 1)) * (to - from);
+    const rows = drawn.flatMap((d) => {
+      // a line of one point is read within a day of it
+      const v = d.line.length === 1 ? (Math.abs(X(d.line[0].x) - x) <= 6 ? d.line[0].v : null) : along(d.line, t);
+      return v === null ? [] : [{ colour: d.colour, text: series.length > 1 || d.name ? `${d.name ? d.name + ": " : ""}${fmt(v)}` : fmt(v) }];
+    });
+    return { x, top: box.top, bottom: H - box.bottom, title: fullDay(t), rows };
+  });
   return spots;
 }
 
@@ -208,6 +316,16 @@ export function drawRows(canvas: HTMLCanvasElement, height: number, labels: stri
     g.fillText(mark.text, x + (right ? 5 : -5), box.top + 3);
   }
   legend(g, W, box, series);
+  // with the pointer: the step under it, and each line's value there
+  setProbe(canvas, (x) => {
+    if (x < box.left || x > W - box.right) return null;
+    const i = Math.max(0, Math.min(labels.length - 1, Math.floor((x - box.left) / step)));
+    const rows = series.flatMap((s) => {
+      const v = s.values[i];
+      return typeof v === "number" ? [{ colour: s.colour, text: `${series.length > 1 && s.name ? s.name + ": " : ""}${fmt(v)}` }] : [];
+    });
+    return { x: X(i), top: box.top, bottom: H - box.bottom, title: labels[i], rows };
+  });
 }
 
 /** Shares of a whole as labelled horizontal bars. */
@@ -415,6 +533,19 @@ export function drawLimit(canvas: HTMLCanvasElement, height: number, lines: Limi
   g.font = "11px ui-monospace, monospace";
   g.textBaseline = "top";
   g.textAlign = "center";
+  // with the pointer: the BPM, and each line's timing kept and miss rate there
+  setProbe(canvas, (x) => {
+    if (x < left || x > W - right) return null;
+    const bpm = b0 + ((x - left) / (W - left - right || 1)) * (b1 - b0);
+    const read = (l: LimitLine, pick: (r: LimitLine["rows"][number]) => number | null) =>
+      along(l.rows.flatMap((r) => { const v = pick(r); return typeof v === "number" ? [{ x: r.bpm, v }] : []; }), bpm);
+    const rows = drawn.flatMap((l) => {
+      const [timing, miss] = [read(l, (r) => r.timingLine), misses ? read(l, (r) => r.missLine) : null];
+      const said = [...(timing === null ? [] : [`timing kept ${pct(timing)}`]), ...(miss === null ? [] : [`misses ${pct(miss)}`])];
+      return said.length ? [{ colour: l.colour, text: `${l.name}: ${said.join(", ")}` }] : [];
+    });
+    return { x, top: parts[0].y0, bottom: parts[parts.length - 1].y0 + parts[parts.length - 1].h, title: `${Math.round(bpm)} BPM`, rows };
+  });
   const every = (b1 - b0) / 10 > (W - left - right) / 46 ? 20 : 10;
   for (let b = Math.ceil(b0 / every) * every; b <= b1; b += every) g.fillText(String(b), X(b), H - bottom + 5);
 }
