@@ -2114,6 +2114,19 @@ td.none {
   padding: 6px 9px;
   font-size: 12px;
   line-height: 1.35;
+
+/* the tag that follows the pointer along a check-in slider: the score and what it means */
+.ci-row {
+  position: relative;
+}
+
+.ci-tag {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  z-index: 4;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  font-size: 12px;
   white-space: nowrap;
   color: var(--text);
   background: var(--bg);
@@ -2132,5 +2145,12 @@ td.none {
 
 .gr-line[hidden],
 .gr-tip[hidden] {
+
+.ci-tag.ci-tag-strong {
+  font-weight: 700;
+  border-color: var(--accent);
+}
+
+.ci-tag[hidden] {
   display: none;
 }
