@@ -2068,3 +2068,12 @@ td.none {
 .bd-total .term {
   font-size: 1.4rem;
 }
+
+.st-ack {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}

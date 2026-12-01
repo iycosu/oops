@@ -3,7 +3,7 @@
 import { drawRows } from "../charts";
 import { css } from "../draw";
 import { sessions, type Play, type Session } from "../data/plays";
-import { STRAIN, STRAIN_WARNING, fixStrain, limitsOn, loadFixed, loadStrain, strainFreeze, strainOn, strainOpen, strainStep, strainWaiting, type Dated, type Fixed, type Limits, type PlayStrain } from "../data/strain";
+import { STRAIN, STRAIN_WARNING, fixStrain, limitsOn, loadFixed, loadStrain, strainFreeze, strainOn, strainOpen, strainRead, setStrainRead, strainStep, strainWaiting, type Dated, type Fixed, type Limits, type PlayStrain } from "../data/strain";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -78,20 +78,37 @@ function card(title: string, mine: number, usual: number | null, peak: number): 
   ]);
 }
 
+/** The warning as it stands on the tab: with an "I acknowledge this" box until that is ticked. */
+function warningHere(): HTMLElement {
+  const box = strainWarning();
+  if (strainRead()) return box;
+  const tick = el("input", { type: "checkbox" });
+  tick.addEventListener("change", () => {
+    if (!tick.checked) return;
+    setStrainRead(true);
+    paint();
+  });
+  box.append(el("label", { class: "st-ack" }, [tick, " I acknowledge this"]));
+  return box;
+}
+
 function paint() {
   if (!root || root.hidden) return;
   const head = el("h1", {}, ["Strain"]);
   const player = currentPlayer();
-  const children: (Node | string)[] = [head, strainWarning()];
-  if (!player) return root.replaceChildren(...children, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
-  if (problem) return root.replaceChildren(...children, el("p", { class: "empty" }, [`Strain can't be shown: ${problem}`]));
+  // the warning stays on top until it is acknowledged; after that it sits under all the data
+  const read = strainRead();
+  const children: (Node | string)[] = read ? [head] : [head, warningHere()];
+  const done = () => root.replaceChildren(...children, ...(read ? [warningHere()] : []));
+  if (!player) return (children.push(el("p", { class: "empty" }, ["Choose your player first (Settings)."])), done());
+  if (problem) return (children.push(el("p", { class: "empty" }, [`Strain can't be shown: ${problem}`])), done());
   if (working) children.push(el("p", { class: "hint" }, [working]));
-  if (!loaded) return root.replaceChildren(...children, el("p", { class: "hint" }, ["Reading your plays…"]));
+  if (!loaded) return (children.push(el("p", { class: "hint" }, ["Reading your plays…"])), done());
   const since = Date.now() / 1000 - STRAIN.days * 86400;
   const plays = allPlays().filter((p) => p.date >= since);
-  if (!fixed.size) return root.replaceChildren(...children, el("p", { class: "empty" }, [working ? "Nothing to show until every play has been measured: each play is counted against the plays of the 28 days before it, so those have to be in first." : `No plays of the last ${STRAIN.days} days have been measured yet, so there is nothing to show.`]));
+  if (!fixed.size) return (children.push(el("p", { class: "empty" }, [working ? "Nothing to show until every play has been measured: each play is counted against the plays of the 28 days before it, so those have to be in first." : `No plays of the last ${STRAIN.days} days have been measured yet, so there is nothing to show.`])), done());
 
-  children.push(
+  const measures =
     el("section", { class: "ci-sub" }, [
       el("h2", {}, ["What it measures"]),
       el("p", { class: "hint" }, [
@@ -104,13 +121,12 @@ function paint() {
         el("strong", {}, ["The scale is fixed."]),
         ` A play is counted once, against the limits of its own day (the ${STRAIN.limit_days} days before it), and that number is kept: when your limits rise later, the strain it took to raise them does not get smaller. For plays from before you switched the tab on, the limits of their time are a best guess worked out the same way from the plays around them.`,
       ]),
-    ]),
-  );
+    ]);
 
   const grouped = sessions(plays); // newest first
   const sums = grouped.map(sessionSum);
   const withData = grouped.map((s, i) => ({ s, sum: sums[i] })).filter((x) => x.sum.plays > 0);
-  if (!withData.length) return root.replaceChildren(...children, el("p", { class: "empty" }, ["None of your recent plays has been measured yet."]));
+  if (!withData.length) return (children.push(el("p", { class: "empty" }, ["None of your recent plays has been measured yet."]), measures), done());
 
   // the latest session against the usual one
   const [latest, ...earlier] = withData;
@@ -180,7 +196,8 @@ function paint() {
       ]),
     ]),
   );
-  root.replaceChildren(...children);
+  children.push(measures); // the explanation comes after the data
+  done();
   requestAnimationFrame(() => {
     const colours = [css("--accent"), css("--hit-300")];
     drawRows(perPlay, 180, inSession.map((_, i) => String(i + 1)), [
