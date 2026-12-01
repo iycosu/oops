@@ -218,3 +218,24 @@ No output of an existing call changes.
 `boards.json` `fit_wants`: `map_statuses`, `signed_in_needed`, `header_reasons_allowed` (header reasons the fit takes anyway; none), `harmless_mods_left_out` (NF), `read_mods_left_out` (DA), `standard_mod_settings_only`, `map_file_travels`, `rule_version`.
 
 `boards.json` `trainer`: `zone_distance` (words), `zone_target_points`, `zone_half_width_points`, `playable_points` (low and high end of "hard but playable", from the fit's players). Read by the app from the loaded release; no call.
+
+## Core 1.0.13 (2026-11-30)
+The `stats` block is format 7: it also holds `jumps` (hits on steady jumps outside runs, by the jump's BPM = 30000 / gap, and by whether the key was the same as on the note before).
+
+`skill_stats`: new `speed.limit` (iyc 2026-11-30 18:13). Per kind (`bursts` = runs of 5 to 8, `streams` = 9 to 20, `long_streams` = 21 and more, `single_tap`, `single_tap_key_1`, `single_tap_key_2`):
+
+| field | meaning |
+|---|---|
+| `curve` | rows per step of 10 BPM with at least 150 notes: `bpm` (the middle of the step), `notes`, `timing_marks` (marks kept on the notes that were hit), `timing_marks_one_way` (the same made to run one way: the line to draw); for runs also `miss_rate`, `miss_rate_one_way`; for `single_tap` also `single_tapped_share` |
+| `own_timing_marks`, `own_miss_rate` | the player's own level: the slow end of the one-way lines |
+| `timing_limit_bpm` | where the timing marks are 10 points under the own level; None unless `timing_status` is `found` |
+| `miss_limit_bpm` | where the miss rate is twice the own rate (runs only) |
+| `timing_status`, `miss_status` | `found`, `not_reached` (the data stops first), `too_few` (fewer than 4 steps with enough notes), `not_measured` (misses of jumps) |
+| `fastest_bpm` | the last step with enough notes |
+
+`speed.limit.rule` repeats the settings used; they live in `boards.json` `skill_stats`: `limit_step_bpm`, `limit_from_bpm`, `limit_min_notes`, `limit_min_steps`, `limit_timing_drop`, `limit_miss_factor`, `jump_gap_min_ms`, `jump_gap_max_ms`, `jump_gap_tol`.
+
+## Core 1.0.14 (2026-11-30)
+The `stats` block is format 8: it also holds `runs_key` (the notes of alternating runs by the key whose note it is; a run is alternating when at least `alternating_share` = 0.8 of its neighbouring hits change key; a missed note belongs to the key whose turn it was).
+
+`skill_stats` `speed.limit` has six more kinds, same fields as `bursts`: `bursts_key_1`, `bursts_key_2`, `streams_key_1`, `streams_key_2`, `long_streams_key_1`, `long_streams_key_2` (iyc 2026-11-30 18:30).

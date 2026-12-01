@@ -35,7 +35,7 @@ The release comes with three reference plays and the exact outputs the three cal
 
 ## Where the model's core comes from
 
-The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.12, fit v13, copied 2026-11-30). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
+The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.14, fit v13, copied 2026-11-30). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
 
 ## Where `lazerpp/` comes from
 

@@ -1,7 +1,7 @@
 // The Skills tab: a sidebar of skills, a time range, and a page of graphs per
 // skill. General's page is every skill's level over time. Every number on the
 // skill pages is worked out by the model's core; this file only draws.
-import { drawLanding, drawRows, drawShares, drawTime, type Spot, type TimeSeries } from "../charts";
+import { drawLanding, drawLimit, drawRows, drawShares, drawTime, type LimitLine, type Spot, type TimeSeries } from "../charts";
 import { keepPlace, recordPlace } from "../nav";
 import { css } from "../draw";
 import { termLink } from "../data/glossary";
@@ -30,15 +30,19 @@ interface Ctx {
   all: Boards | null;
   /** one entry per session in the range, oldest first */
   sessions: { t: number; boards: Boards }[];
+  /** one entry per stretch of four weeks in the range, oldest first, for numbers a session is too thin for */
+  stretches: { t: number; boards: Boards }[];
 }
 
 interface Graph {
   id: string;
   title: string;
-  /** one or two plain sentences under the graph */
-  note: string;
+  /** one or two plain sentences under the graph; may depend on the numbers shown */
+  note: string | ((ctx: Ctx) => (Node | string)[]);
   /** may give back where each session's point was drawn, which makes the points clickable */
   draw: (canvas: HTMLCanvasElement, height: number, ctx: Ctx) => Spot[] | void;
+  /** the least height of the drawing in pixels, for a graph that holds more than one plot */
+  tall?: number;
 }
 
 let root: HTMLElement;
@@ -169,6 +173,98 @@ function gapGraph(board: string, name: string): Graph {
   };
 }
 
+// ---- the limit graphs of the Speed page (the core's speed.limit) ----------------------
+
+interface Limit {
+  curve?: Record<string, unknown>[];
+  timing_limit_bpm?: number | null;
+  miss_limit_bpm?: number | null;
+  timing_status?: string;
+  miss_status?: string;
+  fastest_bpm?: number | null;
+}
+
+function limitOf(boards: Boards | null, kind: string): Limit | null {
+  const o = (boards?.speed?.limit ?? null) as Record<string, Limit> | null;
+  return o && o[kind] && typeof o[kind] === "object" ? o[kind] : null;
+}
+
+/** One of a kind's two numbers in words: the BPM, or why there is none. */
+function limitSays(l: Limit | null, which: "timing" | "miss"): string {
+  const status = which === "timing" ? l?.timing_status : l?.miss_status;
+  const v = n(which === "timing" ? l?.timing_limit_bpm : l?.miss_limit_bpm);
+  if (status === "found" && v !== null) return `${Math.round(v)} BPM`;
+  if (status === "not_reached") return `above ${Math.round(n(l?.fastest_bpm) ?? 0)} BPM`;
+  return "too few notes";
+}
+
+/** The rule's numbers in words, from the core's answer. */
+function limitRule(boards: Boards | null): { drop: string; factor: string } {
+  const r = ((boards?.speed?.limit as Record<string, unknown> | undefined)?.rule ?? {}) as Record<string, unknown>;
+  const [drop, factor] = [n(r.timing_drop), n(r.miss_factor)];
+  return {
+    drop: drop === null ? "well" : `${Math.round(drop * 100)} points`,
+    factor: factor === null ? "well above" : factor === 2 ? "twice" : `${factor} times`,
+  };
+}
+
+/** One kind of tapping: both keys together and each key alone, against BPM, with their limits. */
+function limitGraph(kind: string, title: string, what: string, misses: boolean): Graph {
+  const kinds = [{ id: kind, name: "Both keys" }, { id: `${kind}_key_1`, name: "Key 1" }, { id: `${kind}_key_2`, name: "Key 2" }];
+  return {
+    id: `limit-${kind}`, title, tall: misses ? 330 : 250,
+    note: (ctx) => {
+      const rule = limitRule(ctx.all);
+      const l = limitOf(ctx.all, kind);
+      const stops = l && (l.timing_status === "not_reached" || (misses && l.miss_status === "not_reached")) ? ` Your plays stop before your limit; it is above ${Math.round(n(l.fastest_bpm) ?? 0)} BPM.` : "";
+      return [
+        `${what} Where your timing${misses ? " and your misses fall" : " falls"} away from your own level at slower speeds. Not a hard wall: with more fast plays the number can move.${stops} Timing limit: timing kept ${rule.drop} under your slow-speed level. ${misses ? `Miss limit: ${rule.factor} your slow-speed miss rate.` : "No miss limit: misses on jumps are aim misses."} `,
+        termLink("bpm-limit", "How the limits are worked out"),
+      ];
+    },
+    draw: (canvas, height, ctx) => {
+      const colours = COLOURS();
+      const lines: LimitLine[] = kinds.map((k, i) => {
+        const l = limitOf(ctx.all, k.id);
+        return {
+          name: k.name,
+          colour: colours[i % colours.length],
+          rows: (l?.curve ?? []).flatMap((r) => {
+            const bpm = n(r.bpm);
+            return bpm === null ? [] : [{ bpm, timing: n(r.timing_marks), timingLine: n(r.timing_marks_one_way), miss: n(r.miss_rate), missLine: n(r.miss_rate_one_way) }];
+          }),
+          timingLimit: l?.timing_status === "found" ? n(l.timing_limit_bpm) : null,
+          missLimit: l?.miss_status === "found" ? n(l.miss_limit_bpm) : null,
+          says: misses ? `timing ${limitSays(l, "timing")}, misses ${limitSays(l, "miss")}` : `timing ${limitSays(l, "timing")}`,
+        };
+      });
+      drawLimit(canvas, height, lines, misses);
+    },
+  };
+}
+
+/** A limit of each kind of tapping, both keys together, one point per four weeks. */
+function limitsOverTime(which: "timing" | "miss"): Graph {
+  const kinds = [{ id: "bursts", name: "bursts" }, { id: "streams", name: "streams" }, { id: "long_streams", name: "long streams" }, ...(which === "timing" ? [{ id: "single_tap", name: "single tapping" }] : [])];
+  return {
+    id: `limit-time-${which}`, title: which === "timing" ? "Timing limits over time" : "Miss limits over time",
+    note: `Your ${which === "timing" ? "timing" : "miss"} limit on each kind of tapping, both keys together, worked out from four weeks of plays at a time and joined by a line. A few weeks rarely hold enough notes near the limit, so expect gaps and bumps; stretches without a number are skipped. The 2-week and 4-week ranges give one point.`,
+    draw: (canvas, height, ctx) => {
+      const colours = COLOURS();
+      const series: TimeSeries[] = kinds.map((k, i) => ({
+        name: k.name,
+        colour: colours[i % colours.length],
+        points: ctx.stretches.flatMap((s) => {
+          const l = limitOf(s.boards, k.id);
+          const v = (which === "timing" ? l?.timing_status : l?.miss_status) === "found" ? n(which === "timing" ? l?.timing_limit_bpm : l?.miss_limit_bpm) : null;
+          return v === null ? [] : [{ t: s.t, v }];
+        }),
+      }));
+      drawTime(canvas, height, series, ctx.from, ctx.to, (v) => v.toFixed(0));
+    },
+  };
+}
+
 // ---- the graphs of each skill -------------------------------------------------------
 
 const usual = "One point per session, with a line through them; click a point to open that session.";
@@ -206,6 +302,12 @@ function graphsOf(board: string, name: string): Graph[] {
         bySteps("timing-bpm", "Timing by BPM", `Unstable rate on the same notes, by the run's BPM. Lower is steadier. ${pooled}`, "speed.by_bpm", (r) => String(n(r.low) ?? ""), [{ name: "unstable rate", value: (r) => n(r.unstable_rate) }], ur),
         overTime("comfort", "Comfort BPM, short bursts", `The highest BPM at which your runs of 5 to 8 notes kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes: the bar is meant to be high. ${usual}`, [{ name: "BPM", path: "speed.comfort_bpm_bursts" }], (v) => v.toFixed(0)),
         overTime("peak", "Peak tap rate", `Your fastest five hits in a row, as a BPM, by when the keys went down. ${usual}`, [{ name: "BPM", path: "speed.peak_bpm_five_hits" }], (v) => v.toFixed(0)),
+        limitGraph("bursts", "Limit: bursts", "Runs of 5 to 8 notes.", true),
+        limitGraph("streams", "Limit: streams", "Runs of 9 to 20 notes.", true),
+        limitGraph("long_streams", "Limit: long streams", "Runs of 21 notes and more.", true),
+        limitGraph("single_tap", "Limit: single tapping", "Jumps in a steady rhythm hit with the same key as the note before; the BPM is the jumps' own, so 240 means notes 125 ms apart.", false),
+        limitsOverTime("timing"),
+        limitsOverTime("miss"),
       ];
     case "streams":
       return [
@@ -331,7 +433,8 @@ function tile(g: Graph, ctx: Ctx, onOpen?: () => void): HTMLElement {
     paint();
   });
   const body = el("div", { class: "sk-body" }, [canvas]);
-  const box = el("section", { class: "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, el("p", { class: "hint" }, [g.note])]);
+  if (g.tall) body.style.minHeight = `${g.tall}px`;
+  const box = el("section", { class: "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, el("p", { class: "hint" }, typeof g.note === "string" ? [g.note] : g.note(ctx))]);
   if (onOpen) {
     body.classList.add("sk-open");
     body.title = "Open this skill's page";
@@ -411,7 +514,8 @@ function paint() {
   const ctx: Ctx = {
     from, to, levels: l,
     all: all && all.plays > 0 ? all.boards : null,
-    sessions: (stats?.groups ?? []).filter((g) => g.id !== "all" && g.plays > 0).map((g) => ({ t: Number(g.id), boards: g.boards })).sort((a, b) => a.t - b.t),
+    sessions: (stats?.groups ?? []).filter((g) => g.id !== "all" && !g.id.startsWith(STRETCH) && g.plays > 0).map((g) => ({ t: Number(g.id), boards: g.boards })).sort((a, b) => a.t - b.t),
+    stretches: (stats?.groups ?? []).filter((g) => g.id.startsWith(STRETCH) && g.plays > 0).map((g) => ({ t: Number(g.id.slice(STRETCH.length)), boards: g.boards })).sort((a, b) => a.t - b.t),
   };
 
   const name = page === "general" ? "General" : (skills.find((b) => b.id === page)?.name ?? page);
@@ -475,16 +579,30 @@ function open(id: string) {
   root.scrollTop = 0;
 }
 
-/** Ask the core for the range's numbers: one group per session and one for the whole range. */
+const STRETCH = "stretch:"; // a group of four weeks of plays; what follows is the middle of the stretch, in seconds
+const STRETCH_DAYS = 28;
+
+/** The range cut into stretches of four weeks, counted back from now; a range shorter than that is one stretch. */
+function stretches(plays: { date: number; replay_hash: string }[], from: number, to: number): { id: string; plays: string[] }[] {
+  const out: { id: string; plays: string[] }[] = [];
+  for (let end = to; end > from; end -= STRETCH_DAYS * 86400) {
+    const start = Math.max(from, end - STRETCH_DAYS * 86400);
+    const inside = plays.filter((p) => p.date >= start && p.date < end);
+    if (inside.length) out.push({ id: `${STRETCH}${Math.round((start + end) / 2)}`, plays: inside.map((p) => p.replay_hash) });
+  }
+  return out;
+}
+
+/** Ask the core for the range's numbers: one group for the whole range, one per session, and one per four weeks. */
 async function refreshStats() {
   const player = currentPlayer();
   if (!player || !levels || page === "general") return;
-  const { from } = span();
+  const { from, to } = span();
   const inRange = allPlays().filter((p) => p.date >= from && p.stats);
   const want = `${player.user_id}:${range}:${inRange.length}:${inRange.reduce((a, p) => Math.max(a, p.date), 0)}`;
   if (want === statsFor && stats) return;
   const run = ++loading;
-  const groups = [{ id: "all", plays: inRange.map((p) => p.replay_hash) }, ...sessions(inRange).map((s) => ({ id: String(s.start), plays: s.plays.map((p) => p.replay_hash) }))];
+  const groups = [{ id: "all", plays: inRange.map((p) => p.replay_hash) }, ...sessions(inRange).map((s) => ({ id: String(s.start), plays: s.plays.map((p) => p.replay_hash) })), ...stretches(inRange, from, to + 1)];
   stats = null;
   statsProblem = "";
   paint();

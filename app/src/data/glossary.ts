@@ -35,6 +35,19 @@ export const TERMS: Term[] = [
     ],
   },
   {
+    id: "bpm-limit",
+    name: "BPM limit (Speed page)",
+    also: ["limit", "wall", "bpm wall", "timing limit", "miss limit", "single tapping", "key 1", "key 2"],
+    text: [
+      "The speed where your tapping falls off a cliff, measured against yourself. It is not a hard wall and not a comfort speed: it is where you are clearly worse than you are at slower speeds.",
+      "Your notes are grouped by BPM as played (Double Time counted) in equal steps; steps with too few notes are left out. Your own level is how you do at the slow end. The timing limit is the BPM where the timing you keep on the notes you hit has dropped a set amount under that level. The miss limit is the BPM where your miss rate is a set multiple of your slow-speed rate; every miss counts, aim misses too. The amounts are the model release's and are printed under each graph.",
+      "On the graphs, the dots are what you played in each step and the line is the same made to run one way, never better at a faster speed. A dashed upright marks a limit. \"Above 225 BPM\" means your plays stop before your limit, with 225 the fastest step that had enough notes. \"Too few notes\" means there were not enough steps to say anything.",
+      "There is a graph for bursts (runs of 5 to 8 notes), streams (9 to 20), long streams (21 and more) and single tapping: jumps in a steady rhythm hit with the same key as the note before, where the BPM is the jumps' own, so 240 means notes 125 ms apart. Single tapping has no miss limit because a missed jump is an aim miss.",
+      "Each graph shows both keys together and each key alone. Inside a run, a key's notes are counted only when the run was alternated, and a missed note belongs to the key whose turn it was.",
+      "Short time ranges swing and often give no number, because a few weeks rarely hold enough notes near the limit. The numbers have so far been checked on one player's plays only.",
+    ],
+  },
+  {
     id: "oops-level",
     name: "oO!ps level and points",
     also: ["level", "skills", "points", "board", "value"],
