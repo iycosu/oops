@@ -206,9 +206,28 @@ export function strainOn(): boolean {
   }
 }
 
+/** Whether the player has ticked "I acknowledge this" under the warning on the Strain tab. */
+export function strainRead(): boolean {
+  try {
+    return localStorage.getItem("oops.strain.read") === "yes";
+  } catch {
+    return false;
+  }
+}
+
+export function setStrainRead(read: boolean) {
+  try {
+    if (read) localStorage.setItem("oops.strain.read", "yes");
+    else localStorage.removeItem("oops.strain.read");
+  } catch {
+    // it is asked again next time
+  }
+}
+
 export function setStrainOn(on: boolean) {
   try {
     localStorage.setItem("oops.strain", on ? "on" : "off");
+    if (!on) localStorage.removeItem("oops.strain.read"); // switching the tab on again shows the warning on top again
   } catch {
     // it holds until the app is closed
   }
