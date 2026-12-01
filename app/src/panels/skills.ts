@@ -130,16 +130,27 @@ function overTime(id: string, title: string, note: string, lines: { name: string
 }
 
 /** A number against labelled steps, from the whole range's plays added together. */
-function bySteps(id: string, title: string, note: string, path: string, label: (row: Record<string, unknown>) => string, lines: { name: string; value: (row: Record<string, unknown>) => number | null }[], fmt?: (v: number) => string, least = 20): Graph {
+function bySteps(id: string, title: string, note: string, path: string, label: (row: Record<string, unknown>) => string, lines: { name: string; value: (row: Record<string, unknown>) => number | null }[], fmt?: (v: number) => string, least = 20, mark?: (rows: Record<string, unknown>[]) => { at: number; text: string } | null): Graph {
   return {
     id, title, note,
     draw: (canvas, height, ctx) => {
       // a step with very few notes says nothing: it is left out
       const rows = rowsAt(ctx.all, path).filter((r) => (n(r.notes) ?? least) >= least);
       const colours = COLOURS();
-      drawRows(canvas, height, rows.map(label), lines.map((l, i) => ({ name: l.name, colour: colours[i % colours.length], values: rows.map(l.value) })), fmt);
+      drawRows(canvas, height, rows.map(label), lines.map((l, i) => ({ name: l.name, colour: colours[i % colours.length], values: rows.map(l.value) })), fmt, mark?.(rows));
     },
   };
+}
+
+/** Where "no change of speed" falls among the steps of the change-of-speed graph (between two steps when its own step is left out). */
+function evenSpacing(rows: Record<string, unknown>[]): { at: number; text: string } | null {
+  const d = rows.map((r) => n(r.doublings));
+  if (!d.length || d.some((v) => v === null)) return null;
+  const list = d as number[];
+  const i = list.findIndex((v) => v >= 0);
+  if (i < 0 || list[0] > 0) return null; // every step is on one side of it
+  const at = list[i] === 0 || i === 0 ? i : i - 1 + (0 - list[i - 1]) / (list[i] - list[i - 1]);
+  return { at, text: "even spacing" };
 }
 
 /** A skill's level after each counted play in the range. */
@@ -289,9 +300,9 @@ function graphsOf(board: string, name: string): Graph[] {
         overTime("press-share", "Speed left at the press", `How much of the cursor's top speed on the move into a note is still there when the key goes down. Lower means the braking was done before the press. ${usual}`, [{ name: "share of top speed", path: "aim_control.cursor.press_share_of_top" }], pct),
         overTime("speeds", "Cursor speed into a note", `The cursor's top speed on the move into a note and its speed when the key goes down, in circle radii per second. ${usual}`, [{ name: "top speed", path: "aim_control.cursor.top_speed" }, { name: "speed at the press", path: "aim_control.cursor.press_speed" }], (v) => v.toFixed(1)),
         overTime("braking", "Hardest braking", `The hardest braking on the move into a note, in radii per second squared. ${usual}`, [{ name: "braking", path: "aim_control.cursor.hardest_braking" }], (v) => v.toFixed(0)),
-        bySteps("speed-change", "Aim misses after a change of speed", `Notes grouped by how the speed of the move into them compares with the move before: slower on the left, the same in the middle, faster on the right. ${pooled}`,
+        bySteps("speed-change", "Aim misses after a change of speed", `Notes grouped by how the speed of the move into them compares with the move before: slower on the left, faster on the right. The dashed line is no change: the same speed as the move before, which at a steady rhythm is even spacing. ${pooled}`,
           "aim_control.by_speed_change", (r) => { const x = n(r.speed_ratio) ?? 1; return x >= 1 ? `×${x >= 10 ? x.toFixed(0) : x.toFixed(1)}` : `÷${(1 / x).toFixed(1)}`; },
-          [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct),
+          [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct, 20, evenSpacing),
         bySteps("angle", "Aim misses by angle", `Notes grouped by the turn at the note before, in degrees: 0 is straight on, 180 is straight back. ${pooled}`,
           "aim_control.by_angle", (r) => String(n(r.low_deg) ?? ""), [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct),
       ];

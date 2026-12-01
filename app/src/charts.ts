@@ -141,7 +141,7 @@ function legend(g: CanvasRenderingContext2D, W: number, box: { right: number; to
 }
 
 /** Values against a list of labelled steps (BPM bands, stream lengths, angles): bars for one series, lines for more. */
-export function drawRows(canvas: HTMLCanvasElement, height: number, labels: string[], series: { name: string; colour: string; values: (number | null)[] }[], fmt: (v: number) => string = short) {
+export function drawRows(canvas: HTMLCanvasElement, height: number, labels: string[], series: { name: string; colour: string; values: (number | null)[] }[], fmt: (v: number) => string = short, mark?: { at: number; text: string } | null) {
   const all = series.flatMap((s) => s.values).filter((v): v is number => typeof v === "number");
   if (!labels.length || !all.length) return nothing(canvas, height, "Nothing to show in this time range");
   const { g, W, H, box } = frame(canvas, height);
@@ -190,6 +190,23 @@ export function drawRows(canvas: HTMLCanvasElement, height: number, labels: stri
   labels.forEach((text, i) => {
     if (i % every === 0) g.fillText(text, X(i), H - box.bottom + 5);
   });
+  // a named upright at one place along the steps (`at` counts steps from the first one, and may fall between two)
+  if (mark && mark.at >= -0.5 && mark.at <= labels.length - 0.5) {
+    const x = X(mark.at);
+    g.strokeStyle = g.fillStyle = css("--text");
+    g.lineWidth = 1.2;
+    g.setLineDash([5, 4]);
+    g.beginPath();
+    g.moveTo(x, box.top);
+    g.lineTo(x, H - box.bottom);
+    g.stroke();
+    g.setLineDash([]);
+    g.font = "11px sans-serif";
+    g.textBaseline = "top";
+    const right = x < (W + box.left - box.right) / 2;
+    g.textAlign = right ? "left" : "right";
+    g.fillText(mark.text, x + (right ? 5 : -5), box.top + 3);
+  }
   legend(g, W, box, series);
 }
 
