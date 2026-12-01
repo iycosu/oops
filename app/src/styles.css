@@ -2114,6 +2114,26 @@ td.none {
   padding: 6px 9px;
   font-size: 12px;
   line-height: 1.35;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.gr-tip i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+
+.gr-line[hidden],
+.gr-tip[hidden] {
+  display: none;
+}
 
 /* the tag that follows the pointer along a check-in slider: the score and what it means */
 .ci-row {
@@ -2135,17 +2155,6 @@ td.none {
   pointer-events: none;
 }
 
-.gr-tip i {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 6px;
-  border-radius: 2px;
-}
-
-.gr-line[hidden],
-.gr-tip[hidden] {
-
 .ci-tag.ci-tag-strong {
   font-weight: 700;
   border-color: var(--accent);
@@ -2153,6 +2162,7 @@ td.none {
 
 .ci-tag[hidden] {
   display: none;
+}
 
 /* Training: a pasted session */
 .tr-paste {
