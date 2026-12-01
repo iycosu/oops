@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRAINER, buildSet, focusBoards, pickFor, mostLike, ppGain, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type Candidate, type PpSource } from "./data/trainer";
+import { TRAINER, ZONE, useReleaseZone, buildSet, focusBoards, pickFor, mostLike, ppGain, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type Candidate, type PpSource } from "./data/trainer";
 
 const boards = ["general", "aim", "aim_control", "speed", "streams", "spaced_streams", "finger_control", "reading", "slider_tech"];
 const levels: Record<string, number | null> = { general: 600, aim: 500, aim_control: 520, speed: 540, streams: 700, spaced_streams: 710, finger_control: 720, reading: 730, slider_tech: 740 };
@@ -29,9 +29,18 @@ describe("the trainer's choice of a map", () => {
   const [low, high] = zone(ask());
   const mid = 500 + (low + high) / 2;
   it("the zone sits around the target the player set", () => {
-    expect(zone(ask({ target: 150 }))).toEqual([150 - TRAINER.zone_half_width_points, 150 + TRAINER.zone_half_width_points]);
-    expect(zone(ask({ target: 300 }))[0]).toBe(300 - TRAINER.zone_half_width_points);
+    expect(zone(ask({ target: 150 }))).toEqual([150 - ZONE.half_width, 150 + ZONE.half_width]);
+    expect(zone(ask({ target: 300 }))[0]).toBe(300 - ZONE.half_width);
     expect(zone(ask({ lighter: true }))[0]).toBe(low + TRAINER.lighter_shift_points);
+  });
+  it("the zone's width and starting target are the release's once the core has answered", () => {
+    const was = { ...ZONE };
+    useReleaseZone({ zone_target_points: 200, zone_half_width_points: 100, playable_points: [100, 300] });
+    expect([ZONE.target, ZONE.half_width, ZONE.from_release]).toEqual([200, 100, true]);
+    expect(zone(ask({ target: 200 }))).toEqual([100, 300]);
+    Object.assign(ZONE, was);
+    useReleaseZone(null); // no block: nothing changes
+    expect(ZONE.half_width).toBe(was.half_width);
   });
   it("takes a map inside the zone above the player's level, under an allowed mod", () => {
     const list = [cand("easy", "", 500 + low - 300), cand("fits", "", mid), cand("hard", "", 500 + high + 400), cand("dt", "DT", mid)];

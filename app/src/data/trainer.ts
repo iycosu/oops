@@ -8,6 +8,24 @@ import type { Player } from "./player";
 
 export const TRAINER = settings;
 
+/**
+ * The zone: how far above the player's level a map's level should sit, how
+ * wide the zone is, and the range the fit's players show to be hard but
+ * playable. These are the release's (boards.json, "trainer"), read through
+ * the core by `useReleaseZone`; the values here only stand until it answers
+ * (and in the example outside the desktop app).
+ */
+export const ZONE = { target: 150, half_width: 50, playable: [100, 300] as [number, number], from_release: false };
+
+/** Take the zone from the loaded release. */
+export function useReleaseZone(block: { zone_target_points?: number; zone_half_width_points?: number; playable_points?: [number, number] } | null | undefined) {
+  if (!block) return;
+  if (typeof block.zone_target_points === "number") ZONE.target = block.zone_target_points;
+  if (typeof block.zone_half_width_points === "number") ZONE.half_width = block.zone_half_width_points;
+  if (Array.isArray(block.playable_points) && block.playable_points.length === 2) ZONE.playable = block.playable_points;
+  ZONE.from_release = true;
+}
+
 /** How a mod combination is named on screen. */
 export const modName = (mods: string) => (mods === "" ? "No mod" : (mods.match(/.{2}/g) ?? [mods]).join(" "));
 
@@ -74,7 +92,7 @@ export interface Ask {
 /** The zone a map's level must be in, as points above the player's level. */
 export function zone(ask: { target: number; lighter: boolean }): [number, number] {
   const mid = ask.target + (ask.lighter ? TRAINER.lighter_shift_points : 0);
-  return [mid - TRAINER.zone_half_width_points, mid + TRAINER.zone_half_width_points];
+  return [mid - ZONE.half_width, mid + ZONE.half_width];
 }
 
 /** Which skill each of the set's maps is for, in order. */

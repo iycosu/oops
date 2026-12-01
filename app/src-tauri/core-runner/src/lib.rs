@@ -683,6 +683,7 @@ pub fn export_plays(
         .filter(|p| !already.contains(&p.replay_hash))
         .filter_map(|p| {
             let header: Value = serde_json::from_str(&p.header).ok()?;
+            let general: Option<Value> = serde_json::from_str::<Value>(&p.scored).ok().map(|s| s["boards"]["general"]["value"].clone());
             let map_hash = maps.get(&p.replay_hash);
             Some(serde_json::json!({
                 "id": p.replay_hash,
@@ -692,6 +693,7 @@ pub fn export_plays(
                 "replay": find(&p.replay_hash),
                 "map": map_hash.and_then(|h| find(h)),
                 "map_hash": map_hash,
+                "general_value": general,
             }))
         })
         .collect();
@@ -1089,13 +1091,14 @@ mod tests {
         let wanted = dry["plays"].as_i64().unwrap();
         assert!(wanted >= 1 && wanted <= judged as i64, "{dry}");
         assert!(dry["file"].is_null() && !out.exists(), "a dry run writes nothing");
-        assert_eq!(dry["rule"], "counted_by_levels");
+        assert_eq!(dry["rule"], "core", "the core's own export_wanted decides");
+        assert_eq!(dry["maps"], 0, "beatmap files do not travel (the release's map_file_travels)");
         let done = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", false, 6).unwrap();
         let file = PathBuf::from(done["file"].as_str().unwrap());
         let name = file.file_name().unwrap().to_string_lossy().to_string();
         assert!(name.starts_with("oops-4049894-20") && name.ends_with(".zip"), "{name}");
         assert!(file.is_file() && done["bytes"].as_i64().unwrap() > 10_000);
-        assert_eq!((done["plays"].as_i64(), done["maps"].as_i64() <= done["plays"].as_i64()), (Some(wanted), true));
+        assert_eq!((done["plays"].as_i64(), done["maps"].as_i64()), (Some(wanted), Some(0)));
         let again = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", false, 7).unwrap();
         assert_eq!((again["plays"].as_i64(), again["already_sent"].as_i64(), again["file"].is_null()), (Some(0), Some(wanted), true));
         assert!(!dir.join("export.json").exists());

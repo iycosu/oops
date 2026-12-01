@@ -1115,8 +1115,10 @@ function rowsTable(rows: [string, string][]): HTMLElement {
 }
 
 function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string][] {
-  if (!n) return [["Result", "not judged"]];
-  if (!n.reached) return [["Result", "not reached (the play ended before this note)"]];
+  const LABELS = ["Timing", "Pressed with", "Press landed", "… along the approach", "… to the side", "Slider break", "Slider end", "Ticks and repeats", "Why it was missed", "Nearest press", "… landed", "Wrong note", "Extra presses"];
+  const only = (result: string): [string, string][] => [["Result", result], ...LABELS.map((k) => [k, "—"] as [string, string])];
+  if (!n) return only("not judged");
+  if (!n.reached) return only("not reached (the play ended before this note)");
   const out: [string, string][] = [];
   out.push(["Result", n.judgement === 0 ? "miss" : String(n.judgement)]);
   // these rows are always there, in the same order, so nothing jumps about from note to note
@@ -1133,15 +1135,15 @@ function noteRows(o: InspectObject, n: InspectNote | undefined): [string, string
     out.push(["Slider break", "not a slider"]);
     out.push(["Slider end", "not a slider"]);
   }
-  // rows that only some notes have come after the fixed ones
-  if (o.kind === "slider" && (n.ticks ?? 0) > 0) out.push(["Ticks and repeats", `${n.ticks_missed ?? 0} missed of ${n.ticks}`]);
-  if (n.judgement === 0) {
-    out.push(["Why it was missed", n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : "—"]);
-    if (n.press_err_ms !== null) out.push(["Nearest press", `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}`]);
-    if (n.press_dist !== null) out.push(["… landed", `${fmt(n.press_dist)} radii from the centre (1 is the edge)`]);
-  }
-  if (n.wrong_note) out.push(["Wrong note", "the press landed on another note that was on screen"]);
-  if ((n.extra_presses ?? 0) > 0) out.push(["Extra presses", `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)`]);
+  // every note has every row, with a dash where a row doesn't apply, so nothing below this table ever moves
+  const dash = "—";
+  out.push(["Ticks and repeats", o.kind === "slider" && (n.ticks ?? 0) > 0 ? `${n.ticks_missed ?? 0} missed of ${n.ticks}` : dash]);
+  const missed = n.judgement === 0;
+  out.push(["Why it was missed", missed ? (n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : dash) : dash]);
+  out.push(["Nearest press", missed && n.press_err_ms !== null ? `${Math.abs(n.press_err_ms)} ms ${n.press_err_ms > 0 ? "late" : n.press_err_ms < 0 ? "early" : "on time"}` : dash]);
+  out.push(["… landed", missed && n.press_dist !== null ? `${fmt(n.press_dist)} radii from the centre (1 is the edge)` : dash]);
+  out.push(["Wrong note", n.wrong_note ? "the press landed on another note that was on screen" : dash]);
+  out.push(["Extra presses", (n.extra_presses ?? 0) > 0 ? `${n.extra_presses} (${n.extra_double ?? 0} doubled, ${n.extra_stray ?? 0} stray)` : dash]);
   return out;
 }
 
@@ -1214,6 +1216,7 @@ function drawCursor() {
   const lw = 92;
   const X = (t: number) => lw + ((t - from) / (to - from)) * (W - lw - 4);
   const [i0, i1] = [Math.max(0, firstAtLeast(trace.t_real_ms, from) - 1), Math.min(trace.t_real_ms.length, firstAtLeast(trace.t_real_ms, to) + 1)];
+  const [s0, s1] = [firstAtLeast(trace.t_real_ms, centre - 10000), firstAtLeast(trace.t_real_ms, centre + 10000)];
   bands.forEach((band, b) => {
     const top = b * bh + 2;
     const h = bh - 8;
@@ -1221,8 +1224,9 @@ function drawCursor() {
     g.fillRect(lw, top, W - lw - 4, h);
     const list = band.list ?? [];
     // the scale is set by the bulk of the values (19 in 20), so one spike doesn't flatten everything else; a spike runs off the edge
+    // ... and it is read from 20 seconds around the moment shown, not only the 2 seconds drawn, so it holds steady from note to note
     const sizes: number[] = [];
-    for (let i = i0; i < i1; i++) if (typeof list[i] === "number") sizes.push(Math.abs(list[i] as number));
+    for (let i = s0; i < s1; i++) if (typeof list[i] === "number") sizes.push(Math.abs(list[i] as number));
     sizes.sort((a, b) => a - b);
     const peak = (sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(sizes.length * 0.95))] * 1.25 : 0) || 1;
     const Y = (v: number) => (band.signed ? top + h / 2 - (v / peak) * (h / 2 - 2) : top + h - 2 - (v / peak) * (h - 4));
@@ -1495,7 +1499,7 @@ function playView(): Node[] {
           el("h2", { class: "pi-gap" }, ["The cursor around this note"]),
           el("div", { id: "pi-cursor-rows" }),
           el("canvas", { id: "pi-cursor" }),
-          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Speeds are in circle radii per second. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
+          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Each graph's scale is set by the 20 seconds around the note, so it stays steady as you step through. Speeds are in circle radii per second. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; while playing, ← and → skip 5 seconds."]),

@@ -3,8 +3,8 @@
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
-import { loadLevels, type Levels } from "../data/plays";
-import { TRAINER, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
+import { checkCore, loadLevels, type Levels } from "../data/plays";
+import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -56,7 +56,7 @@ let mode: Mode = "weak";
 let chosen: string[] = [];
 let mods: string[] = [""];
 let count = TRAINER.set_sizes[1];
-let target = TRAINER.zone_target_points; // how far above the player's level a map's level should sit
+let target: number | null = null; // how far above the player's level a map's level should sit; null until the player sets it: the release's own
 let view: "skills" | "pp" = "skills";
 type Found = { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null };
 let ppFound: Found[] = []; // every map pp was worked out for in this search
@@ -72,7 +72,7 @@ let stretch = TRAINER.pp_stretch_points; // the pp trainer: how much more than a
 const SAVED = "oops.trainer";
 try {
   const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number; target?: number; view?: string };
-  if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500) target = v.target;
+  if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500 && (v as { targetSet?: boolean }).targetSet) target = v.target;
   if (v.view === "pp") view = "pp";
   if (typeof (v as { ppTarget?: number }).ppTarget === "number" && (v as { ppTarget: number }).ppTarget > 0) ppTarget = (v as { ppTarget: number }).ppTarget;
   if (typeof (v as { stretch?: number }).stretch === "number") stretch = Math.max(-300, Math.min(600, (v as { stretch: number }).stretch));
@@ -85,7 +85,7 @@ try {
 }
 const remember = () => {
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, view, stretch, ppTarget }));
+    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, targetSet: target !== null, view, stretch, ppTarget }));
   } catch {
     // it holds while the app is open
   }
@@ -150,7 +150,7 @@ function notNow(): Set<string> {
   return out;
 }
 
-const ask = (): Ask => ({ mode, chosen, mods, count, lighter: sore().length > 0, target });
+const ask = (): Ask => ({ mode, chosen, mods, count, lighter: sore().length > 0, target: target ?? ZONE.target });
 
 async function suggest() {
   const player = currentPlayer();
@@ -424,7 +424,7 @@ function paintPpResults() {
 
 /** The setting both trainers share: how far above the player's level a map's level should sit. */
 function targetBox(): HTMLElement {
-  const input = el("input", { type: "number", class: "tr-target", value: String(target), step: "10", min: "-500", max: "1500" });
+  const input = el("input", { type: "number", class: "tr-target", value: String(target ?? ZONE.target), step: "10", min: "-500", max: "1500" });
   input.setAttribute("aria-label", "Level difference in points");
   input.addEventListener("change", () => {
     const v = Number(input.value);
@@ -433,7 +433,7 @@ function targetBox(): HTMLElement {
     paint();
   });
   const [low, high] = zone(ask());
-  return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}. Raise it for harder maps.`])]);
+  return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}. Players the model was fitted on beat their level most often on maps ${ZONE.playable[0]} to ${ZONE.playable[1]} points above it; past that the misses pile up.`])]);
 }
 
 /** A map's name: a click opens it in the Play inspector's Map analysis under these mods; the O! opens it in osu!. */
@@ -615,7 +615,7 @@ async function refresh() {
   try {
     checkins = await loadCheckins().catch(() => []);
     if (!scoring) progress = await librarySync(allowed());
-    [levels] = await Promise.all([loadLevels(player), reloadData()]);
+    [levels] = await Promise.all([loadLevels(player), reloadData(), checkCore().then((v) => useReleaseZone(v.trainer)).catch(() => {})]);
     problem = "";
   } catch (err) {
     problem = String(err);

@@ -6,6 +6,7 @@ state between calls, no player.
     score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True)             -> the play: header, reasons, board values, per-note record
     levels(plays, tables, release, facts=None, as_of=None)                            -> per board the level after every counted play, and where it stands
     estimate(map_entry, player_levels, release)                                        -> for a map not played yet (any mods): what a player of those levels can expect
+    export_wanted(header, facts, release)                                             -> can the fit use this play, should its map file travel with it, and why not
 
 Every output carries the model (release['model']), the code's version (core_version) and a format version. Cache under (model, core_version, key): a change of either
 makes stored entries stale, and score_play refuses an entry of another model or code version.
@@ -123,6 +124,26 @@ def estimate(map_entry, player_levels, release):
         val = lambda lost: _f(max(float(fl), x) if fl is not None else x) if (x := expect.value_from_table(tb, lost, B['evidence_fraction'][b['name']], B)) is not None else None
         out[bid] = dict(counts=map_entry.get('counts', {}).get(bid), map_level=map_entry['map_level'][bid], low_confidence=map_entry.get('map_level_low_confidence', {}).get(bid, False), player_level=_f(float(lv)), expected_marks_lost=_f(E), value_as_expected=val(E), value_half_the_marks=val(E / 2), value_clean=val(0.0))
     return _stamp(release, key=map_entry['key'], scored=True, boards=out)
+FIT_WANTS = dict(rule_version=1, map_statuses=['ranked', 'approved'], signed_in_needed=True, header_reasons_allowed=[], harmless_mods_left_out=['NF'], read_mods_left_out=['DA'], standard_mod_settings_only=True, map_file_travels=False)   # used when the release has no 'fit_wants' block
+def export_wanted(header, facts, release):
+    """Can the fit use this play (asked by iyc 2026-11-30 03:44: the app's exporter sends only what the fit will use, and the rule lives in the core and the release).
+    header: a stored score_play header. facts: this play's {'map_status': a word or lazer's own number, 'signed_in': True | False}, the same the app passes to levels (None = not known).
+    Returns wanted (True | False), map (should the beatmap file travel with the play), reasons (why not; empty when wanted) and rule_version. The settings are the release's
+    boards.json 'fit_wants'. The fit takes less than levels counts: besides everything that keeps a play out of the levels, plays with No Fail, with Difficulty Adjust, or with a
+    speed other than the standard one stay out (iyc 2026-11-30 03:36 to 03:41: osu!'s own ranked standard, and No Fail out of the fit although it is harmless for ranking players).
+    Reason codes: the header's own (failed, incomplete, fun_mod, too_short, mode, unreadable ...), map_status_unknown, map_status, signed_out, and three of the fit's:
+    no_fail, mod_left_out (a mod the model reads but the fit leaves out), mod_settings (a mod the model reads at a setting other than its standard one)."""
+    B = release['boards']; W = dict(FIT_WANTS, **(B.get('fit_wants') or {})); ok = set(W['header_reasons_allowed']); r = [x for x in (header.get('reasons') or []) if x not in ok]
+    if not header.get('judged', True) and not r: r.append('unreadable')
+    nf = header.get('no_fail'); nf = ('NF' in re.findall(r'[A-Z]{2}', header.get('mods_played') or '')) if nf is None else nf   # headers from before core 1.0.12 have no no_fail
+    if nf and 'NF' in W['harmless_mods_left_out']: r.append('no_fail')
+    if set(re.findall(r'[A-Z]{2}', header.get('key_mods') or '')) & set(W['read_mods_left_out']): r.append('mod_left_out')
+    if W['standard_mod_settings_only'] and header.get('key_settings'): r.append('mod_settings')
+    st = (facts or {}).get('map_status'); st = B.get('map_status_names', {}).get(str(st), st) if isinstance(st, int) and not isinstance(st, bool) else st
+    if st is None: r.append('map_status_unknown')
+    elif st not in set(W['map_statuses']): r.append('map_status')
+    if W['signed_in_needed'] and (facts or {}).get('signed_in') is False: r.append('signed_out')
+    return _stamp(release, wanted=not r, map=bool(W['map_file_travels']) and not r, reasons=r, rule_version=W['rule_version'])
 def cursor_trace(osr_bytes, osu_bytes, release):
     """The cursor's whole track in one replay with speed, acceleration and jerk at every frame (iyc 2026-11-30), made on demand for the Play inspector; about 0.03 s and
     0.7 MB as JSON, so not something to store. See judge.cursor_trace for the fields. traced False (with error) when the files cannot be read."""

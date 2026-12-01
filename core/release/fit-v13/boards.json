@@ -257,5 +257,35 @@
    4
   ],
   "note": "settings of the skill pages. comfort 0.85: iyc 2026-11-30 01:03 (\"lets set comfort at 85% its fine if they don't populate. i want this to be a high bar\"; 0.95 on 11-29, 0.90 at 00:05). spacing_rule all_smaller_pass: the largest comfortable spacing needs every smaller spacing to pass too (iyc's option 1, tested 00:15; shipped alone on Claude's recommendation). The rest are proposals of the model session; all are levers. zone_factor 1.1 and zone_floor_radii 1.5: the circle round a missed stream note (iyc 2026-11-30 01:32, after the drawing). run_gap_max_beats 0.345: a run is a stream only when its gaps are a third of a beat or shorter by the map tempo (iyc 2026-11-30 01:51); slow streams under 130 BPM stay out (iyc, same message). spacing_from_radii 0.5: stacked notes do not count as a spacing passed (Claude). funky_grid_tol 0.12: a funky rhythm note is one whose gap is not a whole number of quarter beats (iyc 2026-11-30 02:11, option 2, fast sixths in). Failed plays and No Fail plays get no stats block (iyc 2026-11-30 02:25)"
+ },
+ "fit_wants": {
+  "decided": "iyc 2026-11-30: 03:36 no plays at a speed other than the standard one ('they are not considered \"ranked\" by osu! so lets stick to their standard for now'); 03:39 Difficulty Adjust out, the harmless list is exhaustive; 03:41 No Fail out of the fit ('nf is harmless in terms of ranking players, but for the fit they need to be excluded'); 03:44 the exporter sends only what the fit will use, the rule in the core and the release. Ranked and approved maps only, failed and incomplete plays out: the fit's rules since fit v5. 15:11 signed-out plays out and no beatmap files in the zip ('1. leave them out 2. no we dont need them for now').",
+  "rule_version": 1,
+  "map_statuses": [
+   "ranked",
+   "approved"
+  ],
+  "signed_in_needed": true,
+  "header_reasons_allowed": [],
+  "harmless_mods_left_out": [
+   "NF"
+  ],
+  "read_mods_left_out": [
+   "DA"
+  ],
+  "standard_mod_settings_only": true,
+  "map_file_travels": false,
+  "note": "what oops.export_wanted goes by. A play is wanted when nothing in its header stands against it (header_reasons_allowed lists header reasons the fit takes anyway: none now), it has no mod of harmless_mods_left_out or read_mods_left_out, its key settings are empty (standard_mod_settings_only), its map's status is one of map_statuses, and it was played signed in. map_file_travels false: the fit takes beatmap files from the data.ppy.sh dump only, by the map's md5 in the replay."
+ },
+ "trainer": {
+  "decided": "iyc 2026-11-30: the zone target is 'settable by the user until we dial it in, it can start at 150'. The half width is the app session's first guess. Kept here so a refit can retune them. iyc 15:11 on widening the zone: 'leave it for now'.",
+  "zone_distance": "map_level minus the display level, per board, in points",
+  "zone_target_points": 150,
+  "zone_half_width_points": 50,
+  "playable_points": [
+   100,
+   300
+  ],
+  "note": "playable_points is what the fit's players show (20,025 counted General plays of nine players, saved replays only, 2026-11-30): a play beats the player's level about one time in four when the map sits 100 to 300 points above the level, one in five at 300 to 350, one in seven at 350 to 400, one in twelve at 400 to 500, one in fifty past 500, and under one in ten below 50. Past 300 players lose more marks than expected. Aim falls off fastest (one in nine at 300 to 350); Speed and Finger control hold up to about 400. Failed tries are not in the data, so the far end is really worse."
  }
 }

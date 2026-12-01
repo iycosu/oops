@@ -741,7 +741,7 @@ export function statsPhrases(s: PlayStats): string[] {
 }
 
 /** Is the scoring core inside this install there and answering? */
-export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null; pp_lazer_version?: string | null; stamp_text?: string | null; stamp_error?: string | null; reference_check?: { passed: boolean } | null }> {
+export async function checkCore(): Promise<{ format_version: number; cli_version: number; python: string; numpy?: string | null; pp_lazer_version?: string | null; stamp_text?: string | null; stamp_error?: string | null; reference_check?: { passed: boolean } | null; trainer?: { zone_target_points?: number; zone_half_width_points?: number; playable_points?: [number, number] } | null }> {
   if (isTauri()) return invoke("core_check");
   return { format_version: 1, cli_version: 1, python: "demo", numpy: "demo", pp_lazer_version: "demo", stamp_text: "demo", reference_check: null };
 }

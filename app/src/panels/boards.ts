@@ -9,7 +9,7 @@ import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
 const TOP = 200; // how many plays the list shows, and how many maps the sum must hold before its graph starts
-const RECENT_DAYS = 90;
+const SPANS = [90, 30]; // the graph can show only the changes of the last so many days
 
 let root: HTMLElement;
 let levels: Levels | null = null;
@@ -17,7 +17,7 @@ let problem = "";
 let board = "general";
 let loading = 0;
 let stale = true;
-let span: "all" | "recent" = "all"; // the graph: all time, or only the changes of the last 90 days
+let span: "all" | number = "all"; // the graph: all time, or only the changes of the last 90 or 30 days (the same on every board)
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -165,10 +165,10 @@ function paint() {
   if (sum) {
     nodes.push(
       el("section", { class: "ci-sub" }, [
-        el("h2", {}, [`${name}: decaying sum`]),
-        el("strong", { class: "bd-big" }, [sum.total === null ? "—" : num(sum.total)]),
-        el("p", { class: "hint" }, [
-          `Your best play on each of ${num(sum.entries)} ${sum.entries === 1 ? "map" : "maps"} (a map with other mods counts as another map), ranked; each counts ${Math.round((1 - sum.decay) * 100)}% less than the one above it. It only goes up as you play. It is a sum, so it is far above the scale of levels and play values and can't be compared with them.`,
+        // the number and its unit: "14,590 oO!ps" on General, "12,030 oO!ps:speed" on a skill; the unit opens its Glossary entry
+        el("div", { class: "bd-total" }, [
+          el("strong", { class: "bd-big" }, [sum.total === null ? "—" : num(sum.total)]),
+          termLink("oops-sum", board === "general" ? "oO!ps" : `oO!ps:${name.toLowerCase()}`),
         ]),
         canvas,
         el("p", { class: "hint" }, ["The sum after each counted play, worked back over your whole history. Plays are spaced evenly, not by date."]),
@@ -179,10 +179,10 @@ function paint() {
     const points = series.filter((p) => typeof p.leaderboard === "number");
     let shown = points;
     let note = "";
-    if (span === "recent") {
-      const since = Date.now() / 1000 - RECENT_DAYS * 86400;
+    if (span !== "all") {
+      const since = Date.now() / 1000 - span * 86400;
       shown = points.filter((p) => p.played_at_unix >= since);
-      note = `Only the changes of the last ${RECENT_DAYS} days; plays from before are still in the sum.`;
+      note = `Only the changes of the last ${span} days; plays from before are still in the sum.`;
     } else {
       // All time starts at the play that first filled the sum with 200 maps: the steep climb
       // before that is the list filling up, and it flattens everything after it.
@@ -196,10 +196,11 @@ function paint() {
         note = `Starts at the play that first put ${TOP} maps into the sum (${day(points[full].played_at_unix)}); the climb before that is the list filling up.`;
       } else note = `The sum holds fewer than ${TOP} maps so far, so the whole history is shown.`;
     }
-    const seg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "All time" }), el("button", { type: "button", textContent: `Last ${RECENT_DAYS} days` })]);
+    const spans: ("all" | number)[] = ["all", ...SPANS];
+    const seg = el("div", { class: "ci-seg" }, spans.map((v) => el("button", { type: "button", textContent: v === "all" ? "All time" : `Last ${v} days` })));
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "Which part of the history the graph shows");
-    (["all", "recent"] as const).forEach((v, i) => {
+    spans.forEach((v, i) => {
       const b = seg.children[i] as HTMLButtonElement;
       b.setAttribute("aria-pressed", String(span === v));
       b.addEventListener("click", () => {
@@ -209,7 +210,7 @@ function paint() {
     });
     canvas.before(seg);
     const hint = canvas.nextElementSibling;
-    if (hint) hint.textContent = shown.length < 2 ? `${span === "recent" ? `No counted play in the last ${RECENT_DAYS} days changed anything to draw.` : "Not enough plays to draw yet."}` : `The sum after each counted play. ${note} Plays are spaced evenly, not by date.`;
+    if (hint) hint.textContent = shown.length < 2 ? `${span !== "all" ? `No counted play in the last ${span} days changed anything to draw.` : "Not enough plays to draw yet."}` : `The sum after each counted play. ${note} Plays are spaced evenly, not by date.`;
     requestAnimationFrame(() => drawLine(canvas, shown.map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
   } else {
     nodes.push(

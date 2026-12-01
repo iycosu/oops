@@ -10,6 +10,7 @@ import { boardCell, worthCell, worthColumns, worthPicker } from "../data/worth";
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
+import { ppTotal } from "../data/trainer";
 
 let root: HTMLElement;
 let checkins: Checkin[] = [];
@@ -182,6 +183,24 @@ function playsTable(list: Play[]): HTMLElement {
   ]);
 }
 
+/**
+ * An estimate of the pp this session added: the player's pp total (best play
+ * per map, each worth 95% of the one above, as osu! adds it up) with the
+ * session's plays, minus the total from the plays before it. Only plays whose
+ * replays the app has are known, and bonus pp is left out.
+ */
+function ppCard(session: Session): HTMLElement {
+  const best = (list: Play[]) => {
+    const per = new Map<string, number>();
+    for (const p of list) if (p.map_hash && typeof p.pp === "number" && p.pp > (per.get(p.map_hash) ?? 0)) per.set(p.map_hash, p.pp);
+    return ppTotal([...per.values()]);
+  };
+  const before = allPlays().filter((p) => p.date < session.start);
+  const gained = best([...before, ...session.plays]) - best(before);
+  const waiting = session.plays.some((p) => p.pp === null && p.pp_why === null);
+  return card("pp gained (estimate)", [gained >= 0.05 ? `+${gained.toFixed(1)}` : "0"], waiting ? "pp is still being worked out" : "from the plays oO!ps has; no bonus pp");
+}
+
 function paint() {
   const player = currentPlayer();
   const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Current session"]), osuLegend()]);
@@ -218,6 +237,7 @@ function paint() {
     card("Slider ends dropped", [String(s.tails_dropped)]),
     card("Wrong-note misses", [String(s.wrongNoteMisses)]),
     card("Extra presses", [String(s.extra_presses)]),
+    ppCard(latest),
   ]);
 
   root.replaceChildren(
@@ -226,13 +246,6 @@ function paint() {
     checkinBox(),
     cards,
     ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
-    el("section", { class: "ci-sub" }, [
-      el("h2", {}, ["UR across the session"]),
-      el("canvas", { id: "cs-ur" }),
-      el("h2", {}, ["Accuracy across the session"]),
-      el("canvas", { id: "cs-acc" }),
-      el("p", { class: "hint" }, ["One dot per play, in the order played. Lower UR is steadier timing."]),
-    ]),
     el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (picker ??= worthPicker())]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first. Click a play to open it in the Play inspector."])]),
   );
   drawCharts();

@@ -24,6 +24,17 @@ export const TERMS: Term[] = [
     ],
   },
   {
+    id: "oops-sum",
+    name: "oO!ps (the number on Top plays)",
+    also: ["decaying sum", "top plays", "oO!ps:aim", "leaderboard", "total"],
+    text: [
+      "The big number on Top plays, written like \"14,590 oO!ps\" for General and \"12,030 oO!ps:speed\" for a skill. It is a decaying sum, built the way osu! builds a pp total.",
+      "Take your best counted play on each beatmap, by its value on that skill. Rank them, best first. The best counts in full, and each one after counts 5% less than the one above it. Add them up.",
+      "A beatmap counts once per mod combination: playing it again only matters if the new play is better than your best on it. The same beatmap under other mods (Hidden, Double Time and so on) is ranked as its own entry.",
+      "It only goes up as you play. Because it is a sum of many plays it is far above the scale of levels and play values, and can't be compared with them.",
+    ],
+  },
+  {
     id: "oops-level",
     name: "oO!ps level and points",
     also: ["level", "skills", "points", "board", "value"],

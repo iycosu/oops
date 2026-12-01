@@ -2051,3 +2051,20 @@ td.none {
   gap: 12px;
   align-items: center;
 }
+
+/* Top plays: the total and its unit on one line */
+.bd-total {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.bd-total .bd-big {
+  display: inline;
+  margin: 0;
+}
+
+.bd-total .term {
+  font-size: 1.4rem;
+}
