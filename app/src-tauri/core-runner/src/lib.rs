@@ -1365,5 +1365,18 @@ mod tests {
         let pp = |mods: &str, acc: f64| trainer_pp(&core, &[&data], &dir, &[(hashes[0].clone(), mods.into())], acc).unwrap()[0]["pp"].as_f64().unwrap();
         assert!(pp("DT", 0.98) > pp("", 0.98) * 1.5);
         assert!(pp("", 0.99) > pp("", 0.95) && pp("", 0.95) > 20.0);
+        // Trim: a map set aside is gone from the trainer's list, is not waited for, and comes back with the rest
+        assert_eq!(oops_db::trim_library(&mut conn, &[hashes[0].clone(), "not-a-map".into()]).unwrap(), 1);
+        let trimmed = trainer_data(&core, &conn).unwrap();
+        assert_eq!(trimmed["library"].as_array().unwrap().len(), library.len() - 1);
+        assert!(trimmed["maps"].as_array().unwrap().iter().all(|m| m[0] != hashes[0].as_str()));
+        assert_eq!(library_waiting(&core, &conn, &mods).unwrap().total, total - 2);
+        assert_eq!(oops_db::library_counts(&conn).unwrap(), (total, 1));
+        assert_eq!(oops_db::untrim_library(&conn).unwrap(), 1);
+        assert_eq!(trainer_data(&core, &conn).unwrap()["maps"].as_array().unwrap().len(), hashes.len() * 2);
+        // Purge: every rating goes, the maps stay and wait to be rated again
+        assert_eq!(oops_db::purge_trainer_maps(&conn).unwrap(), total);
+        assert_eq!(library_waiting(&core, &conn, &mods).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
+        assert_eq!(trainer_data(&core, &conn).unwrap()["library"].as_array().unwrap().len(), library.len());
     }
 }

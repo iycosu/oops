@@ -15,8 +15,10 @@ import {
   stepTextSize,
 } from "../data/settings";
 import { DISCORD, openLink } from "../data/links";
-import { checkCore, exportPlays, guestPlaysOn, setGuestPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
+import { checkCore, loadLevels, exportPlays, guestPlaysOn, setGuestPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
+import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untrimAll } from "../data/storage";
+import { loadTrainerData } from "../data/trainer";
 
 export async function initSettings(panel: HTMLElement) {
   const status = document.createElement("p");
@@ -288,6 +290,146 @@ export async function initSettings(panel: HTMLElement) {
   });
   exportBox.append(exportHead, exportNote, exportButton, exportStatus, exportAgain);
 
+  // Data management: how much room the app takes, and the two ways to cut the library down
+  const dataBox = document.createElement("section");
+  dataBox.className = "ci-sub";
+  const dataHead = document.createElement("h2");
+  dataHead.textContent = "Data management";
+  const dataBody = document.createElement("div");
+  const dataStatus = document.createElement("p");
+  dataStatus.className = "hint";
+  dataStatus.setAttribute("role", "status");
+  dataBox.append(dataHead, dataBody, dataStatus);
+  let trimBelow = 100;
+  let trimAbove = 400;
+  /** A button that asks once more before it acts: the first click changes its words, the second does it. */
+  const twice = (text: string, sure: string, act: () => Promise<void>) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "set-button";
+    b.textContent = text;
+    let armed = false;
+    b.addEventListener("click", async () => {
+      if (!armed) {
+        armed = true;
+        b.textContent = sure;
+        b.classList.add("set-danger");
+        window.setTimeout(() => {
+          if (!b.isConnected) return;
+          armed = false;
+          b.textContent = text;
+          b.classList.remove("set-danger");
+        }, 6000);
+        return;
+      }
+      b.disabled = true;
+      try {
+        await act();
+      } catch (err) {
+        dataStatus.textContent = String(err);
+      }
+      document.dispatchEvent(new CustomEvent("oops:library-changed"));
+      void showData();
+    });
+    return b;
+  };
+  const showData = async () => {
+    const p = currentPlayer();
+    try {
+      const sizes = await loadSizes();
+      const { lines, total } = sizeLines(sizes);
+      const table = document.createElement("table");
+      table.className = "set-sizes";
+      for (const l of [...lines, { what: "Total (estimate)", bytes: total }]) {
+        const tr = document.createElement("tr");
+        const [a, b] = [document.createElement("td"), document.createElement("td")];
+        a.textContent = l.what;
+        b.textContent = sizeText(l.bytes);
+        b.className = "n";
+        tr.append(a, b);
+        table.append(tr);
+      }
+      table.lastElementChild?.classList.add("set-total");
+      const sizeNote = document.createElement("p");
+      sizeNote.className = "hint";
+      sizeNote.textContent = "What the app's files hold, added up. osu! itself and its maps are not counted, and the app never changes them.";
+
+      // Purge
+      const purgeHead = document.createElement("h3");
+      purgeHead.textContent = "Purge map ratings";
+      const purgeNote = document.createElement("p");
+      purgeNote.className = "hint";
+      purgeNote.textContent = `Forgets the app's ratings of your library maps (${sizes.ratings.toLocaleString("en-US")} kept now), which the Training tab uses. Your plays, levels, check-ins and trimmed maps stay as they are, and nothing in osu! is touched. To use the trainers again you rate the library again, which takes as long as the first time. It frees little room; it is for starting the ratings over.`;
+      const purge = twice("Purge map ratings", `Really forget ${sizes.ratings.toLocaleString("en-US")} ratings? Click again`, async () => {
+        const n = await purgeRatings();
+        dataStatus.textContent = `${n.toLocaleString("en-US")} ratings forgotten.`;
+      });
+      purge.disabled = sizes.ratings === 0;
+
+      // Trim
+      const trimHead = document.createElement("h3");
+      trimHead.textContent = "Trim library";
+      const trimNote = document.createElement("p");
+      trimNote.className = "hint";
+      trimNote.textContent =
+        "Sets aside rated maps that are far outside your level, so the trainers stop rating and suggesting them and their searches get quicker. A map is kept when, under any mods you rated it for, it sits inside the two bounds on at least one skill. Maps not rated yet are kept. Trimmed maps stay in osu! and in your plays; they are only left out of the Training tab until you bring them back.";
+      const box = (value: number, set: (v: number) => void) => {
+        const i = document.createElement("input");
+        i.type = "number";
+        i.className = "cs-num";
+        [i.min, i.max, i.step, i.value] = ["0", "3000", "50", String(value)];
+        i.addEventListener("change", () => {
+          set(Math.max(0, Math.min(3000, Math.round(Number(i.value) || 0))));
+          void showData();
+        });
+        return i;
+      };
+      const bounds = document.createElement("p");
+      bounds.append("Keep maps from ", box(trimBelow, (v) => (trimBelow = v)), " points below my level to ", box(trimAbove, (v) => (trimAbove = v)), " points above it.");
+      const trimRow = document.createElement("p");
+      const preview = document.createElement("p");
+      preview.className = "hint";
+      if (!p) preview.textContent = "Choose your player first.";
+      else {
+        const [data, levels] = await Promise.all([loadTrainerData(p), loadLevels(p)]);
+        const plan = trimPlan(data, levels, trimBelow, trimAbove);
+        if (!plan.rated) preview.textContent = "No rated maps yet: rate your library in the Training tab first.";
+        else {
+          preview.textContent = `${plan.out.length.toLocaleString("en-US")} of ${plan.rated.toLocaleString("en-US")} rated maps are outside these bounds and would be set aside; ${(plan.rated - plan.out.length).toLocaleString("en-US")} would stay.`;
+          const trim = twice(`Trim ${plan.out.length.toLocaleString("en-US")} maps`, `Really set ${plan.out.length.toLocaleString("en-US")} maps aside? Click again`, async () => {
+            const n = await trimMaps(plan.out);
+            dataStatus.textContent = `${n.toLocaleString("en-US")} maps set aside.`;
+          });
+          trim.disabled = plan.out.length === 0;
+          trimRow.append(trim, " ");
+        }
+      }
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "set-button";
+      back.textContent = `Bring ${sizes.trimmed.toLocaleString("en-US")} trimmed maps back`;
+      back.disabled = sizes.trimmed === 0;
+      back.addEventListener("click", async () => {
+        try {
+          const n = await untrimAll();
+          dataStatus.textContent = `${n.toLocaleString("en-US")} maps brought back.`;
+        } catch (err) {
+          dataStatus.textContent = String(err);
+        }
+        document.dispatchEvent(new CustomEvent("oops:library-changed"));
+        void showData();
+      });
+      trimRow.append(back);
+      dataBody.replaceChildren(table, sizeNote, purgeHead, purgeNote, purge, trimHead, trimNote, bounds, preview, trimRow);
+    } catch (err) {
+      dataBody.replaceChildren();
+      dataStatus.textContent = `Data management can't be shown: ${err}`;
+    }
+  };
+  dataBody.textContent = "Adding up the files…";
+  void showData();
+  document.addEventListener("oops:player-changed", () => void showData());
+
   // Community
   const talkBox = document.createElement("section");
   talkBox.className = "ci-sub";
@@ -335,7 +477,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, strainBox, exportBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());

@@ -12,7 +12,7 @@ import { PLAN_FORMAT } from "./plan";
 /** What the prompts were last checked against. Change these only after reading the prompts again. */
 export const DESCRIBES = {
   /** the database's format number (PRAGMA user_version in src-tauri/db) */
-  data_format: 13,
+  data_format: 14,
   /** the pasted-session format number */
   session_format: 1,
   /** the core's own version (core/oops.py) */
@@ -131,7 +131,9 @@ library: every beatmap in the player's osu!lazer library, played or not.
   bpm_min and bpm_max (the lowest and highest tempo between the map's first
   and last note, read from the map's own file; equal for a steady map; NULL
   while the app has not read the file yet),
-  in_lazer (0 = no longer in the library; do not suggest those).
+  in_lazer (0 = no longer in the library; do not suggest those),
+  trimmed (1 = the player set this map aside in the app as far outside their
+  level; do not suggest those either, unless the player asks for them).
 
 trainer_maps: the model's rating of library maps, per mod combination.
   map_hash, mods ('' = no mods, else e.g. HD, DT, HDDT), summary (JSON:
@@ -194,7 +196,7 @@ USEFUL STARTING QUERIES
                             LEFT JOIN judged USING (replay_hash)
                             WHERE owner_id = ? ORDER BY date DESC;
 - Rated maps to choose from: library JOIN trainer_maps USING (map_hash)
-                            WHERE in_lazer = 1;
+                            WHERE in_lazer = 1 AND trimmed = 0;
 If there is more than one owner_id, ask the player which account is theirs, or
 read the chosen player from settings.json.
 
@@ -287,9 +289,9 @@ Tell the player in a few sentences what you see and what you plan to build
 before you build it, so they can correct you.
 
 CHOOSING MAPS
-- Only maps in the library table with in_lazer = 1, and only under mods that
-  have a row in trainer_maps with "scored": true. That row is the model's
-  rating; without it you have no basis for the pick.
+- Only maps in the library table with in_lazer = 1 and trimmed = 0, and only
+  under mods that have a row in trainer_maps with "scored": true. That row is
+  the model's rating; without it you have no basis for the pick.
 - Judge difficulty per skill: the map's level on a board minus the player's
   level on that board. Pick the board that fits the job of the map (an aim map
   by aim, a stream map by streams, and so on) and check the other boards too, so

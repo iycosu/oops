@@ -831,6 +831,13 @@ export function initTraining(panel: HTMLElement) {
     estimates = new Map();
     if (!root.hidden) refresh();
   });
+  document.addEventListener("oops:library-changed", () => {
+    // ratings were purged or maps trimmed in Settings: what the trainers hold is out of date
+    ppRun++;
+    [data, set, note, ppFound, ppNote, ppSearching, ppProgress] = [null, [], "", [], "", false, { done: 0, total: 0 }];
+    estimates = new Map();
+    if (!root.hidden) refresh();
+  });
   document.addEventListener("oops:plays-updated", () => {
     if (!root.hidden && view === "session") paint(); // a try just played gets its tick
   });

@@ -464,6 +464,32 @@ async fn strain_scores(app: tauri::AppHandle, user_id: i64, days: i64) -> Result
     oops_core_runner::strain_scores(&scoring_core(&app)?, &open_db(&app)?, user_id, now() - days.clamp(1, 36500) * 86_400)
 }
 
+/// Data management: how much room the app's data takes, part by part, and the program itself.
+#[tauri::command]
+async fn data_sizes(app: tauri::AppHandle) -> Result<Value, String> {
+    let program = std::env::current_exe().ok().and_then(|p| p.parent().map(oops_store::size_of)).unwrap_or(0);
+    let conn = open_db(&app)?;
+    let (ratings, trimmed) = oops_db::library_counts(&conn)?;
+    Ok(serde_json::json!({ "data": oops_store::sizes_inside(&store::data_dir(&app)?), "program": program, "ratings": ratings, "trimmed": trimmed }))
+}
+
+/// Data management: forget every rating of a library map. Gives back how many went.
+#[tauri::command]
+async fn library_purge(app: tauri::AppHandle) -> Result<i64, String> {
+    oops_db::purge_trainer_maps(&open_db(&app)?)
+}
+
+/// Data management: set these library maps aside (trim), or with `back` bring every trimmed map back.
+#[tauri::command]
+async fn library_trim(app: tauri::AppHandle, map_hashes: Vec<String>, back: bool) -> Result<i64, String> {
+    let mut conn = open_db(&app)?;
+    if back {
+        oops_db::untrim_library(&conn)
+    } else {
+        oops_db::trim_library(&mut conn, &map_hashes)
+    }
+}
+
 /// Where the app keeps its data, so the screens can tell the player.
 #[tauri::command]
 fn data_folder(app: tauri::AppHandle) -> Result<String, String> {
@@ -507,7 +533,10 @@ pub fn run() {
             plays_sync,
             plays_list,
             plays_keep_files,
-            data_folder
+            data_folder,
+            data_sizes,
+            library_purge,
+            library_trim
         ])
         .run(tauri::generate_context!())
         .expect("error while running the oO!ps app");
