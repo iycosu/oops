@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -323,6 +323,19 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 13 {
+        // The lowest and highest tempo of each library map between its first and last note, read from the
+        // map's own file, so a map whose tempo changes can be told from a steady one. `tempo_read` is 1
+        // once the file has been looked at (the two numbers stay NULL when it held nothing usable).
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE library ADD COLUMN bpm_min REAL;
+             ALTER TABLE library ADD COLUMN bpm_max REAL;
+             ALTER TABLE library ADD COLUMN tempo_read INTEGER NOT NULL DEFAULT 0;
+             PRAGMA user_version = 13;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -364,6 +377,26 @@ pub fn sync_library(conn: &mut Connection, maps: &[oops_lazer_reader::Beatmap]) 
     }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(maps.len() as i64)
+}
+
+/// Up to `limit` library maps whose tempo range has not been read yet.
+pub fn library_without_tempo(conn: &Connection, limit: i64) -> Result<Vec<String>, String> {
+    let mut find = conn.prepare("SELECT map_hash FROM library WHERE in_lazer = 1 AND tempo_read = 0 LIMIT ?1").map_err(|e| e.to_string())?;
+    let rows = find.query_map([limit], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// Keep what reading the tempo of some library maps gave: the lowest and highest BPM, or None where
+/// the file held nothing usable. `tempo_read` is set either way, so a file is read once.
+pub fn save_tempo(conn: &mut Connection, read: &[(String, Option<(f64, f64)>)]) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    {
+        let mut put = tx.prepare("UPDATE library SET bpm_min = ?2, bpm_max = ?3, tempo_read = 1 WHERE map_hash = ?1").map_err(|e| e.to_string())?;
+        for (hash, range) in read {
+            put.execute(rusqlite::params![hash, range.map(|r| r.0), range.map(|r| r.1)]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 
 /// Up to `limit` (map, mods) pairs the trainer has no level for yet under

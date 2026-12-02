@@ -453,6 +453,21 @@ pub fn library_waiting(core: &Core, conn: &oops_db::Connection, mods: &[String])
     Ok(LibraryProgress { done_now: 0, remaining, total })
 }
 
+/// Read the tempo range of up to `limit` more library maps from their own files (in `folders`), and keep
+/// it. Quick: no core is run. A map whose file is not there is left for a later call. Gives back how
+/// many were read.
+pub fn library_tempo(conn: &mut oops_db::Connection, folders: &[&Path], limit: i64) -> Result<i64, String> {
+    let mut read = Vec::new();
+    for hash in oops_db::library_without_tempo(conn, limit)? {
+        let Some(file) = folders.iter().map(|f| f.join(oops_lazer_reader::store_path(&hash))).find(|p| p.is_file()) else { continue };
+        // a file that can't be read as text counts as read, with nothing found
+        let range = std::fs::read(&file).ok().and_then(|bytes| oops_lazer_reader::tempo_range(&String::from_utf8_lossy(&bytes)));
+        read.push((hash, range));
+    }
+    oops_db::save_tempo(conn, &read)?;
+    Ok(read.len() as i64)
+}
+
 /// Score up to `limit` more maps of the library for the trainer (each under
 /// one of `mods`, no mod first), shared between `workers` runs of the core at
 /// the lowest priority. Only the map's level on each board is kept. A map
@@ -1173,6 +1188,12 @@ mod tests {
         let mut library: Vec<_> = hashes.iter().map(|h| map(h)).collect();
         library.push(map("0000gone"));
         oops_db::sync_library(&mut conn, &library).unwrap();
+        // the tempo of every map whose file is there is read once; the gone one waits
+        assert_eq!(library_tempo(&mut conn, &[&data], 1000).unwrap(), hashes.len() as i64);
+        assert_eq!(library_tempo(&mut conn, &[&data], 1000).unwrap(), 0);
+        let (with, low_ok): (i64, i64) = conn.query_row("SELECT COUNT(bpm_min), SUM(bpm_min > 30 AND bpm_max >= bpm_min AND bpm_max < 1000) FROM library WHERE tempo_read = 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((with, low_ok), (hashes.len() as i64, hashes.len() as i64));
+        assert_eq!(oops_db::library_without_tempo(&conn, 10).unwrap(), vec!["0000gone".to_string()]);
         let core = core();
         let mods = vec!["".to_string(), "HDDT".to_string()];
         let total = library.len() as i64 * 2;
