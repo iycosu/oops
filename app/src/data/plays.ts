@@ -719,6 +719,8 @@ export function statsPhrases(s: PlayStats): string[] {
       mode: "not an osu!standard play",
       auto_mod: "played with Relax, Autopilot or Auto",
       unreadable: "the replay or beatmap could not be read",
+      core_too_long: "the model never finished on this beatmap, so the app stopped it and moved on (please report the map)",
+      core_failed: "the model stopped with an error on this play (please report the map)",
     };
     return [`Can't be judged: ${s.reasons.map((r) => why[r] ?? r).join(", ") || "no reason given"}`];
   }
