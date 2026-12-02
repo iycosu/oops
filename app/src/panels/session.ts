@@ -5,8 +5,8 @@
 
 import { osuButton, osuLegend } from "../osu-link";
 import { BODY_AREAS, Checkin, areasAtThreshold, bodyBand, latestCheckin, loadCheckins, today } from "../data/checkins";
-import { Play, Session, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
-import { boardCell, worthCell, worthColumns, worthPicker } from "../data/worth";
+import { Play, Session, boardValue, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
+import { bestBoards, boardCell, oopsShow, worth, worthCell, worthColumns, worthPicker } from "../data/worth";
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -143,8 +143,42 @@ function checkinBox(): HTMLElement {
 
 let picker: HTMLElement | null = null; // the pp / oO!ps choice: made once and kept, so repainting doesn't pile up listeners
 
+// How the session's plays are ordered: by time (newest first) until a column heading is clicked.
+let sortKey = "time";
+let sortDown = true;
+
+/** The number or text a play is sorted by under each column; null sorts last either way. */
+function sortValue(p: Play, key: string): number | string | null {
+  if (key === "time") return p.date;
+  if (key === "map") return `${p.artist ?? ""} ${p.title ?? ""} ${p.difficulty_name ?? ""}`.toLowerCase();
+  if (key === "mods") return modList(p).join(" ");
+  if (key === "grade") return p.rank;
+  if (key === "accuracy") return p.accuracy;
+  if (key === "misses") return hits(p).miss;
+  if (key === "ur") return storedStats(p)?.unstable_rate ?? null;
+  if (key === "worth") return worth === "pp" ? p.pp : oopsShow === "top3" ? (bestBoards(p)[0]?.value ?? null) : boardValue(p, "general"); // "top 3" sorts by the best board
+  return boardValue(p, key.slice(2)); // "b:<board>"
+}
+
 function playsTable(list: Play[]): HTMLElement {
-  const rows = [...list].reverse().map((p) => {
+  const columns: { key: string; label: string; numeric: boolean; title?: string }[] = [
+    { key: "time", label: "Time", numeric: true },
+    { key: "map", label: "Map", numeric: false },
+    { key: "mods", label: "Mods", numeric: false },
+    { key: "grade", label: "Grade", numeric: false },
+    { key: "accuracy", label: "Accuracy", numeric: true },
+    { key: "misses", label: "Misses", numeric: true },
+    ...worthColumns().map((c) => ({ key: c.board ? `b:${c.board}` : "worth", label: c.label, numeric: true, title: c.title })), // pp, or the oO!ps boards chosen
+    { key: "ur", label: "UR", numeric: true },
+  ];
+  if (!columns.some((c) => c.key === sortKey)) [sortKey, sortDown] = ["time", true]; // the column sorted by is no longer shown
+  const ordered = [...list].sort((x, y) => {
+    const [a, b] = [sortValue(x, sortKey), sortValue(y, sortKey)];
+    if (a === null || b === null) return a === b ? y.date - x.date : a === null ? 1 : -1; // plays without the value go last
+    const d = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
+    return d ? (sortDown ? -d : d) : y.date - x.date;
+  });
+  const rows = ordered.map((p) => {
     const h = hits(p);
     const st = storedStats(p);
     const tr = el("tr", { class: "sb-row", tabIndex: 0 }, [
@@ -164,23 +198,24 @@ function playsTable(list: Play[]): HTMLElement {
     });
     return tr;
   });
-  return el("div", { class: "ci-tablewrap" }, [
-    el("table", { class: "sb-table" }, [
-      el("thead", {}, [
-        el(
-          "tr",
-          {},
-          // number columns are right-aligned, heading and values alike
-          [
-            ...(["Time", "Map", "Mods", "Grade", "Accuracy", "Misses"] as const).map((h) => el("th", { class: ["Time", "Accuracy", "Misses"].includes(h) ? "n" : "" }, [h])),
-            ...worthColumns().map((c) => el("th", { class: "n", title: c.title }, [c.label])), // pp, or the oO!ps boards chosen
-            el("th", { class: "n" }, ["UR"]),
-          ],
-        ),
-      ]),
-      el("tbody", {}, rows),
-    ]),
-  ]);
+  const head = el("tr");
+  for (const c of columns) {
+    // number columns are right-aligned, heading and values alike
+    const th = el("th", { class: c.numeric ? "n" : "" });
+    const b = el("button", { type: "button", class: "sb-sort", textContent: c.label, title: c.title ?? "" });
+    if (c.key === sortKey) {
+      b.append(sortDown ? " ▾" : " ▴");
+      th.setAttribute("aria-sort", sortDown ? "descending" : "ascending");
+    }
+    b.addEventListener("click", () => {
+      if (sortKey === c.key) sortDown = !sortDown;
+      else [sortKey, sortDown] = [c.key, c.key !== "map" && c.key !== "mods"]; // numbers start highest first, names from A
+      paint();
+    });
+    th.append(b);
+    head.append(th);
+  }
+  return el("div", { class: "ci-tablewrap" }, [el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, rows)])]);
 }
 
 /**
@@ -246,7 +281,7 @@ function paint() {
     checkinBox(),
     cards,
     ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
-    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (picker ??= worthPicker())]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first. Click a play to open it in the Play inspector."])]),
+    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (picker ??= worthPicker())]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first until you click a column heading to sort by it; click the heading again to turn the order round. Click a play to open it in the Play inspector."])]),
   );
   drawCharts();
 }
