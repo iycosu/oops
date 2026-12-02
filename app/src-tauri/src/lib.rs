@@ -309,6 +309,8 @@ async fn library_sync(app: tauri::AppHandle, mods: Vec<String>) -> Result<Value,
     let copy = lazer_data::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
     let mut conn = open_db(&app)?;
     oops_db::sync_library(&mut conn, &lazer_data::beatmaps(&copy)?)?;
+    // the tempo range of the maps not read yet: a few thousand files per visit, so a large library fills in over a few
+    oops_core_runner::library_tempo(&mut conn, &[&osu, &store::data_dir(&app)?.join("archive")], 5000)?;
     serde_json::to_value(oops_core_runner::library_waiting(&scoring_core(&app)?, &conn, &mods)?).map_err(|e| e.to_string())
 }
 

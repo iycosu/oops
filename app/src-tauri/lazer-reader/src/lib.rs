@@ -512,6 +512,58 @@ pub fn scores(
     })
 }
 
+/// The lowest and highest tempo (BPM) a beatmap file holds between its first
+/// and last note, from its timing points. A map with one tempo gives the same
+/// number twice. None when the file has no usable timing point or no notes.
+///
+/// A timing point sets the tempo when it is "uninherited"; the others only
+/// change slider speed. A tempo that ends before the first note or starts
+/// after the last one is left out.
+pub fn tempo_range(osu: &str) -> Option<(f64, f64)> {
+    let mut section = "";
+    let mut points: Vec<(f64, f64)> = Vec::new(); // time, beat length in ms
+    let (mut first, mut last) = (f64::INFINITY, f64::NEG_INFINITY);
+    for line in osu.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line;
+            continue;
+        }
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let f: Vec<&str> = line.split(',').collect();
+        if section == "[TimingPoints]" {
+            let (Some(t), Some(beat)) = (f.first().and_then(|v| v.trim().parse::<f64>().ok()), f.get(1).and_then(|v| v.trim().parse::<f64>().ok())) else { continue };
+            // old files have no "uninherited" field: there, a positive beat length is a tempo
+            let sets_tempo = f.get(6).map(|v| v.trim() == "1").unwrap_or(beat > 0.0);
+            if sets_tempo && beat.is_finite() && beat > 0.0 && t.is_finite() {
+                points.push((t, beat));
+            }
+        } else if section == "[HitObjects]" {
+            if let Some(t) = f.get(2).and_then(|v| v.trim().parse::<f64>().ok()) {
+                first = first.min(t);
+                last = last.max(t);
+            }
+        }
+    }
+    if points.is_empty() || !first.is_finite() {
+        return None;
+    }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (i, (t, beat)) in points.iter().enumerate() {
+        let from = if i == 0 { f64::NEG_INFINITY } else { *t }; // the first tempo also holds before its own time
+        let until = points.get(i + 1).map(|p| p.0).unwrap_or(f64::INFINITY);
+        if until > first && from <= last {
+            let bpm = 60000.0 / beat;
+            low = low.min(bpm);
+            high = high.max(bpm);
+        }
+    }
+    low.is_finite().then_some((low, high))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,5 +741,22 @@ mod tests {
         assert!(found * 100 >= linked * 95, "{found} of {linked}");
         assert!(maps.iter().filter(|m| m.status == Some(1)).count() > 100, "ranked maps carry their status");
         assert!(maps.iter().any(|m| m.stars.is_some() && m.title.is_some()));
+    }
+
+    #[test]
+    fn the_tempo_range_of_a_map_is_read_from_its_timing_points() {
+        let map = |points: &str| format!("osu file format v14\n\n[TimingPoints]\n{points}\n\n[HitObjects]\n100,100,1000,1,0\n200,200,5000,1,0\n");
+        // one tempo; the inherited point (slider speed) is not a tempo
+        assert_eq!(tempo_range(&map("0,333.333333,4,2,1,60,1,0\n2000,-50,4,2,1,60,0,0")), Some((60000.0 / 333.333333, 60000.0 / 333.333333)));
+        // a change in the middle
+        let (low, high) = tempo_range(&map("0,300,4,2,1,60,1,0\n3000,400,4,2,1,60,1,0")).unwrap();
+        assert!((low - 150.0).abs() < 1e-9 && (high - 200.0).abs() < 1e-9);
+        // a tempo that ends before the first note, and one that starts after the last, do not count
+        let (low, high) = tempo_range(&map("-500,1000,4,2,1,60,1,0\n500,300,4,2,1,60,1,0\n6000,600,4,2,1,60,1,0")).unwrap();
+        assert!((low - 200.0).abs() < 1e-9 && (high - 200.0).abs() < 1e-9);
+        // an old file without the uninherited field; and files with nothing to read
+        assert_eq!(tempo_range(&map("0,500\n2000,-100")), Some((120.0, 120.0)));
+        assert_eq!(tempo_range(&map("")), None);
+        assert_eq!(tempo_range("[TimingPoints]\n0,500,4,2,1,60,1,0\n"), None);
     }
 }

@@ -4,7 +4,8 @@ import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } fr
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { checkCore, hits, loadLevels, type Levels } from "../data/plays";
-import { PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
+import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
+import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -494,13 +495,46 @@ function saveHeld() {
 const viewSeg = () =>
   seg<"skills" | "pp" | "session">("Which trainer", [{ id: "skills", text: "Skill trainer" }, { id: "pp", text: "pp trainer" }, { id: "session", text: "Pasted session" }], view, (id) => ((view = id), remember(), paint()));
 
-const PASTE_EXAMPLE = `{"${PLAN_MARK}": 1,
+const PASTE_EXAMPLE = `{"${PLAN_MARK}": ${PLAN_FORMAT},
  "title": "Dec 1: aim and streams",
  "note": "Top to bottom, about 45 minutes.",
  "tries": [
   {"map": 1876015, "role": "warm-up", "repeat": 2},
   {"map": 2153914, "mods": "HD", "role": "streams", "note": "Streams +230"}
  ]}`;
+
+/** One prompt as a field that can be copied: a Copy button, and the text itself to read or copy by hand. */
+function promptField(title: string, what: string, text: string): HTMLElement {
+  const box = el("textarea", { class: "tr-prompt", value: text, readOnly: true });
+  box.spellcheck = false;
+  const copy = el("button", { type: "button", class: "set-button", textContent: "Copy" });
+  copy.addEventListener("click", async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      // the clipboard is not open to the page: copy through the field itself
+      box.select();
+      ok = document.execCommand("copy");
+    }
+    copy.textContent = ok ? "Copied" : "Select the text and copy it";
+    window.setTimeout(() => (copy.textContent = "Copy"), 2500);
+  });
+  return el("details", { class: "tr-format" }, [el("summary", {}, [title]), el("p", { class: "hint" }, [what]), copy, box]);
+}
+
+/** The two prompts for an AI agent, to copy. */
+function promptsBox(): HTMLElement {
+  return el("section", { class: "ci-sub" }, [
+    el("h2", {}, ["Prompts for an AI agent"]),
+    el("p", { class: "hint" }, [
+      "To have an AI agent such as Claude build sessions for you, give it these two prompts, the first and then the second. They explain the app and its data, tell the agent to ask you for read access to the app's data folder and to ask what you want to improve, and tell it to answer with a block you can paste above. They contain nothing about you. An agent that can read files on this PC is needed; what it does with your data is between you and it.",
+    ]),
+    promptField("1. The app and its data", "What oO!ps is, what it measures, and where its files and tables are.", PROMPT_APP),
+    promptField("2. Building a training session", "What to ask you first, how to choose maps from your library, and exactly what to send back.", PROMPT_SESSION),
+  ]);
+}
 
 function pasteBox(): HTMLElement {
   const box = el("textarea", { class: "tr-paste", placeholder: "Paste the session here", value: pasteText });
@@ -539,7 +573,7 @@ function pasteBox(): HTMLElement {
 function sessionView(head: HTMLElement, player: number) {
   loadHeld(player);
   const children: (Node | string)[] = [head, viewSeg()];
-  if (!held) return root.replaceChildren(...children, pasteBox());
+  if (!held) return root.replaceChildren(...children, pasteBox(), promptsBox());
   const plan = held.plan;
   const plays = allPlays();
   const mine = matchPlays(plan.tries, plays, held.loaded_at);
@@ -604,6 +638,7 @@ function sessionView(head: HTMLElement, player: number) {
         `Play top to bottom. O! opens the map in osu!. A try is ticked when a play of that map made after you loaded the session (${new Date(held.loaded_at * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}) reaches oO!ps: the first such play goes to the map's first row, the next to its second. Only plays that left a replay are seen, so tick a try yourself if it was not picked up. Click a played try to open it in the Play inspector. This list was pasted in: the app did not choose or check the maps.`,
       ]),
     ]),
+    promptsBox(),
   );
   root.replaceChildren(...children);
 }

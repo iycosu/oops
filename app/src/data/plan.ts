@@ -23,6 +23,8 @@ export interface Plan {
 }
 
 export const PLAN_MARK = "oops_training_session";
+/** The format's number, written as the mark's value. Raise it when the block changes shape. */
+export const PLAN_FORMAT = 1;
 export const PLAN_MAX_TRIES = 100;
 
 const text = (v: unknown, most = 300) => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, most) : "");
