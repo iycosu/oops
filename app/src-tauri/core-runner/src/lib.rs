@@ -7,10 +7,69 @@
 //! from the app's own store or the osu! folder, to read.
 
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+/// How long any run of the core may take when nothing closer is said. It is only there so that
+/// nothing can hold the app up for good.
+pub const DEFAULT_LIMIT: Duration = Duration::from_secs(900);
+
+/// How long the core may take over one play or one map run alone, at normal priority. Far above
+/// anything seen: a long map takes seconds. It is there for the map that never ends.
+pub const SINGLE_LIMIT: Duration = Duration::from_secs(180);
+
+/// How long a run of the core over a list of `items` plays or maps may take.
+pub fn list_limit(items: usize) -> Duration {
+    Duration::from_secs(120 + 30 * items as u64)
+}
+
+/// How an answer that was given up on begins, so it can be told apart from other failures.
+pub const TOO_LONG: &str = "the scoring core took too long";
+
+/// What running one worker's share of a list gave.
+#[derive(Debug, Default)]
+pub struct ShareOutcome {
+    /// the core's answers: one for the whole share, or one per item when the share had to be taken apart
+    pub answers: Vec<Value>,
+    /// items the core could not get through even alone, each with why
+    pub bad: Vec<(Value, String)>,
+    /// set when nothing at all worked, which points at the core or the PC and not at one item
+    pub nothing_worked: Option<String>,
+}
+
+/// Run a share of a list through `run`. If that fails, each item is run alone, so one play or map the
+/// core hangs or falls over on cannot hold up the rest: it ends up in `bad` and the others go through.
+/// An item alone is tried twice before it is called bad. When every item of a share of three or more
+/// fails, the fault is not in the items; nothing is called bad and `nothing_worked` says why.
+pub fn run_share(items: Vec<Value>, run: &dyn Fn(&[Value]) -> Result<Value, String>) -> ShareOutcome {
+    let mut out = ShareOutcome::default();
+    if items.is_empty() {
+        return out;
+    }
+    let first = match run(&items) {
+        Ok(answer) => {
+            out.answers.push(answer);
+            return out;
+        }
+        Err(e) => e,
+    };
+    let alone = |item: &Value| run(std::slice::from_ref(item)).or_else(|_| run(std::slice::from_ref(item)));
+    for item in &items {
+        match alone(item) {
+            Ok(answer) => out.answers.push(answer),
+            Err(e) => out.bad.push((item.clone(), e)),
+        }
+    }
+    if out.answers.is_empty() && items.len() >= 3 {
+        out.bad.clear();
+        out.nothing_worked = Some(first);
+    }
+    out
+}
 
 /// How to start the core: a program, and any arguments that must come first.
 ///
@@ -42,8 +101,14 @@ impl Core {
         }
     }
 
-    /// Run one command and return its answer.
+    /// Run one command and return its answer. The core is given `DEFAULT_LIMIT` to finish.
     pub fn run(&self, args: &[OsString]) -> Result<Value, String> {
+        self.run_within(args, DEFAULT_LIMIT)
+    }
+
+    /// Run one command and return its answer, giving up (and stopping the core) after `limit`.
+    /// Without a limit, one beatmap the core never finishes would hold the app up for good.
+    pub fn run_within(&self, args: &[OsString], limit: Duration) -> Result<Value, String> {
         if !self.program.is_file() && self.program.components().count() > 1 {
             return Err(format!(
                 "the scoring core is missing from this install ({})",
@@ -57,13 +122,38 @@ impl Core {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         quiet(&mut cmd, self.background);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("the scoring core could not be started: {e}"))?;
-        let text = String::from_utf8_lossy(&out.stdout);
+        let mut child = cmd.spawn().map_err(|e| format!("the scoring core could not be started: {e}"))?;
+        // what it writes is read as it comes, so a long answer can't fill the pipe and stall the core
+        let read = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let out_reader = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let err_reader = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if started.elapsed() >= limit => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{TOO_LONG} (stopped after {} seconds)", limit.as_secs()));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => return Err(format!("the scoring core could not be waited for: {e}")),
+            }
+        }
+        let stdout = out_reader.join().unwrap_or_default();
+        let stderr = err_reader.join().unwrap_or_default();
+        let text = String::from_utf8_lossy(&stdout);
         let line = text.lines().rev().find(|l| !l.trim().is_empty());
         let Some(line) = line else {
-            let err = String::from_utf8_lossy(&out.stderr);
+            let err = String::from_utf8_lossy(&stderr);
             let tail: String = err
                 .chars()
                 .rev()
@@ -350,7 +440,7 @@ pub fn judge_step(
             shares[i].push(item);
         }
         let background = core.in_background();
-        let answers: Vec<Result<Value, String>> = std::thread::scope(|scope| {
+        let outcomes: Vec<ShareOutcome> = std::thread::scope(|scope| {
             let runs: Vec<_> = shares
                 .into_iter()
                 .enumerate()
@@ -358,39 +448,39 @@ pub fn judge_step(
                 .map(|(i, share)| {
                     let background = &background;
                     scope.spawn(move || {
-                        let list_file = work_folder.join(format!("judge-list-{i}.json"));
-                        std::fs::write(&list_file, Value::Array(share).to_string())
-                            .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
-                        let answer = background.run(&[
-                            "score-many".into(),
-                            "--list".into(),
-                            list_file.clone().into(),
-                            "--cache".into(),
-                            cache_folder.into(),
-                        ]);
-                        let _ = std::fs::remove_file(&list_file);
-                        answer
+                        // a play the core hangs or falls over on is found by running the share's plays alone
+                        run_share(share, &|items: &[Value]| {
+                            let list_file = work_folder.join(format!("judge-list-{i}.json"));
+                            std::fs::write(&list_file, Value::Array(items.to_vec()).to_string())
+                                .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
+                            // One play alone runs at normal priority: in the background the core only gets
+                            // processor time nothing else wants, and a busy PC must not look like a play that never ends.
+                            let args: [OsString; 5] = ["score-many".into(), "--list".into(), list_file.clone().into(), "--cache".into(), cache_folder.into()];
+                            let answer = if items.len() == 1 { core.run_within(&args, SINGLE_LIMIT) } else { background.run_within(&args, list_limit(items.len())) };
+                            let _ = std::fs::remove_file(&list_file);
+                            answer
+                        })
                     })
                 })
                 .collect();
             runs.into_iter()
-                .map(|r| {
-                    r.join().unwrap_or_else(|_| {
-                        Err("a run of the scoring core stopped unexpectedly".into())
-                    })
-                })
+                .map(|r| r.join().unwrap_or_else(|_| ShareOutcome { nothing_worked: Some("a run of the scoring core stopped unexpectedly".into()), ..Default::default() }))
                 .collect()
         });
         // what the runs that worked gave is stored even if another run failed
         let mut failed = None;
-        for answer in answers {
-            let answer = match answer {
-                Ok(a) => a,
-                Err(e) => {
-                    failed = Some(e);
-                    continue;
+        let mut answers = Vec::new();
+        for outcome in outcomes {
+            failed = failed.or(outcome.nothing_worked);
+            // a play the core could not get through is stored as such, so it is not tried again and again
+            for (item, why) in &outcome.bad {
+                if let Some(id) = item["id"].as_str() {
+                    cant(id, if why.starts_with(TOO_LONG) { "core_too_long" } else { "core_failed" }, why)?;
                 }
-            };
+            }
+            answers.extend(outcome.answers);
+        }
+        for answer in answers {
             for item in answer["results"].as_array().into_iter().flatten() {
                 let Some(id) = item["id"].as_str() else {
                     continue;
@@ -495,7 +585,7 @@ pub fn library_step(
     }
     std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
     let background = core.in_background();
-    let answers: Vec<Result<Value, String>> = std::thread::scope(|scope| {
+    let outcomes: Vec<ShareOutcome> = std::thread::scope(|scope| {
         let runs: Vec<_> = shares
             .into_iter()
             .enumerate()
@@ -503,26 +593,38 @@ pub fn library_step(
             .map(|(i, share)| {
                 let background = &background;
                 scope.spawn(move || {
-                    let list_file = work_folder.join(format!("library-list-{i}.json"));
-                    std::fs::write(&list_file, Value::Array(share).to_string())
-                        .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
-                    let answer = background.run(&["score-maps".into(), "--list".into(), list_file.clone().into()]);
-                    let _ = std::fs::remove_file(&list_file);
-                    answer
+                    // a map the core hangs or falls over on is found by running the share's maps alone
+                    run_share(share, &|items: &[Value]| {
+                        let list_file = work_folder.join(format!("library-list-{i}.json"));
+                        std::fs::write(&list_file, Value::Array(items.to_vec()).to_string())
+                            .map_err(|e| format!("can't write {}: {e}", list_file.display()))?;
+                        // one map alone runs at normal priority, so a busy PC does not look like a map that never ends
+                        let args: [OsString; 3] = ["score-maps".into(), "--list".into(), list_file.clone().into()];
+                        let answer = if items.len() == 1 { core.run_within(&args, SINGLE_LIMIT) } else { background.run_within(&args, list_limit(items.len())) };
+                        let _ = std::fs::remove_file(&list_file);
+                        answer
+                    })
                 })
             })
             .collect();
-        runs.into_iter().map(|r| r.join().unwrap_or_else(|_| Err("a run of the scoring core stopped unexpectedly".into()))).collect()
+        runs.into_iter()
+            .map(|r| r.join().unwrap_or_else(|_| ShareOutcome { nothing_worked: Some("a run of the scoring core stopped unexpectedly".into()), ..Default::default() }))
+            .collect()
     });
     let mut failed = None;
-    for answer in answers {
-        let answer = match answer {
-            Ok(a) => a,
-            Err(e) => {
-                failed = Some(e);
-                continue;
+    let mut answers = Vec::new();
+    for outcome in outcomes {
+        failed = failed.or(outcome.nothing_worked);
+        // a map the core could not get through is stored as such, so it is not tried again and again
+        for (item, why) in &outcome.bad {
+            if let (Some(hash), Some(m)) = (item["id"][0].as_str(), item["id"][1].as_str()) {
+                let reason = if why.starts_with(TOO_LONG) { "core_too_long" } else { "core_failed" };
+                oops_db::save_trainer_map(conn, hash, m, &stamp, &serde_json::json!({ "scored": false, "reasons": [reason] }).to_string(), now)?;
             }
-        };
+        }
+        answers.extend(outcome.answers);
+    }
+    for answer in answers {
         for item in answer["results"].as_array().into_iter().flatten() {
             if let (Some(hash), Some(m)) = (item["id"][0].as_str(), item["id"][1].as_str()) {
                 oops_db::save_trainer_map(conn, hash, m, &stamp, &item["summary"].to_string(), now)?;
@@ -857,6 +959,50 @@ pub fn levels_stored(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_core_that_never_finishes_is_stopped() {
+        let mut core = Core::program("python3");
+        core.first_args = vec!["-c".into(), "import time; time.sleep(60)".into()];
+        let started = Instant::now();
+        let err = core.run_within(&[], Duration::from_millis(400)).unwrap_err();
+        assert!(err.starts_with(TOO_LONG), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // a core that answers in time is read as before, long answers included
+        core.first_args = vec!["-c".into(), "import json; print(json.dumps({'ok': True, 'pad': 'x' * 300000}))".into()];
+        assert_eq!(core.run_within(&[], Duration::from_secs(30)).unwrap()["pad"].as_str().unwrap().len(), 300000);
+    }
+
+    #[test]
+    fn one_bad_item_does_not_hold_up_the_rest_of_its_share() {
+        let items: Vec<Value> = ["a", "bad", "c", "d"].iter().map(|id| serde_json::json!({ "id": id })).collect();
+        let calls = std::cell::Cell::new(0);
+        // a core that fails on any list holding "bad", and answers with the ids otherwise
+        let run = |list: &[Value]| {
+            calls.set(calls.get() + 1);
+            if list.iter().any(|i| i["id"] == "bad") {
+                return Err(format!("{TOO_LONG} (stopped)"));
+            }
+            Ok(serde_json::json!({ "results": list }))
+        };
+        let out = run_share(items.clone(), &run);
+        assert_eq!(out.answers.len(), 3);
+        assert_eq!(out.bad.len(), 1);
+        assert_eq!(out.bad[0].0["id"], "bad");
+        assert!(out.bad[0].1.starts_with(TOO_LONG) && out.nothing_worked.is_none());
+        assert_eq!(calls.get(), 1 + 3 + 2, "the whole share once, then each item alone, the bad one twice");
+        // a share that goes through is run once
+        calls.set(0);
+        let fine = run_share(items[2..].to_vec(), &run);
+        assert_eq!((fine.answers.len(), fine.bad.len(), calls.get()), (1, 0, 1));
+        // when nothing works at all, no item is blamed
+        let broken = run_share(items.clone(), &|_: &[Value]| Err("the core is missing".to_string()));
+        assert!(broken.bad.is_empty() && broken.answers.is_empty());
+        assert_eq!(broken.nothing_worked.as_deref(), Some("the core is missing"));
+        // one item alone that fails is blamed (after a second try)
+        let single = run_share(items[1..2].to_vec(), &run);
+        assert_eq!((single.bad.len(), single.nothing_worked.is_none()), (1, true));
+    }
 
     /// The core as a plain Python script, from the repository.
     fn core() -> Core {
