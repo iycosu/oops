@@ -82,9 +82,45 @@ pub fn save_item(path: &Path, key: &str, item: Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The bytes a file or a whole folder takes (what the files hold, not what the disk rounds it up to).
+/// Anything that can't be read counts as nothing. Links are not followed.
+pub fn size_of(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(path) else { return 0 };
+    entries.flatten().map(|e| size_of(&e.path())).sum()
+}
+
+/// The size of each thing directly inside a folder, by name, largest first.
+pub fn sizes_inside(folder: &Path) -> Vec<(String, u64)> {
+    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+    let mut out: Vec<(String, u64)> = entries.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), size_of(&e.path()))).collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_are_added_up_through_folders() {
+        let dir = std::env::temp_dir().join(format!("oops-store-sizes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("archive/files/a")).unwrap();
+        fs::write(dir.join("oops.db"), vec![0u8; 10]).unwrap();
+        fs::write(dir.join("archive/files/a/one"), vec![0u8; 300]).unwrap();
+        fs::write(dir.join("archive/two"), vec![0u8; 50]).unwrap();
+        assert_eq!(sizes_inside(&dir), vec![("archive".to_string(), 350), ("oops.db".to_string(), 10)]);
+        assert_eq!(size_of(&dir), 360);
+        assert_eq!(size_of(&dir.join("nothing-here")), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))

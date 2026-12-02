@@ -22,7 +22,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -336,6 +336,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 14 {
+        // Trim library: maps the player set aside as far outside their level. They stay in the list,
+        // but the trainers no longer rate or suggest them until the player brings them back.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE library ADD COLUMN trimmed INTEGER NOT NULL DEFAULT 0;
+             PRAGMA user_version = 14;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -379,6 +389,38 @@ pub fn sync_library(conn: &mut Connection, maps: &[oops_lazer_reader::Beatmap]) 
     Ok(maps.len() as i64)
 }
 
+/// Forget every rating of a library map (the trainers' data). The maps, the plays and everything else
+/// stay; rating them again takes as long as the first time. Gives back how many ratings went.
+pub fn purge_trainer_maps(conn: &Connection) -> Result<i64, String> {
+    conn.execute("DELETE FROM trainer_maps", []).map(|n| n as i64).map_err(|e| e.to_string())
+}
+
+/// Set these library maps aside: the trainers stop rating and suggesting them. Gives back how many were set aside.
+pub fn trim_library(conn: &mut Connection, map_hashes: &[String]) -> Result<i64, String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut n = 0;
+    {
+        let mut put = tx.prepare("UPDATE library SET trimmed = 1 WHERE map_hash = ?1 AND trimmed = 0").map_err(|e| e.to_string())?;
+        for hash in map_hashes {
+            n += put.execute([hash]).map_err(|e| e.to_string())? as i64;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// Bring every trimmed map back. Gives back how many came back.
+pub fn untrim_library(conn: &Connection) -> Result<i64, String> {
+    conn.execute("UPDATE library SET trimmed = 0 WHERE trimmed = 1", []).map(|n| n as i64).map_err(|e| e.to_string())
+}
+
+/// How many ratings of library maps are kept, and how many library maps (still in lazer) are trimmed.
+pub fn library_counts(conn: &Connection) -> Result<(i64, i64), String> {
+    let ratings = conn.query_row("SELECT COUNT(*) FROM trainer_maps", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let trimmed = conn.query_row("SELECT COUNT(*) FROM library WHERE trimmed = 1 AND in_lazer = 1", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    Ok((ratings, trimmed))
+}
+
 /// Up to `limit` library maps whose tempo range has not been read yet.
 pub fn library_without_tempo(conn: &Connection, limit: i64) -> Result<Vec<String>, String> {
     let mut find = conn.prepare("SELECT map_hash FROM library WHERE in_lazer = 1 AND tempo_read = 0 LIMIT ?1").map_err(|e| e.to_string())?;
@@ -407,7 +449,7 @@ pub fn library_to_score(conn: &Connection, stamp: &str, mods: &[String], limit: 
     let mut find = conn
         .prepare(&format!(
             "SELECT l.map_hash FROM library l
-             WHERE l.in_lazer = 1 AND l.status IN {TRAINER_STATUSES}
+             WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {TRAINER_STATUSES}
                AND NOT EXISTS (SELECT 1 FROM trainer_maps t WHERE t.map_hash = l.map_hash AND t.mods = ?1 AND t.stamp = ?2)
              LIMIT ?3"
         ))
@@ -430,7 +472,7 @@ pub fn library_to_score(conn: &Connection, stamp: &str, mods: &[String], limit: 
 /// How many (map, mods) pairs wait for the trainer, and how many there are in all.
 pub fn library_remaining(conn: &Connection, stamp: &str, mods: &[String]) -> Result<(i64, i64), String> {
     let maps: i64 = conn
-        .query_row(&format!("SELECT COUNT(*) FROM library WHERE in_lazer = 1 AND status IN {TRAINER_STATUSES}"), [], |r| r.get(0))
+        .query_row(&format!("SELECT COUNT(*) FROM library WHERE in_lazer = 1 AND trimmed = 0 AND status IN {TRAINER_STATUSES}"), [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
     let mut done = 0;
     for m in mods {
@@ -438,7 +480,7 @@ pub fn library_remaining(conn: &Connection, stamp: &str, mods: &[String]) -> Res
             .query_row(
                 &format!(
                     "SELECT COUNT(*) FROM trainer_maps t JOIN library l ON l.map_hash = t.map_hash
-                     WHERE l.in_lazer = 1 AND l.status IN {TRAINER_STATUSES} AND t.mods = ?1 AND t.stamp = ?2"
+                     WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {TRAINER_STATUSES} AND t.mods = ?1 AND t.stamp = ?2"
                 ),
                 rusqlite::params![m, stamp],
                 |r| r.get(0),
@@ -465,7 +507,7 @@ pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, 
     let mut q = conn
         .prepare(&format!(
             "SELECT map_hash, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars FROM library
-             WHERE in_lazer = 1 AND status IN {TRAINER_STATUSES}"
+             WHERE in_lazer = 1 AND trimmed = 0 AND status IN {TRAINER_STATUSES}"
         ))
         .map_err(|e| e.to_string())?;
     let library = q
@@ -488,7 +530,7 @@ pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, 
     let mut q = conn
         .prepare(&format!(
             "SELECT t.map_hash, t.mods, t.summary FROM trainer_maps t JOIN library l ON l.map_hash = t.map_hash
-             WHERE l.in_lazer = 1 AND l.status IN {TRAINER_STATUSES} AND t.stamp = ?1"
+             WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {TRAINER_STATUSES} AND t.stamp = ?1"
         ))
         .map_err(|e| e.to_string())?;
     let maps = q

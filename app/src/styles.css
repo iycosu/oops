@@ -2294,3 +2294,29 @@ td.none {
   border-radius: 8px;
   resize: vertical;
 }
+
+/* Settings: data management */
+.set-sizes {
+  border-collapse: collapse;
+  margin: 4px 0 6px;
+}
+
+.set-sizes td {
+  padding: 4px 18px 4px 0;
+}
+
+.set-sizes td.n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-sizes .set-total td {
+  padding-top: 8px;
+  font-weight: 700;
+  border-top: 1px solid var(--line);
+}
+
+.set-button.set-danger {
+  color: var(--bad, #ff6b6b);
+  border-color: var(--bad, #ff6b6b);
+}
