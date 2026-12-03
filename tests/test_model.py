@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "core" / "cli.py"
 DATA = os.environ.get("OOPS_TEST_DATA")
-REFERENCE = Path(DATA) / "reference" / "fit-v13" if DATA else None
+REFERENCE = Path(DATA) / "reference" / "fit-v14" if DATA else None
 HAVE_REFERENCE = bool(REFERENCE) and (REFERENCE / "reference.json").is_file()
 
 
@@ -22,14 +22,14 @@ def call(*args):
 
 
 def test_the_release_is_plain_data_and_the_core_names_it():
-    folder = ROOT / "core" / "release" / "fit-v13"
+    folder = ROOT / "core" / "release" / "fit-v14"
     assert sorted(f.name for f in folder.iterdir()) == ["boards.json", "mods.json", "rulers.json", "skills.json"]
     for f in folder.iterdir():
         json.loads(f.read_text(encoding="utf-8"))
     code, out = call("version")
-    assert code == 0 and out["stamp"]["model"] == "fit v13"
+    assert code == 0 and out["stamp"]["model"] == "fit v14"
     assert out["stamp"]["core_version"].count(".") == 2
-    assert "fit v13" in out["stamp_text"] and "numpy" in out["stamp_text"]
+    assert "fit v14" in out["stamp_text"] and "numpy" in out["stamp_text"]
 
 
 def test_no_replay_or_beatmap_is_in_the_repository():
@@ -37,14 +37,14 @@ def test_no_replay_or_beatmap_is_in_the_repository():
     assert not [f for f in tracked if f.lower().endswith((".osr", ".osu", ".realm"))]
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v13 is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v14 is not set")
 def test_the_reference_check_passes():
     code, out = call("reference-check", "--reference", str(REFERENCE), "--maps", str(REFERENCE / "maps"))
     assert code == 0 and out["passed"] is True, out
     assert out["log"][-1] == "REFERENCE CHECK PASSED"
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v13 is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v14 is not set")
 def test_the_reference_check_fails_when_a_number_is_changed(tmp_path):
     import shutil
 
@@ -106,7 +106,7 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert general["enough"] is False and lv["min_plays"] == 20
     # the leaderboard number (the decaying sum) is the core's own, with its settings from the release
     board = general["leaderboard"]
-    rule = json.loads((ROOT / "core" / "release" / "fit-v13" / "boards.json").read_text())["leaderboard"]
+    rule = json.loads((ROOT / "core" / "release" / "fit-v14" / "boards.json").read_text())["leaderboard"]
     assert (board["decay"], board["best_play_per"], board["value_field"]) == (rule["decay"], rule["best_play_per"], rule["value_field"])
     assert board["entries"] == len(board["ranked"]) >= 1
     assert abs(board["total"] - sum(e["adds"] for e in board["ranked"])) < 1e-6
@@ -167,7 +167,7 @@ def test_a_map_can_be_scored_on_its_own_with_every_field():
     # what the screens need for points and miss chances comes with it, from the release
     assert out["points"]["per_level"] > 100 and out["points"]["reference_level"] < 0
     assert out["kinds"] == ["aim", "ssaim", "tap", "stream", "read"]
-    assert out["kinds_of_board"]["aim"] == ["aim"] and len(out["board_list"]) == 9
+    assert out["kinds_of_board"]["aim"] == ["aim", "ssaim"] and len(out["board_list"]) == 9
     # the same map from a replay's own mods
     code, same = call("map", "--map", str(data / pick["map_file"]), "--replay", str(data / pick["replay_file"]), "--cache", "unused")
     assert code == 0 and same["entry"]["scored"] and same["entry"]["key"][0] == entry["key"][0]

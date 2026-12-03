@@ -127,10 +127,11 @@ GROUPS['Aim control: a longer memory beside the current one'] = g_aclong13
 # ---- the front (written 2026-11-29 for the oO!ps core) ----
 SCORE_COLS = ['split_w', 'split_share', 'aim_effort_full', 'aim_effort', 'aim_short', 'aim_run', 'aim_run_full', 'aim_exit_gate', 'aim_exit', 'ac_speed_chg', 'ac_run', 'ac_score', 'sp_score', 'st_score', 'st_chain', 'st_member', 'st_length', 'ss_spacing', 'ss_score', 'ss_exit', 'ss_chain', 'ss_effort', 'ss_short', 'ss_run', 'fc_score', 'sl_score', 'sl_checkpoints', 'rd_surprise', 'rd_clutter_appear', 'rd_lead_s', 'rd_distractor', 'rd_order', 'rd_score', 'rd_exit', 'hd_queue']
 FEATURE_COLS = {'gap_prev_ms': np.float32, 'gap_next_ms': np.float32, 'on_screen': None, 'vis_ms': np.float32, 'gone_before_move': None, 't_real_ms': None, 'obj_type': None, 'angle_prev': np.float32, 'm_hd': None, 'od_eff': np.float32, 'radius_px': np.float32, 'cs_eff': np.float32}
+V14_FIELDS = ('fast', 'flow', 'sl_lazy_r', 'sl_lazy_rps', 'sl_lazy_n', 'sl_tail_r', 'sl_hold', 'sl_arrive', 'sl_after_ms')   # only a release with the fit v14 blocks gives these
 def piece_frame(map_result, skills_result):
     """one map's circles and sliders in note order, as the table the builders read: the skill scores and their pieces (32-bit, as the fit's piece table held them) beside the measured fields they need"""
     feats = {r['note_idx']: r for r in map_result['notes'] if r['obj_type'] < 2}; sk = sorted(skills_result['notes'], key=lambda r: r['note_idx']); cols = {}
-    for c in SCORE_COLS + [f for f in skills_result['fields'] if f.startswith('p_')]: cols[c] = np.array([np.nan if r.get(c) is None else r[c] for r in sk], dtype=np.float32)
+    for c in SCORE_COLS + [f for f in skills_result['fields'] if f.startswith('p_') or f in V14_FIELDS]: cols[c] = np.array([np.nan if r.get(c) is None else r[c] for r in sk], dtype=np.float32)
     for c, typ in FEATURE_COLS.items():
         v = [feats[r['note_idx']].get(c) for r in sk]; cols[c] = np.array([np.nan if x is None else x for x in v], dtype=typ or (np.float64 if any(x is None for x in v) else np.int64))
     cols['note_idx'] = np.array([r['note_idx'] for r in sk], np.int64); cols['ver'] = np.zeros(len(sk), np.int64); cols['beatmap_id'] = np.zeros(len(sk), np.int64); return pd.DataFrame(cols)

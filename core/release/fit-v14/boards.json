@@ -1,6 +1,6 @@
 {
- "model": "fit v13",
- "made": "2026-11-29",
+ "model": "fit v14",
+ "made": "2026-12-03",
  "reading": "expected carry-over (adopted by iyc 2026-11-29)",
  "boards": [
   {
@@ -60,7 +60,8 @@
  ],
  "kinds_of_board": {
   "Aim": [
-   "aim"
+   "aim",
+   "ssaim"
   ],
   "Aim control": [
    "aim"
@@ -89,16 +90,16 @@
   ]
  },
  "anchors": {
-  "aim": -4.973945340709973,
-  "ssaim": -5.294426002350965,
-  "tap": -5.084140299392605,
-  "stream": -5.026290143540102,
-  "read": -5.388924927403208,
-  "timing": 0.9367214356702789
+  "aim": -4.327876335312385,
+  "ssaim": -4.423950662732469,
+  "tap": -3.642780935347908,
+  "stream": -4.922386049422476,
+  "read": -5.317993066522243,
+  "timing": 1.3180653585003843
  },
  "timing_line": {
-  "kappa": 0.2907230875553201,
-  "intercept": -0.7237080480803718
+  "kappa": 0.27880443773769553,
+  "intercept": -0.6963335667107571
  },
  "knee_fast_position": {
   "mean": 26.125334347172064,
@@ -108,17 +109,18 @@
  },
  "slider_lines": {
   "tails": {
-   "mean": -3.5774224036330957,
-   "slope": -0.7162010035433315
+   "mean": -3.380406072431912,
+   "slope": -1.0314858723098599
   },
   "ticks": {
-   "mean": 0.3311704144390012,
-   "slope": -0.8162194830093369
+   "mean": -4.3990135150997505,
+   "slope": -1.0920072967518752
   }
  },
  "slider_marks": {
   "tail": 0.5,
-  "tick": 0.1
+  "tick": 0.1,
+  "head": 1.0
  },
  "timing_mix": [
   [
@@ -142,14 +144,14 @@
  },
  "evidence_fraction": {
   "General": 0.08490249844618396,
-  "Aim": 0.8614914671873325,
-  "Aim control": 1.2304700821763361,
-  "Speed": 0.4222900254117666,
-  "Streams": 0.5046855410436799,
-  "Spaced streams": 1.2304700821763361,
-  "Finger control": 1.4705544099832826,
-  "Reading": 1.2304700821763361,
-  "Slider tech": 0.6031577352323009
+  "Aim": 0.7208434242404266,
+  "Aim control": 1.4705544099832826,
+  "Speed": 0.5046855410436799,
+  "Streams": 0.4222900254117666,
+  "Spaced streams": 1.4705544099832826,
+  "Finger control": 1.2304700821763361,
+  "Reading": 1.029582185366574,
+  "Slider tech": 0.20700015305374186
  },
  "one_percent_per_miss_past": 3,
  "min_claims": {
@@ -184,15 +186,15 @@
  "map_level_floor_points": 0.0,
  "operating_range_top": {
   "points": {
-   "Aim": 1013,
-   "Aim control": 994,
-   "Finger control": 1081,
-   "General": 1040,
-   "Reading": 1010,
-   "Slider tech": 1142,
-   "Spaced streams": 1096,
-   "Speed": 1092,
-   "Streams": 1218
+   "General": 1041,
+   "Aim": 1044,
+   "Aim control": 1071,
+   "Speed": 1071,
+   "Streams": 1111,
+   "Spaced streams": 1014,
+   "Finger control": 1100,
+   "Reading": 1028,
+   "Slider tech": 978
   },
   "note": "the highest counted play value among the fit's players on each board. A map level above it is the model's expectation with no play behind it: marked low confidence."
  },
@@ -297,5 +299,11 @@
    300
   ],
   "note": "playable_points is what the fit's players show (20,025 counted General plays of nine players, saved replays only, 2026-11-30): a play beats the player's level about one time in four when the map sits 100 to 300 points above the level, one in five at 300 to 350, one in seven at 350 to 400, one in twelve at 400 to 500, one in fifty past 500, and under one in ten below 50. Past 300 players lose more marks than expected. Aim falls off fastest (one in nine at 300 to 350); Speed and Finger control hold up to about 400. Failed tries are not in the data, so the far end is really worse."
- }
+ },
+ "claims_added": {
+  "Aim": [
+   "Spaced streams"
+  ]
+ },
+ "adopted": "iyc 2026-12-03 01:10: \"ok lets adopt\". Fit v14: eleven players, the new stream-likeness, slider rulers with the fit v14 inputs and without OD and DT, Aim keeps the whole aim of a spaced move (claims_added), slider heads in full on Slider tech (slider_marks.head). The knee line and every rule not named here are fit v13's."
 }

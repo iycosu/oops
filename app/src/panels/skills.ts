@@ -298,8 +298,8 @@ function graphsOf(board: string, name: string): Graph[] {
       return [
         ...first,
         overTime("press-share", "Speed left at the press", `How much of the cursor's top speed on the move into a note is still there when the key goes down. Lower means the braking was done before the press. ${usual}`, [{ name: "share of top speed", path: "aim_control.cursor.press_share_of_top" }], pct),
-        overTime("speeds", "Cursor speed into a note", `The cursor's top speed on the move into a note and its speed when the key goes down, in circle radii per second. ${usual}`, [{ name: "top speed", path: "aim_control.cursor.top_speed" }, { name: "speed at the press", path: "aim_control.cursor.press_speed" }], (v) => v.toFixed(1)),
-        overTime("braking", "Hardest braking", `The hardest braking on the move into a note, in radii per second squared. ${usual}`, [{ name: "braking", path: "aim_control.cursor.hardest_braking" }], (v) => v.toFixed(0)),
+        overTime("speeds", "Cursor speed into a note", `The cursor's top speed on the move into a note and its speed when the key goes down, in osu! pixels per second (the playfield is 512 by 384). ${usual}`, [{ name: "top speed", path: "aim_control.cursor.top_speed_px" }, { name: "speed at the press", path: "aim_control.cursor.press_speed_px" }], (v) => v.toFixed(0)),
+        overTime("braking", "Hardest braking", `The hardest braking on the move into a note, in osu! pixels per second squared. ${usual}`, [{ name: "braking", path: "aim_control.cursor.hardest_braking_px" }], (v) => v.toFixed(0)),
         bySteps("speed-change", "Aim misses after a change of speed", `Notes grouped by how the speed of the move into them compares with the move before: slower on the left, faster on the right. The dashed line is no change: the same speed as the move before, which at a steady rhythm is even spacing. ${pooled}`,
           "aim_control.by_speed_change", (r) => { const x = n(r.speed_ratio) ?? 1; return x >= 1 ? `×${x >= 10 ? x.toFixed(0) : x.toFixed(1)}` : `÷${(1 / x).toFixed(1)}`; },
           [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct, 20, evenSpacing),

@@ -62,6 +62,13 @@ def read_map(map_result, skills_result, rel):
     for C in (CM, CT): tm_ = C['Speed'] + C['Streams']; C['Speed'] = (tm_ * (1 - sh)).astype(np.float32); C['Streams'] = (tm_ * sh).astype(np.float32)
     out['boards'] = list(S['skills']); out['claim_miss'] = np.stack([CM[k] for k in S['skills']], 1); out['claim_timing'] = np.stack([CT[k] for k in S['skills']], 1); return out
 
+def hold_marks(ticks, ticks_missed, hold):
+    """The fit's count of a slider's tick and repeat marks (iyc 2026-12-01 17:44: "the play should have full marks as described by the game for the boards, but ... a buzz
+    slider that gets broken on shouldn't continue to deduct on the fit side"). On a hold (nothing on the slider needs travel) a break is one failure: the marks kept before it
+    count, the first lost mark counts, the rest are left out. Every other slider keeps the game's marks. Returns (marks counted, marks lost). The judge keeps counts, not which
+    mark was lost, so the lost marks are taken as the last ones."""
+    t = np.nan_to_num(np.asarray(ticks, np.float64)); x = np.nan_to_num(np.asarray(ticks_missed, np.float64)); h = np.nan_to_num(np.asarray(hold, np.float64)) > 0
+    lost = np.where(h, np.minimum(x, 1.0), x); return np.where(h, t - x + lost, t).astype(np.float32), lost.astype(np.float32)
 def read_sliders(map_result, skills_result, rel, client_stable=False):
     """One map's sliders read on the two slider rulers (tails, ticks), clean: the head read as hit, nothing carried over from the notes before (b13_values.slider_eta on
     sfit.py's inputs). Returns per slider: note_idx, the log-odds of a dropped tail and of a missed tick / repeat (before the line that ties them to the level), and how many
@@ -75,6 +82,11 @@ def read_sliders(map_result, skills_result, rel, client_stable=False):
          'has ticks or repeats': (n_check > 1).astype(float), 'ticks and repeats (log)': np.log(np.clip(n_check, 1, None)), 'slider speed change': np.nan_to_num(g('p_rd_svc')), 'head: aim effort': g('aim_effort'), 'head: spaced streams': g('ss_score'), 'head: speed': g('sp_score'), 'head: stream-like': g('st_member'), 'head: finger control': g('fc_score'), 'head: reading': g('rd_score'), 'head: aim control': g('ac_score'),
          'gap before the head (log ms)': np.log(np.clip(g('gap_prev_ms'), 10, 5000)), 'time from the tail to the next note (log ms)': np.log(nxt), 'move out: aim exit': g('aim_exit'), 'move out: leaving speed': np.nan_to_num(g('p_exit_lvn')), 'circle size (radius px)': g('radius_px'), 'OD': g('od_eff'),
          'HD': flag('HD'), 'HR': flag('HR'), 'DT': flag('DT'), 'EZ': flag('EZ'), 'FL': flag('FL'), 'osu!stable': np.full(n, float(client_stable)), 'cover further back': far[sel].astype(float), 'cover just before': adj[sel].astype(float)}
+    if 'sl_hold' in f.columns:   # fit v14's slider inputs
+        lz = g('sl_lazy_rps'); hold = g('sl_hold'); aft = g('sl_after_ms'); arr = np.log1p(g('sl_arrive'))
+        F.update({'least travel speed (log)': np.log1p(lz), 'least travel (log radii)': np.log1p(g('sl_lazy_r')), 'ticks and repeats needing travel (log)': np.log1p(g('sl_lazy_n')), 'tail travel (log radii)': np.log1p(g('sl_tail_r')),
+                  'hold': hold, 'arrival speed (log)': arr, 'hold: arrival speed (log)': hold * arr, 'hold: stream-like head': hold * g('st_member'), 'hold: head speed': hold * g('sp_score'),
+                  'next note within 120 ms of the end': (aft < 120).astype(float), 'next note: closeness under 120 ms': np.clip((120 - aft) / 120, 0, 1), 'follow gap (log)': np.log(np.clip(ball_rps, 0.1, None)) - np.log1p(lz)})
     def eta(R):
         e = np.zeros(n)
         for q, nm in enumerate(R['names']): x = z if (nm.startswith('head: missed') or nm in ('head: 100', 'head: 50') or nm.startswith('carry:')) else np.nan_to_num(np.asarray(F[nm], np.float64)); e += R['weights'][q] * (x - R['mean'][q]) / R['sd'][q]

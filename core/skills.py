@@ -147,7 +147,29 @@ def aim(m, P):
     short = memory(e, m.t_real_ms.values, P['SHORT_KEEP'], P['SHORT_HALF_S'], True)
     return e, short, run, gate, ex
 
-def split_w(m, chain, P):
+def flow_parts(m, P):
+    """Stream-likeness from what the cursor does (2026-12-01; iyc 08:23: "yes lets put it into the fit"). Map only. Returns (fast, flow, raw flow), one value per note.
+      fast = how much the note is a fast note, 0-1, soft: the gap before it is a third of a beat or shorter (gap_48, the gap in 48ths of a beat of the map's tempo, at most
+             BEAT_48), and the gap is short on the clock too: under QUARTER_MS for a quarter beat or shorter, under THIRD_MS for a third (a quarter beat of 120 ms or
+             more is that map's jump rhythm; a third of 130 ms or more is single-tapped). A half beat is never fast.
+      raw  = how far players flow through a move like this one without stopping the cursor (speed at the press / top speed on the way): a smooth curve of the distance
+             between the circles' edges (the move in radii less 2, from 0 to 4; after a slider the move is measured from where the slider lets go, leave_r), the turn
+             (it only counts while the edges are up to 2 radii apart) and the gap (held flat below GAP_LO ms, where the plays have no wide moves). Fitted once on all
+             players' plays, each player weighing the same (analyzer/stream-likeness-test/curve.py), then fixed here as a rule of the map: no player's cursor enters a score.
+      flow = raw stretched so that the snap level (SNAP) is 0 and the flow level (FLOW) is 1."""
+    gp = m.gap_prev_ms.values.astype(float); gb = (m.gap_48.values.astype(float) if 'gap_48' in m else np.full(len(m), np.nan))
+    ok = np.isfinite(gp) & (gp > 0) & np.isfinite(gb)
+    sb = 1.0 / (1.0 + np.exp(np.clip((gb - P['BEAT_48']) / P['BEAT_SOFT'], -50, 50)))
+    sm = 1.0 / (1.0 + np.exp(np.clip((gp - np.where(gb > P['QUARTER_48'], P['THIRD_MS'], P['QUARTER_MS'])) / P['MS_SOFT'], -50, 50)))
+    fast = np.where(ok, sb * sm, 0.0)
+    mv = m.leave_r.fillna(m.jump_r).fillna(0).values.astype(float); e = np.clip(mv - 2.0, 0.0, 4.0); mid = np.clip(e, 0.0, 2.0)
+    t = np.clip(np.nan_to_num(m.angle_prev.values.astype(float), nan=60.0), 0.0, 180.0) / 90.0
+    g = (np.clip(np.nan_to_num(gp, nan=100.0), P['GAP_LO'], P['GAP_HI']) - 100.0) / 30.0
+    z = P['C0'] + P['C1'] * e + P['C2'] * e * e + P['C3'] * mid * np.minimum(t, 1.5) + P['C4'] * g + P['C5'] * e * g + P['C6'] * mid * g
+    raw = 1.0 / (1.0 + np.exp(-z)); flow = np.clip((raw - P['SNAP']) / (P['FLOW'] - P['SNAP']), 0.0, 1.0)
+    return fast, flow, raw
+
+def split_w(m, chain, P, FL=None):
     """s21 (fit v4 decision 1, option 2): how stream-like a note's move is, 0-1, soft. It decides how a spaced move is shared
     between aim (1 - w) and spaced streams (w), so no note counts fully on both.
       flow = 1 / (1 + exp((turn angle - ANGLE_DEG) / ANGLE_SOFT))     small turns -> 1, back-and-forth -> 0 (no angle: 0.5)
@@ -159,6 +181,7 @@ def split_w(m, chain, P):
     solution expected). Built from note metrics only (turn angle, gaps)."""
     ang = m.angle_prev.values.astype(float)
     flow = np.where(np.isfinite(ang), 1.0 / (1.0 + np.exp(np.clip((ang - P['ANGLE_DEG']) / P['ANGLE_SOFT'], -50, 50))), 0.5)
+    if FL is not None: flow = FL[0] * FL[1]   # 2026-12-01: the turn line is replaced by fast x flow (flow_parts); the run is the new chain's
     n = len(chain); ahead = np.array(chain, float).copy(); k = int(P['LOOK_AHEAD'])
     for j in range(1, k + 1): ahead[:n - j] = np.maximum(ahead[:n - j], np.asarray(chain, float)[j:]) if n > j else ahead[:n - j]
     run = 1.0 / (1.0 + np.exp(np.clip(-(ahead - P['RUN_NOTES']) / P['RUN_SOFT'], -50, 50)))
@@ -202,7 +225,7 @@ def speed(m, P):
         e.append((rate / P['R_REF']) ** P['SPEED_POW'])
     return np.array(e)
 
-def streams(m, P):
+def streams(m, P, FL=None):
     """Unbroken chains tapped while moving. No tap rate in the score (that's speed's), no spacing (that's spaced streams').
     link    = how strongly the gap into this note continues a chain: a soft gate on gap length (CHAIN_MS, CHAIN_POW; no
               hard cut) x evenness with the gap before it (EVEN_K per doubling of change)
@@ -220,12 +243,18 @@ def streams(m, P):
     ST_LEN_TIMING_W). On stream misses vs the old score: iyc +1,126, Toby +176, Grog +477 log-likelihood."""
     gp = list(m.gap_prev_ms); ang = list(m.angle_prev); turn = list(m.turn_signed); n = len(gp)
     def gate(g): return 0.0 if pd.isna(g) or g <= 0 else 1.0 / (1.0 + (g / P['CHAIN_MS']) ** P['CHAIN_POW'])
+    if FL is None: G = [gate(g) for g in gp]
+    else:
+        # 2026-12-01 (iyc: fast jumps "dont need to be on streams"; a cut stream stays; "exit jump"): a chain is made of fast notes that flow. A snapped note with flow
+        # on both sides is a cut and the chain goes on through it; a run of snapped notes is no chain; a snapped note at the end of a run is the exit and ends it.
+        F_, f_ = FL[0], FL[1]; ff = [float(F_[k] * f_[k]) for k in range(n)]
+        G = [float(F_[k]) * max(float(f_[k]), min(ff[k - 1] if k else 0.0, ff[k + 1] if k + 1 < n else 0.0)) for k in range(n)]
     link = [0.0] * n
     for k in range(1, n):
         ev = 1.0
         if k >= 2 and not pd.isna(gp[k - 1]) and gp[k - 1] > 0 and not pd.isna(gp[k]) and gp[k] > 0:
             ev = 2.0 ** (-P['EVEN_K'] * abs(math.log2(gp[k] / gp[k - 1])))
-        link[k] = gate(gp[k]) * (ev if gate(gp[k - 1]) > 0.5 else 1.0)
+        link[k] = G[k] * (ev if G[k - 1] > 0.5 else 1.0)
     e = []; ch = []; parts = []; C = 0.0
     for k in range(n):
         C = link[k] * (C + 1) if k else 0.0
@@ -315,6 +344,28 @@ def slider_tech(m, P, sl):
         d, dt = seg; nchk[i] = len(d)
         out[i] = max([max(0.0, a - P['SLACK_R']) / max(P['MIN_SEG_S'], b) for a, b in zip(d, dt)] or [0.0])
     return out, nchk
+
+def slider_parts(m, P, sl, slz):
+    """fit v14, per slider (0 on circles), map only:
+    sl_lazy_r    the least travel the game asks for over the whole slider (radii): being inside the follow circle at each tick, repeat and the tail
+    sl_lazy_rps  the fastest the cursor must go for it (radii per second): a checkpoint's travel over the time since the checkpoint before
+    sl_lazy_n    how many of its ticks and repeats need travel (the tail not counted)
+    sl_tail_r    the travel the tail itself needs
+    sl_hold      1 when nothing on the slider needs travel: a hold (a buzz slider, a slow slider) - arrive, keep the key down, leave
+    sl_arrive    how fast the cursor comes in to the head (radii per second): the move into it over its time
+    sl_after_ms  the time from the slider's end (its true end, not the earlier moment the tail is judged) to the next note's time (ms, real time), capped at AFTER_CAP_MS"""
+    n = len(m); z = lambda: np.zeros(n); o = dict(sl_lazy_r=z(), sl_lazy_rps=z(), sl_lazy_n=z(), sl_tail_r=z(), sl_hold=z(), sl_arrive=z(), sl_after_ms=z())
+    ob = m.obj_type.values; gp = np.nan_to_num(m.gap_prev_ms.values.astype(float), nan=5000.0); mv = np.nan_to_num(np.where(np.roll(ob, 1) == 1, m.leave_r.values.astype(float), m.jump_r.values.astype(float)))
+    lm = np.nan_to_num(np.where(np.roll(ob, 1) == 1, m.leave_ms.values.astype(float), m.move_ms.values.astype(float)), nan=5000.0); gn = np.nan_to_num(m.gap_next_ms.values.astype(float), nan=5000.0)
+    for i, k in enumerate(m.note_idx.values):
+        lz = slz.get(int(k)); seg = sl.get(int(k))
+        if lz is None or seg is None: continue
+        lz, dur_s = lz
+        dt = [max(P['MIN_SEG_S'], float(b)) for b in seg[1]]
+        o['sl_lazy_r'][i] = sum(lz); o['sl_lazy_rps'][i] = max([a / b for a, b in zip(lz, dt)] or [0.0]); o['sl_lazy_n'][i] = sum(1 for a in lz[:-1] if a > 0); o['sl_tail_r'][i] = lz[-1] if lz else 0.0
+        o['sl_hold'][i] = float(sum(lz) <= 0); o['sl_arrive'][i] = 0.0 if i == 0 else mv[i] / max(P['MIN_SEG_S'], min(lm[i], gp[i]) / 1000.0)
+        o['sl_after_ms'][i] = float(np.clip(gn[i] - 1000.0 * dur_s, 1.0, P['AFTER_CAP_MS']))   # from the slider's true end (the tail is judged up to 36 ms before it)
+    return {c: v.round(3) for c, v in o.items()}
 
 def reading_positions(m, pos):
     # s17: with HD a note is only visible until its fade-out ends (40% fade-in + 30% fade-out of the approach), so clutter
@@ -459,10 +510,11 @@ def flashlight(m, P, pos=None, sl=None):
     sc = on * (1 + P['OUT_W'] * np.log2(1 + out_r) + P['LIT_W'] * np.maximum(0.0, np.log2(P['LIT_REF_MS'] / lit)))
     return out_r, lit, combo, sc
 
-def _score_version(m, P, SLDk, POSk):
+def _score_version(m, P, SLDk, POSk, SLZk=None):
     global FL_P; FL_P = P['flashlight']
-    e4, ch4, p4 = streams(m, P['streams'])
-    w0 = split_w(m, ch4, P['split']); e, sh, run, gt, ex = aim(m, P['aim'])
+    FLW = flow_parts(m, P['flow']) if 'flow' in P else None   # a release without a 'flow' block (fit v13 and before) is scored the old way, number for number
+    e4, ch4, p4 = streams(m, P['streams'], FLW)
+    w0 = split_w(m, ch4, P['split'], FLW); e, sh, run, gt, ex = aim(m, P['aim'])
     # s21 fix (iyc, 2026-11-19): aim only gives up what spaced streams receive: the stream-likeness x the tapping continuity through the
     # note (the weaker of the links into and out of it, the same continuity the spaced-stream score uses). Without it a plain jump with a
     # small turn lost ~10% of its aim effort, and a jump onto the first note of a stream nearly all of it, to neither board.
@@ -471,6 +523,7 @@ def _score_version(m, P, SLDk, POSk):
     cont = np.minimum(p4[:, 5], p4[:, 6]); inh = np.r_[0.0, np.minimum(p4[1:, 5], p4[:-1, 5])]; cont = np.maximum(cont, inh)
     w = w0 * cont; sc = e * (1 - w) * (1 + P['aim']['RUN_W'] * run / P['aim']['V_REF'])
     d = m[['beatmap_id', 'mods', 'mod_settings', 'map_hash', 'note_idx']].copy()
+    if FLW is not None: d['fast'] = FLW[0].round(3); d['flow'] = FLW[1].round(3)
     d['split_w'] = w0.round(3); d['split_share'] = w.round(3); d['aim_effort_full'] = e.round(2)   # split_share = the share of the move's aim effort that goes to spaced streams
     d['aim_effort'] = (e * (1 - w)).round(2); d['aim_short'] = (sh * (1 - w)).round(2); d['aim_run'] = (run * (1 - w)).round(2)
     # s21 (check 1, 2026-11-19): the fit predicts from the sorted numbers AND the totals; what aim gives up goes to spaced streams as its own numbers
@@ -495,6 +548,8 @@ def _score_version(m, P, SLDk, POSk):
     d['fc_effort'] = e6.round(3); d['fc_score'] = fc6.round(3); d['fc_pct_map'] = pd.Series(fc6).rank(pct=True).values.round(3)
     s7, n7 = slider_tech(m, P['slider_tech'], (SLDk or {}))
     d['sl_score'] = s7.round(3); d['sl_checkpoints'] = n7.astype(int); d['sl_pct_map'] = pd.Series(s7).rank(pct=True).values.round(3)
+    if 'slider' in P and SLZk is not None:   # fit v14 (iyc 2026-12-01): what the cursor must do on a slider, and what kind of slider it is. Only when the release asks.
+        for c_, x_ in slider_parts(m, P['slider'], SLDk or {}, SLZk).items(): d[c_] = x_
     su8, rd8, oa8, ld8, ds8, or8 = reading(m, P['reading'], POSk)
     d['rd_surprise'] = su8.round(2); d['rd_clutter_appear'] = oa8.astype(int); d['rd_lead_s'] = ld8.round(3); d['rd_distractor'] = ds8.round(3); d['rd_order'] = or8.round(3)
     d['rd_score'] = rd8.round(3); d['rd_exit'] = rd_exit(m, P['reading'], rd8).round(3); d['rd_pct_map'] = pd.Series(rd8).rank(pct=True).values.round(3)
@@ -533,9 +588,11 @@ def skill_scores(map_result, params):
     if not rows: return dict(format_version=SKILLS_FORMAT_VERSION, fields=[], notes=[])
     m = pd.DataFrame({c: _col([r.get(c) for r in rows], t) for c, t in FIELD_TYPES.items()})
     for c in ('beatmap_id', 'mods', 'mod_settings', 'map_hash'): m[c] = 0
+    if 'gap_48' not in m: m['gap_48'] = np.array([np.nan if r.get('gap_48') is None else r.get('gap_48') for r in rows], dtype=np.float64)   # for flow_parts (2026-12-01)
     sl = {int(r['note_idx']): ([np.float32(v) for v in r['seg_d_r']], [np.float32(v) for v in r['seg_dt_s']]) for r in map_result['notes'] if r.get('seg_d_r') is not None}
     pos = pd.DataFrame(dict(note_idx=np.array([r['note_idx'] for r in rows], np.int32), x_px=np.array([r['x_px'] for r in rows], np.float32), y_px=np.array([r['y_px'] for r in rows], np.float32), t_real_ms=np.array([r['t_exact_real_ms'] for r in rows], np.float64), appear_real_ms=np.array([r['appear_real_ms'] for r in rows], np.float64), end_real_ms=np.array([r['end_real_ms'] for r in rows], np.float64)))
-    d = _score_version(m, params, sl or None, pos).drop(columns=['beatmap_id', 'mods', 'mod_settings', 'map_hash']); fields = list(d.columns)
+    slz = {int(r['note_idx']): ([float(v) for v in r['lz_d_r']], float(r['dur_s'])) for r in map_result['notes'] if r.get('lz_d_r') is not None}
+    d = _score_version(m, params, sl or None, pos, slz).drop(columns=['beatmap_id', 'mods', 'mod_settings', 'map_hash']); fields = list(d.columns)
     return dict(format_version=SKILLS_FORMAT_VERSION, fields=fields, notes=[{c: (None if isinstance(v, float) and v != v else (v.item() if hasattr(v, 'item') else v)) for c, v in zip(fields, tup)} for tup in d.itertuples(index=False, name=None)])
 def load_skill_params(obj):
     """the skill settings from the release's JSON ({'skills': {skill: {setting: {'value': v}}}}) as {skill: {setting: value}}"""

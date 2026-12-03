@@ -27,11 +27,14 @@ def play_values(judged, skills_result, read, sliders, table, rel, B, kind=None):
     sl_lost = float((MK['tail'] * tail + MK['tick'] * tmiss).sum()); sl_marks = float((MK['tail'] + MK['tick'] * ticks).sum())
     def finish(b, lost, claimed, misses, min_claims):
         v = E.value_from_table(table['boards'][b], lost, EF[b], B); v = v if B.get('value_floor_points') is None else max(float(B['value_floor_points']), v); rule = v * 0.99 ** max(misses - B['one_percent_per_miss_past'], 0); out[b] = dict(marks_lost=lost, claimed=claimed, misses=misses, value_before_rule=v, value=rule, counts=bool(claimed >= min_claims))   # a value is never below the floor (iyc 2026-11-29: 0, as for map levels)
+    for name, others in (B.get('claims_added') or {}).items():   # as in expect.expected_marks
+        j = SK.index(name); CM = CM.copy(); CT = CT.copy(); CM[:, j] = CM[:, j] + sum(read['claim_miss'].astype(float)[:, SK.index(o)] for o in others); CT[:, j] = CT[:, j] + sum(read['claim_timing'].astype(float)[:, SK.index(o)] for o in others)
+    MKH = float(MK.get('head') or 0.0); hd = np.isin(np.asarray(read['note_idx']), np.asarray(sliders['note_idx'])) if len(srow) else np.zeros(n, bool); hlost = float(np.where(y, 1.0, 1 - q)[hd].sum())
     for j, name in enumerate(SK):
         ks = [KINDS.index(k) for k in KSET[name]]; mk = kind[:, ks].sum(1); wm = CM[:, j] * (fac if name == 'Speed' else 1.0); wt = CT[:, j] * (fac if name == 'Speed' else 1.0); use = (wm > floor) | (wt > floor); u = np.where(y, mk, 1.0) * use
         if int((u > 0).sum()) < 3: continue
         on = u > 0; finish(name, float((u * np.where(y, wm + wt, wt * (1 - q)))[on].sum()), float(wm[on].sum()), float((u * y * ((wm + wt) > 0))[on].sum()), B['min_claims']['default'])
         if name == 'Speed': out[name]['bpm_of_claims'] = float((wm[on] * b3[on]).sum() / max(wm[on].sum(), 1e-9))
     if n >= 3: finish('General', float(np.where(y, 1.0, 1 - q).sum()) + sl_lost, float(n), float(y.sum()), B['min_claims']['default']); out['General']['slider_marks'] = sl_marks
-    if len(srow) >= 20: finish('Slider tech', sl_lost, sl_marks, float(tail.sum() + tmiss.sum()), B['min_claims']['slider_tech'])
+    if len(srow) >= 20: finish('Slider tech', sl_lost + MKH * hlost, sl_marks + MKH * float(hd.sum()), float(tail.sum() + tmiss.sum() + (y[hd].sum() if MKH else 0.0)), B['min_claims']['slider_tech'])
     return dict(format_version=PLAY_FORMAT_VERSION, boards=out, kind=kind, complete=bool(reached.all()))

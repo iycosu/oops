@@ -272,6 +272,9 @@ export const LEFT_OUT_REASONS: Record<string, string> = {
   no_table: "the map could not be scored",
   auto_mod: "Relax, Autopilot or Auto",
   no_notes: "the map has no notes",
+  not_modelled: "the map is outside what the model reads (a slider or note far beyond anything normal)",
+  core_too_long: "the model never finished on this beatmap",
+  core_failed: "the model stopped with an error on this play",
   mode: "not osu!standard",
   unreadable: "the files could not be read",
 };
@@ -641,13 +644,13 @@ export interface InspectNote {
   press_dist: number | null;
   /** hits: how long the cursor had been on the circle when the key went down, real ms */
   on_circle_ms?: number | null;
-  /** hits: the cursor's top speed on the move into the note, and its speed at the press (radii per second) */
-  cur_top?: number | null;
-  cur_press?: number | null;
-  /** hits: the hardest braking on that move (radii per second squared) */
-  cur_brake?: number | null;
-  /** hits: root mean square of the jerk on that move (radii per second cubed) */
-  cur_jerk?: number | null;
+  /** hits: the cursor's top speed on the move into the note, and its speed at the press (osu! pixels per second) */
+  cur_top_px?: number | null;
+  cur_press_px?: number | null;
+  /** hits: the hardest braking on that move (osu! pixels per second squared) */
+  cur_brake_px?: number | null;
+  /** hits: root mean square of the jerk on that move (osu! pixels per second cubed) */
+  cur_jerk_px?: number | null;
   extra_presses: number | null;
   extra_double: number | null;
   extra_stray: number | null;
@@ -678,12 +681,12 @@ export interface CursorTrace {
   rate: number;
   /** real milliseconds (the map's own time divided by the play's speed) */
   t_real_ms: number[];
-  /** circle radii per second */
-  speed: (number | null)[];
-  /** radii per second squared */
-  accel: (number | null)[];
-  /** radii per second cubed */
-  jerk: (number | null)[];
+  /** osu! pixels per second (the 512 by 384 playfield's, as the map is played) */
+  speed_px: (number | null)[];
+  /** osu! pixels per second squared */
+  accel_px: (number | null)[];
+  /** osu! pixels per second cubed */
+  jerk_px: (number | null)[];
 }
 
 /** Ask the core for one play's cursor trace. About half a megabyte: made when a play is opened, and never stored. */
@@ -696,7 +699,7 @@ export async function loadCursorTrace(replayHash: string): Promise<CursorTrace> 
   const speed = frames.map((f, i) => (i ? Math.hypot(f[1] - frames[i - 1][1], f[2] - frames[i - 1][2]) / 30 / Math.max(1, f[0] - frames[i - 1][0]) * 1000 : null));
   const accel = speed.map((v, i) => (i > 1 && v !== null && speed[i - 1] !== null ? ((v - (speed[i - 1] as number)) / Math.max(1, t[i] - t[i - 1])) * 1000 : null));
   const jerk = accel.map((v, i) => (i > 2 && v !== null && accel[i - 1] !== null ? ((v - (accel[i - 1] as number)) / Math.max(1, t[i] - t[i - 1])) * 1000 : null));
-  return { traced: true, rate: 1, t_real_ms: t, speed, accel, jerk };
+  return { traced: true, rate: 1, t_real_ms: t, speed_px: speed, accel_px: accel, jerk_px: jerk };
 }
 
 /** Everything the Play inspector shows for one play. Takes up to a second or two. */

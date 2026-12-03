@@ -239,3 +239,30 @@ The `stats` block is format 7: it also holds `jumps` (hits on steady jumps outsi
 The `stats` block is format 8: it also holds `runs_key` (the notes of alternating runs by the key whose note it is; a run is alternating when at least `alternating_share` = 0.8 of its neighbouring hits change key; a missed note belongs to the key whose turn it was).
 
 `skill_stats` `speed.limit` has six more kinds, same fields as `bursts`: `bursts_key_1`, `bursts_key_2`, `streams_key_1`, `streams_key_2`, `long_streams_key_1`, `long_streams_key_2` (iyc 2026-11-30 18:30).
+
+## Core 1.0.15 and release fit v14 (2026-12-03)
+No call changed its shape and no field was added or removed. What changed is what some numbers mean, by two new settings of the release's `boards.json` (fit v13's release has neither and gives its old numbers):
+
+- `claims_added` (`{"Aim": ["Spaced streams"]}`): a board that also takes another board's claims. With fit v14, `claim_miss_aim` and `claim_timing_aim` in a map entry are still Aim's own share; the claims Aim counts (`claimed`, `counts`, `boards.aim` of a play) are its own plus Spaced streams', and a miss counts on Aim by both aim kinds (`kinds_of_board`). Spaced streams is unchanged.
+- `slider_marks.head` (1.0): slider heads are marks of Slider tech. `expected.slider_tech`, `map_level.slider_tech`, and a play's `boards.slider_tech` (`marks_lost`, `claimed`, `misses`) include the heads: a missed head is one mark and one miss, a 100 on a head 2/3 of a mark, a 50 5/6. `boards.general.slider_marks` is unchanged (tails and ticks only).
+
+Every map entry and play made with fit v13 or core 1.0.14 has to be made again (the stamp differs). New test for packaging: `test_mod_direction.py` (a harder mod or a faster rate must not lower a board's map level). The release tests take the release's name from the environment variable `OOPS_RELEASE` (default `fit-v13`).
+
+### Also in core 1.0.15 (2026-12-03, the app session's rounds 7, 8 and 9)
+
+**Reason code `not_modelled`** (score_map, and through it score_play): the map is outside what the model reads, so it has no levels and its plays no board values (a play is still judged). `error` says which note. The line (`oops.NOT_MODELLED`): a slider longer than 100,000 px, a slider with more than 5,000 ticks and repeats, a note or slider control point more than 10,000 px from the origin, or a number in a note that is not finite. None of the fit's 7,618 maps is near it (longest slider travel 8,617 px, 238 ticks and repeats, coordinates 512).
+
+**Judging:** slider ticks are placed along at most 100,000 px of a slider, as lazer's `SliderEventGenerator` does (`max_length`). No play of a map inside the line above is judged differently.
+
+**Cursor movement in osu! pixels** (new fields beside the old ones; the ones in radii are unchanged). Pixels are the 512 x 384 playfield's, as the map is played: Hard Rock and Easy change the circle, not the pixel.
+- play `notes`: `cur_top_px`, `cur_press_px` (osu! px per second), `cur_brake_px` (osu! px per second squared), `cur_jerk_px` (osu! px per second cubed).
+- `cursor_trace`: `speed_px`, `accel_px`, `jerk_px`, same units, beside `speed`, `accel`, `jerk` (radii).
+- `skill_stats` `aim_control.cursor`: `top_speed_px`, `press_speed_px`, `hardest_braking_px`, `jerk_rms_px`, added up per play in pixels. `press_share_of_top` has no unit.
+- The `stats` block is format 9 (`aim_control.cursor` holds ten sums in place of six).
+- Still in radii, by iyc's word of 2026-12-01 02:01: where the press landed (`off_along`, `off_side`, `press_dist`, ...) and the spacing of stream notes.
+
+**`oops.expected_timing(map_entry, levels, release)`** (new call): what the model expects of timing on a map at given levels. `levels`: one number of points for everything, or `{board id: points}`.
+- `notes` (columns, one entry per scoring note): `note_idx`; `level_timing` (the level, in points, the note's timing is read at); `spread_ms` (the spread of the hit error among hits, real ms; the note's unstable rate is 10 x this); `p_300`, `p_100`, `p_50` (given the note is hit, at the OD as played); `marks` (timing marks expected lost on a hit: a 100 = 2/3, a 50 = 5/6); `p_miss` (read clean).
+- `map`: `notes`, `expected_misses`, `expected_100s`, `expected_50s`, `expected_accuracy` (note results only: 300 = 1, 100 = 1/3, 50 = 1/6, miss = 0; slider ticks and tails are not in it), `expected_unstable_rate` (a player's steady early or late offset is not in it).
+- Which level sets a note: with one number, that level. With a level per board, the average of the player's levels on the boards that claim the note's timing, weighed by their timing claims (Speed's with `speed_claim_factor`); a note no board claims takes General's. The miss chance uses the same rule with the miss claims.
+- An entry that is not scored answers `scored: False` with the entry's reasons. A few thousandths of a second per call.
