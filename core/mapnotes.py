@@ -551,6 +551,7 @@ def note_features(osu_text, md, map_key, lz=None, P=None):   # patched: one prep
         rows.append(r)
     return rows
 SL_V = 'c1'
+FOLLOW_R = 2.4   # the follow circle once a slider is being tracked, in radii
 def slider_checkpoints(osu_text, md, key, P=None):
     """one row per slider: checkpoints (head, ticks/repeats, lenient tail) as distance between consecutive ball positions (radii)
     and real time between them (s). note_idx = the object's index counting spinners too, as in the features and outcome files."""
@@ -563,8 +564,15 @@ def slider_checkpoints(osu_text, md, key, P=None):
         d = [math.hypot(b[0] - a[0], b[1] - a[1]) / r for (t0, a), (t1, b) in zip(cps, cps[1:])]
         dt = [max(0.0, (t1 - t0) / rate / 1000.0) for (t0, a), (t1, b) in zip(cps, cps[1:])]
         bl = path[2] * slides / r
+        # the least the cursor must do (iyc 2026-12-01 08:42): starting on the head, at each checkpoint in turn the cursor moves only if the ball is outside the follow
+        # circle, and then only to its edge. lz_d_r = that travel per checkpoint (radii); the last one is the tail's.
+        cx, cy = cps[0][1]; lz = []
+        for (t0, a), (t1, b) in zip(cps, cps[1:]):
+            dd = math.hypot(b[0] - cx, b[1] - cy) / r; mv = max(0.0, dd - FOLLOW_R)
+            if mv > 0: f = mv / dd; cx += (b[0] - cx) * f; cy += (b[1] - cy) * f
+            lz.append(mv)
         out.append(dict(beatmap_id=int(key[0]), mods=key[1], mod_settings=key[2], map_hash=key[3], cv=SL_V, note_idx=o['idx'], n_check=len(cps) - 1,
-                        ball_len_r=bl, ball_rps=bl / dur if dur > 0 else 0.0, seg_d_r=d, seg_dt_s=dt))
+                        ball_len_r=bl, ball_rps=bl / dur if dur > 0 else 0.0, seg_d_r=d, seg_dt_s=dt, lz_d_r=lz, dur_s=dur))
     return out
 POS_V = 'p1'
 def note_positions(osu_text, md, key, P=None):
@@ -635,7 +643,7 @@ def map_notes(osu_bytes, mods='NM', mod_settings=''):
     for r in feats:
         x = {k: r.get(k) for k in F_FIELDS if k not in drop and not k.startswith('lz_')}; p = pos.get(r['note_idx']) or {}; x.update(x_px=p.get('x_px'), y_px=p.get('y_px'), t_exact_real_ms=p.get('t_real_ms'), appear_real_ms=p.get('appear_real_ms'), end_real_ms=p.get('end_real_ms'))   # a spinner has no position
         s = sl.get(r['note_idx'])
-        if s: x.update(n_check=s['n_check'], ball_len_r=s['ball_len_r'], ball_rps=s['ball_rps'], seg_d_r=s['seg_d_r'], seg_dt_s=s['seg_dt_s'])
+        if s: x.update(n_check=s['n_check'], ball_len_r=s['ball_len_r'], ball_rps=s['ball_rps'], seg_d_r=s['seg_d_r'], seg_dt_s=s['seg_dt_s'], lz_d_r=s['lz_d_r'], dur_s=s['dur_s'])
         notes.append(x)
     f0 = feats[0] if feats else {}
     return dict(format_version=MAP_FORMAT_VERSION, key=key, map=dict(rate=f0.get('rate'), od_eff=f0.get('od_eff'), ar_eff=f0.get('ar_eff'), cs_eff=f0.get('cs_eff'), radius_px=f0.get('radius_px'), notes=len(notes), sliders=len(sl)), notes=notes)

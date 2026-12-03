@@ -1,5 +1,5 @@
 {
- "model": "fit v13",
+ "model": "fit v14",
  "decided": "iyc 2026-11-29 (harmless list 04:47; TC as a fun mod 15:35; Half Time counts 04:23)",
  "about": "Which mods count. read_by_model is fixed by the code (it must equal the code's own list; reading a new mod needs new code); everything else here is policy and can change with a release.",
  "read_by_model": [

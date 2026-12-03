@@ -16,7 +16,7 @@ import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.14'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.15'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -46,6 +46,23 @@ def replay_key(osr_bytes, osu_bytes):
     mods = ''.join(md) or 'NM'; ms = ' '.join(a + '(' + ','.join('%s=%s' % kv for kv in st.items()) + ')' for a, st in md.items() if st)
     try: return [hashlib.sha256(osu_bytes).hexdigest(), judge.canon_mods(mods), judge.canon_settings(mods, ms)]
     except ValueError: return None
+NOT_MODELLED = dict(slider_length_px=100000.0, slider_events=5000, coordinate=10000.0)   # the line between a map the model reads and one it does not (core 1.0.15). The fit's own maps reach 8,617 px of slider travel, 238 ticks and repeats on one slider, and coordinates of 512
+def not_modelled(osu_bytes):
+    """A map built to break things is not valued (asked by the app session, round 9, 2026-12-02: a tester's map with two sliders 85,974,304 px long): None, or the reason in words.
+    Not modelled: a slider longer than 100,000 px (the length past which lazer itself stops placing ticks), a slider with more than 5,000 ticks and repeats, or a note or slider
+    control point more than 10,000 px from the origin, or a number in a note that is not finite. score_map then answers scored False with the reason 'not_modelled', and
+    score_play gives such a play no board values (the play is still judged)."""
+    try: mp = judge.read_osu(osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n'))
+    except Exception: return None   # a file that cannot be read is 'unreadable', decided by the scoring itself
+    N = NOT_MODELLED; fin = lambda *v: all(isinstance(x, (int, float)) and x == x and abs(x) != float('inf') for x in v)
+    for o in mp.get('objs', []):
+        pts = [(o.get('x', 0), o.get('y', 0))] + [tuple(p)[:2] for p in (o.get('cpts') or [])]
+        if not all(fin(*p) for p in pts) or not fin(o.get('t', 0)): return 'a note with a number that is not finite (at %s ms)' % o.get('t')
+        if max(max(abs(a_), abs(b_)) for a_, b_ in pts) > N['coordinate']: return 'a note or slider point more than %d px away (at %d ms)' % (N['coordinate'], o['t'])
+        if o.get('kind') == 'slider':
+            if not fin(o.get('length', 0), o.get('vel', 0)) or o.get('length', 0) > N['slider_length_px']: return 'a slider of %s px (at %d ms); the model reads sliders up to %d px' % ('{:,.0f}'.format(o.get('length', 0)) if fin(o.get('length', 0)) else 'no finite length', o['t'], N['slider_length_px'])
+            if max(1, o.get('slides', 1)) > N['slider_events'] or len(judge.slider_events(o, mp['TR'], mp.get('ver', 14))[1]) > N['slider_events']: return 'a slider with more than %d ticks and repeats (at %d ms)' % (N['slider_events'], o['t'])
+    return None
 def score_map(osu_bytes, mods='NM', mod_settings='', release=None, notes='scoring'):
     """One beatmap under one mod combination. The slow call; its result depends on the map file, the mods and the release only, so it is computed once and kept.
     mods: text ('HDDT', with mod_settings 'DT(speed_change=1.3)') or lazer's own list form (see mapnotes.mods_text).
@@ -55,7 +72,10 @@ def score_map(osu_bytes, mods='NM', mod_settings='', release=None, notes='scorin
     except ValueError as e: return _stamp(release, key=None, scored=False, reasons=['bad_mods'], error=str(e))
     m = re.search(rb'^[ \t]*Mode[ \t]*:[ \t]*(\d+)', osu_bytes[:20000], re.M)
     if m and int(m.group(1)) != 0: return _stamp(release, key=key, scored=False, reasons=['mode'], error='the beatmap file is for another game mode (%d)' % int(m.group(1)))
-    try: return _score_map(osu_bytes, key, release, notes)
+    try:
+        why = not_modelled(osu_bytes)
+        if why: return _stamp(release, key=key, scored=False, reasons=['not_modelled'], error=why)
+        return _score_map(osu_bytes, key, release, notes)
     except Exception as e: return _stamp(release, key=key, scored=False, reasons=['unreadable'], error=repr(e)[:200])
 def _score_map(osu_bytes, key, release, notes):
     REL, B = release['rulers'], release['boards']; A = mapnotes.map_notes(osu_bytes, key[1], key[2]); Q = skills.skill_scores(A, release['skills'])
@@ -73,11 +93,12 @@ def _score_map(osu_bytes, key, release, notes):
         out.append(r)
     # would a full play of this map count on each board? (the same rule as for a play: 20 claimed notes; Slider tech 10 slider marks on 20 sliders)
     fac, _b3 = expect.speed_factor(rd['r10'], np.arange(len(rd['note_idx'])) == 0, B['speed_claim']); cfl = B['claim_floor']; MKS = B['slider_marks']; claimed = {}; counts = {}
+    ADD = B.get('claims_added') or {}
     for q, b in enumerate(SKB):
-        wm = np.asarray(rd['claim_miss'][:, q], float) * (fac if b == 'Speed' else 1.0); wt = np.asarray(rd['claim_timing'][:, q], float) * (fac if b == 'Speed' else 1.0); on = (wm > cfl) | (wt > cfl)
+        wm = (np.asarray(rd['claim_miss'][:, q], float) + sum(np.asarray(rd['claim_miss'][:, SKB.index(o)], float) for o in ADD.get(b, []))) * (fac if b == 'Speed' else 1.0); wt = (np.asarray(rd['claim_timing'][:, q], float) + sum(np.asarray(rd['claim_timing'][:, SKB.index(o)], float) for o in ADD.get(b, []))) * (fac if b == 'Speed' else 1.0); on = (wm > cfl) | (wt > cfl)
         if b in T['boards']: claimed[_bid(B, b)] = float(wm[on].sum()); counts[_bid(B, b)] = bool(int(on.sum()) >= 3 and wm[on].sum() >= B['min_claims']['default'])
     if 'General' in T['boards']: claimed[_bid(B, 'General')] = float(len(rd['note_idx'])); counts[_bid(B, 'General')] = bool(len(rd['note_idx']) >= B['min_claims']['default'])
-    if 'Slider tech' in T['boards']: sm = float((MKS['tail'] + MKS['tick'] * np.asarray(sl['ticks'], float)).sum()); claimed[_bid(B, 'Slider tech')] = sm; counts[_bid(B, 'Slider tech')] = bool(len(sl['note_idx']) >= 20 and sm >= B['min_claims']['slider_tech'])
+    if 'Slider tech' in T['boards']: sm = float((MKS['tail'] + MKS['tick'] * np.asarray(sl['ticks'], float)).sum()) + float(MKS.get('head') or 0.0) * len(sl['note_idx']); claimed[_bid(B, 'Slider tech')] = sm; counts[_bid(B, 'Slider tech')] = bool(len(sl['note_idx']) >= 20 and sm >= B['min_claims']['slider_tech'])
     floor = B.get('map_level_floor_points'); top = (B.get('operating_range_top') or {}).get('points', {}); ml = {_bid(B, b): (float(v) if floor is None else max(float(floor), float(v))) for b, v in lv.items()}
     low = {_bid(B, b): bool(float(v) > top[b]) for b, v in lv.items() if b in top}   # above anything a player of the fit has played: the model's expectation, with no play behind it
     return _stamp(release, key=key, scored=True, map=A['map'], levels_grid=T['levels'], expected={_bid(B, b): [float(x) for x in v] for b, v in T['boards'].items()}, map_level=ml, map_level_low_confidence=low, claimed=claimed, counts=counts, notes_detail=notes, notes=_columns(out))
@@ -124,6 +145,14 @@ def estimate(map_entry, player_levels, release):
         val = lambda lost: _f(max(float(fl), x) if fl is not None else x) if (x := expect.value_from_table(tb, lost, B['evidence_fraction'][b['name']], B)) is not None else None
         out[bid] = dict(counts=map_entry.get('counts', {}).get(bid), map_level=map_entry['map_level'][bid], low_confidence=map_entry.get('map_level_low_confidence', {}).get(bid, False), player_level=_f(float(lv)), expected_marks_lost=_f(E), value_as_expected=val(E), value_half_the_marks=val(E / 2), value_clean=val(0.0))
     return _stamp(release, key=map_entry['key'], scored=True, boards=out)
+def expected_timing(map_entry, levels, release):
+    """How wide the model expects timing to be on every note of a map, and the accuracy and unstable rate it expects over the map, at given levels (core 1.0.15; asked by
+    iyc 2026-12-01 through the app session's round 8). map_entry: a score_map result (notes='scoring' is enough). levels: one number of points for every board (a
+    reference level), or {board id: points} (a player's own levels; levels()'s 'level'). See expect.expected_timing for the fields and the rule for which level sets a
+    note. A few thousandths of a second per call, so call it again when the level changes."""
+    if not map_entry.get('scored'): return _stamp(release, key=map_entry.get('key'), scored=False, reasons=list(map_entry.get('reasons') or []))
+    if list(map_entry.get('key') or []) and (map_entry.get('model') != release['model'] or map_entry.get('core_version') != CORE_VERSION): raise ValueError('the map entry is for another model release or code version')
+    out = expect.expected_timing(_records(map_entry['notes']), levels, release['rulers'], release['boards']); return _stamp(release, key=map_entry['key'], scored=True, levels=levels, **out)
 FIT_WANTS = dict(rule_version=1, map_statuses=['ranked', 'approved'], signed_in_needed=True, header_reasons_allowed=[], harmless_mods_left_out=['NF'], read_mods_left_out=['DA'], standard_mod_settings_only=True, map_file_travels=False)   # used when the release has no 'fit_wants' block
 def export_wanted(header, facts, release):
     """Can the fit use this play (asked by iyc 2026-11-30 03:44: the app's exporter sends only what the fit will use, and the rule lives in the core and the release).

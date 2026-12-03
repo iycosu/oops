@@ -1152,7 +1152,7 @@ mod tests {
         );
         // the maps' summaries are kept, and their full entries are in the core's cache
         let stamp = core_stamp(&core).unwrap();
-        assert!(stamp.contains("fit v13"), "{stamp}");
+        assert!(stamp.contains("fit v14"), "{stamp}");
         let key0 = valued[0]["map_key"][0].as_str().unwrap();
         let sums = oops_db::map_summaries(&conn, key0, &stamp).unwrap();
         assert!(!sums.is_empty() && sums[0].1.contains("map_level"));

@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `judge` is found when run as a plain script
 
 CLI_VERSION = 2
-PINNED_RELEASE = "fit-v13"  # the model release this build of the app uses: a folder name under release/
+PINNED_RELEASE = "fit-v14"  # the model release this build of the app uses: a folder name under release/
 
 
 def release_folder():
@@ -563,7 +563,7 @@ def run(argv):
 
         got = oops.cursor_trace(Path(args.replay).read_bytes(), Path(args.map).read_bytes(), release())
         # the positions are left out: the Play inspector already holds the cursor's track
-        return {"ok": True, **{k: got.get(k) for k in ("traced", "error", "frames", "rate", "t_real_ms", "speed", "accel", "jerk")}}
+        return {"ok": True, **{k: got.get(k) for k in ("traced", "error", "frames", "rate", "t_real_ms", "speed_px", "accel_px", "jerk_px")}}
     if args.command == "strain-many":
         return {"ok": True, **strain_many(json.loads(Path(args.list).read_text(encoding="utf-8")))}
     if args.command == "strain-version":

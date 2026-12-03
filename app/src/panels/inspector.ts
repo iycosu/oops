@@ -1210,21 +1210,20 @@ function drawCursor() {
   wantTrace();
   // the note's own numbers; always the same rows, so nothing jumps
   const n = noteOf.get(targets[sel].i);
-  // the core gives the cursor's numbers in circle radii; they are shown in osu! pixels (radii times the circle's radius on this map)
-  const px = data.map?.radius_px ?? null;
-  const show = (v: number | null | undefined, unit: string, scale: number | null = 1) => (typeof v === "number" && scale !== null ? `${Math.round(v * scale).toLocaleString("en-US")} ${unit}` : "—");
+  // the cursor's numbers come from the core in osu! pixels
+  const show = (v: number | null | undefined, unit: string) => (typeof v === "number" ? `${Math.round(v).toLocaleString("en-US")} ${unit}` : "—");
   const rows: [string, string][] = [
     ["On the circle before the press", show(n?.on_circle_ms, "ms")],
-    ["Top speed on the way in", show(n?.cur_top, "osu!px/s", px)],
-    ["Speed at the press", show(n?.cur_press, "osu!px/s", px)],
-    ["Hardest braking", show(n?.cur_brake, "osu!px/s²", px)],
+    ["Top speed on the way in", show(n?.cur_top_px, "osu!px/s")],
+    ["Speed at the press", show(n?.cur_press_px, "osu!px/s")],
+    ["Hardest braking", show(n?.cur_brake_px, "osu!px/s²")],
   ];
   rowsBox.replaceChildren(rowsTable(rows));
 
   const bands = [
-    { name: "speed", list: trace?.speed, signed: false },
-    { name: "acceleration", list: trace?.accel, signed: true },
-    { name: "jerk", list: trace?.jerk, signed: true },
+    { name: "speed", list: trace?.speed_px, signed: false },
+    { name: "acceleration", list: trace?.accel_px, signed: true },
+    { name: "jerk", list: trace?.jerk_px, signed: true },
   ];
   const bh = 64;
   const { g, W } = fit(canvas, bands.length * bh + 16);
@@ -1308,7 +1307,7 @@ function drawCursor() {
     g.textAlign = "left";
     g.fillText(band.name, 0, top + 10);
     g.fillStyle = css("--muted");
-    const shown = peak * (px ?? 1); // in osu! pixels
+    const shown = peak; // in osu! pixels
     const size = shown >= 1e9 ? `${(shown / 1e9).toFixed(1)}B` : shown >= 1e6 ? `${(shown / 1e6).toFixed(1)}M` : shown >= 1000 ? `${Math.round(shown / 1000)}k` : shown.toFixed(shown < 10 ? 1 : 0);
     g.fillText(`${band.signed ? "±" : "0 to "}${size}`, 0, top + 26);
   });

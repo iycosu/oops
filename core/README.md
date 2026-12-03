@@ -10,7 +10,7 @@ Goal: given one replay and its beatmap, return the play's value on each board an
 
 - `oops.py` holds the three calls the app is built on: `score_map` (one beatmap under one mod combination), `score_play` (one replay and its beatmap: the play's header, its value on each of the nine boards, and what happened on every note) and `levels` (a player's level on each board from all their plays). Also `estimate`, for a map not played yet.
 - `judge.py` judges a play by lazer's rules; `mapnotes.py` measures a map note by note; `skills.py`, `inputs.py`, `rulers.py`, `expect.py`, `play.py` and `table.py` are the model itself; `stats.py` makes the small block of counts and sums each play carries for the skill pages, and turns groups of those blocks into the numbers the graphs show (`oops.skill_stats`).
-- `release/fit-v13/` is the pinned model release: four plain JSON files (`rulers.json`, `boards.json`, `skills.json`, `mods.json`). **Every number of the fit is in these files and nowhere in code**, so a refit is a new folder.
+- `release/fit-v14/` is the pinned model release: four plain JSON files (`rulers.json`, `boards.json`, `skills.json`, `mods.json`). **Every number of the fit is in these files and nowhere in code**, so a refit is a new folder.
 - `FIELDS.md` describes every field the calls return and every reason code. `check_reference.py` proves a copy of the core gives the release's numbers.
 - Needs Python 3.8 or later and numpy; `judge.py` and `mapnotes.py` need the standard library only.
 
@@ -31,11 +31,11 @@ Every output of the core carries the model release, the code version and the out
 
 ## The reference check
 
-The release comes with three reference plays and the exact outputs the three calls must give for them. `cli.py reference-check` runs them and compares. The replays and their beatmaps are not in this repository: they are in the private test data repository (`reference/fit-v13/`). `core/reference-data.txt` names the exact commit of that repository this copy of the core is checked against; change it whenever the core is taken again. The Windows build fetches that commit when the `TEST_DATA_TOKEN` secret is set, runs the check inside the packed program, stops if it fails, and writes the result into the program; the app then says the build was checked. Without the secret the build still works and the app says it was not checked.
+The release comes with three reference plays and the exact outputs the three calls must give for them. `cli.py reference-check` runs them and compares. The replays and their beatmaps are not in this repository: they are in the private test data repository (`reference/fit-v14/`). `core/reference-data.txt` names the exact commit of that repository this copy of the core is checked against; change it whenever the core is taken again. The Windows build fetches that commit when the `TEST_DATA_TOKEN` secret is set, runs the check inside the packed program, stops if it fails, and writes the result into the program; the app then says the build was checked. Without the secret the build still works and the app says it was not checked.
 
 ## Where the model's core comes from
 
-The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.14, fit v13, copied 2026-11-30). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
+The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.15, fit v14, copied 2026-12-03). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
 
 ## Where `lazerpp/` comes from
 

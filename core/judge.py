@@ -423,9 +423,9 @@ def slider_events(o, tick_rate, ver):
     for s in range(slides):
         s0=o['t']+s*span
         if tick_d>0 and L>0:
-            d=tick_d
-            while d<L-min_end:
-                p=d/L; tt=s0+(p if s%2==0 else 1-p)*span; ev.append((tt,p,'tick')); d+=tick_d
+            Lt=min(_TICK_MAX_LENGTH,L); td=min(tick_d,Lt); d=td   # lazer: ticks are placed along at most 100,000 px (max_length) and the tick distance is clamped to that length; progress = d / that length
+            while d<=Lt and d<Lt-min_end:
+                p=d/Lt; tt=s0+(p if s%2==0 else 1-p)*span; ev.append((tt,p,'tick')); d+=td
         if s<slides-1: ev.append((s0+span, 1.0 if s%2==0 else 0.0, 'repeat'))
     ev.sort()
     end=o['t']+span*slides; tt=max(o['t']+span*slides/2, end-36)
@@ -441,6 +441,7 @@ def _ball(path, o, span, tt):
     p=f if sp%2==0 else 1-f
     return _path_at(path, p*path[2])
 FOLLOW = 2.4
+_TICK_MAX_LENGTH = 100000.0
 _W50 = 150.0
 _PREEMPT = 600.0
 _HEAD_T = {}
@@ -480,7 +481,7 @@ def slider_breaks(objs_t, kt, kk, track_t, track_xy, radius, tick_rate, ver, hit
                 if h&bit and (key==hit_key or key_start(key,tt)>=hit_t): return True
             return False
         ticks=[tt for tt,p,kind in ev if tt<=reach]; has_tail=tail_t<=reach
-        res=[None]*len(ticks); cause=[None]*len(ticks); tail=None
+        res=[None]*len(ticks); cause=[None]*len(ticks); tail=None; nx=0; nt=len(ticks)   # ticks are in time order and are judged in that order: nx = the first one not yet judged (so a slider costs time in proportion to its ticks, not their square)
         # a head that is hit sets tracking by itself, so nothing before the hit matters; a missed head: tracking runs from when the slider is on screen
         t_lo=hit_t if hit_t is not None else min(start-_PREEMPT, head_done-1); t_hi=max(end, head_done)+60
         i0=bisect.bisect_left(track_t,t_lo); i1=bisect.bisect_right(track_t,t_hi)
@@ -491,19 +492,22 @@ def slider_breaks(objs_t, kt, kk, track_t, track_xy, radius, tick_rate, ver, hit
             if c is None: continue
             bx,by=_ball(path,o,span,tt); d=math.hypot(c[0]-bx,c[1]-by); v=valid(tt)
             if hit_t is not None and tt==hit_t and d<=FOLLOW*radius:   # the head is hit now
-                passed=[k for k in range(len(ticks)) if res[k] is None and ticks[k]<=tt]; tail_passed=has_tail and tail is None and end<=tt; allin=True
+                up=bisect.bisect_right(ticks,tt); passed=list(range(nx,up)) if up>nx else []; tail_passed=has_tail and tail is None and end<=tt; allin=True
                 for tk in [ticks[k] for k in passed]+([end] if tail_passed else []):
                     px,py=_ball(path,o,span,tk)
                     if math.hypot(c[0]-px,c[1]-py)>FOLLOW*radius: allin=False; break
                 for k in passed: res[k]=1 if allin else 0; cause[k]='a'
+                if passed: nx=up
                 if tail_passed: tail=1 if allin else 0
                 trk=(allin or d<=radius) and v
-            done=all(r is not None for r in res) and (tail is not None or not has_tail) and tt>=head_done
+            done=nx>=nt and (tail is not None or not has_tail) and tt>=head_done
             trk=(not done or tt<=end) and d<=(FOLLOW*radius if trk else radius) and v
             if tt<head_done: continue
-            for k in range(len(ticks)):
-                if res[k] is None and ticks[k]<=tt: res[k]=1 if trk else 0; cause[k]='a' if v else 'k'
-            if has_tail and tail is None and tt>=end-36.0 and all(r is not None for r in res):
+            if nx<nt and ticks[nx]<=tt:
+                up=bisect.bisect_right(ticks,tt)
+                for k in range(nx,up): res[k]=1 if trk else 0; cause[k]='a' if v else 'k'
+                nx=up
+            if has_tail and tail is None and tt>=end-36.0 and nx>=nt:
                 if trk: tail=1
                 elif tt>=end: tail=0
         broke=False
@@ -1004,7 +1008,7 @@ def mods_text(mods, mod_settings=''):
     if not isinstance(mods, str) or not isinstance(mod_settings or '', str) or not re.fullmatch(r'NM|(?:[A-Z][A-Z0-9]{1,2})+', mods): raise ValueError('bad_mods: mods are upper-case acronyms run together ("HDDT"), "NM", or a list; got %r' % (mods,))
     return mods, mod_settings or ''
 
-NOTE_FIELDS = ['note_idx', 'reached', 'judgement', 'hit_err_ms', 'off_dist', 'off_along', 'off_side', 'key', 'miss_type', 'wrong_note', 'press_err_ms', 'press_dist', 'extra_presses', 'extra_double', 'extra_stray', 'slider_break', 'sb_cause', 'ticks', 'ticks_missed', 'tail_dropped', 'cur_min', 'cur_min_dt', 'cur_at', 'on_circle_ms', 'cur_top', 'cur_press', 'cur_brake', 'cur_jerk', 'press_along', 'press_side']
+NOTE_FIELDS = ['note_idx', 'reached', 'judgement', 'hit_err_ms', 'off_dist', 'off_along', 'off_side', 'key', 'miss_type', 'wrong_note', 'press_err_ms', 'press_dist', 'extra_presses', 'extra_double', 'extra_stray', 'slider_break', 'sb_cause', 'ticks', 'ticks_missed', 'tail_dropped', 'cur_min', 'cur_min_dt', 'cur_at', 'on_circle_ms', 'cur_top', 'cur_press', 'cur_brake', 'cur_jerk', 'cur_top_px', 'cur_press_px', 'cur_brake_px', 'cur_jerk_px', 'press_along', 'press_side']
 def _osr_header(b):
     i = 5; md5, i = _str(b, i); player, i = _str(b, i); _, i = _str(b, i); i += 12 + 4 + 2 + 1 + 4; _, i = _str(b, i); ticks, = struct.unpack_from('<q', b, i); return md5, player, (ticks - 621355968000000000) / 1e7
 def _seg_min(px, py, ax, ay, bx, by):
@@ -1074,6 +1078,8 @@ def _cursor_on_notes(r, P, rows):
             if sp:
                 d.update(cur_top=round(max(v for _, v in sp), 2), cur_press=round(sp[-1][1], 2), cur_brake=round(max([0.0] + [-a for _, a in ac]), 1))
                 if jk: d['cur_jerk'] = round((sum(j_ * j_ for _, j_ in jk) / len(jk)) ** 0.5, 0)
+                d.update(cur_top_px=round(d['cur_top'] * radius, 1), cur_press_px=round(d['cur_press'] * radius, 1), cur_brake_px=round(d['cur_brake'] * radius, 0))   # the same in osu! pixels of the 512 x 384 playfield (iyc 2026-11-30 20:49; app round 7): Hard Rock and Easy change the circle, not the pixel
+                if jk: d['cur_jerk_px'] = round(d['cur_jerk'] * radius, 0)
         elif x.get('judgement') == 0 and x.get('press_err_ms') is not None:
             c = _cursor_at(o['t'] + x['press_err_ms'] * rate, tt, xy); p0 = _end_xy(T[k - 1]) if k > 0 else (ox, oy); p1 = (T[k + 1]['sx'], T[k + 1]['sy']) if k + 1 < len(T) else (ox, oy); vx, vy = p1[0] - p0[0], p1[1] - p0[1]; L = math.hypot(vx, vy)
             if c is not None and L >= 1:
@@ -1095,7 +1101,7 @@ def cursor_trace(osr_bytes, osu_bytes):
             if pa is not None: jk[q] = round((a - pa[1]) / max((tt[q] - pa[0]) / rate / 1000.0, 1e-6), 0)
             pa = (tt[q], a)
         pv = (tt[q], v)
-    return dict(radius_px=radius, rate=rate, frames=n, t_real_ms=[round(t / rate, 1) for t in tt], x=[p[0] for p in xy], y=[p[1] for p in xy], speed=sp, accel=ac, jerk=jk)
+    return dict(radius_px=radius, rate=rate, frames=n, t_real_ms=[round(t / rate, 1) for t in tt], x=[p[0] for p in xy], y=[p[1] for p in xy], speed=sp, accel=ac, jerk=jk, speed_px=[None if v is None else round(v * radius, 1) for v in sp], accel_px=[None if v is None else round(v * radius, 0) for v in ac], jerk_px=[None if v is None else round(v * radius, 0) for v in jk])
 def judge_play(osr_bytes, osu_bytes, policy=None):
     """One play judged by lazer's rules. In: the replay file's bytes and its beatmap file's bytes. Out: {'format_version', 'header': {...}, 'notes': [one record per circle and
     slider of the map, named fields]}. header['judged'] says whether the notes could be judged; header['reasons'] is a LIST of reason codes (empty = nothing against the play
