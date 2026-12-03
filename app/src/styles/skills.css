@@ -91,7 +91,8 @@
 .sk-tiles {
   display: grid;
   /* never more than three graphs in a row, however wide the window */
-  grid-template-columns: repeat(auto-fit, minmax(max(380px, (100% - 24px) / 3), 1fr));
+  /* never wider than the page either, so a narrow window or large text gets one graph a row */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(380px, (100% - 24px) / 3)), 1fr));
   grid-auto-rows: minmax(350px, 1fr);
   gap: 12px;
   min-height: calc(100vh - 250px);

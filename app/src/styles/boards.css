@@ -84,10 +84,28 @@
   min-width: 0;
 }
 
+/* The artist shortens first, then the title; the O! always shows. */
 .bd-song {
-  overflow: hidden;
+  display: flex;
+  align-items: baseline;
   white-space: nowrap;
+}
+
+.bd-title,
+.bd-artist {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.bd-artist {
+  flex-shrink: 4;
+  white-space: pre;
+}
+
+.bd-song .osu-open {
+  flex-shrink: 0;
+  align-self: center;
 }
 
 .bd-title {
@@ -162,4 +180,40 @@
 
 .bd-total .term {
   font-size: 1.4rem;
+}
+
+/* A narrow list (small window or large text): the accuracy and value go under the
+   map's name, so the name keeps room instead of being squeezed to a few letters. */
+.bd-list {
+  container-type: inline-size;
+}
+
+@container (max-width: 640px) {
+  .bd-row {
+    grid-template-columns: 22px 40px minmax(0, 1fr) auto 64px;
+    gap: 4px 10px;
+  }
+
+  .bd-rank,
+  .bd-grade {
+    grid-row: 1 / span 2;
+  }
+
+  .bd-nums {
+    grid-column: 3 / 5;
+    grid-row: 2;
+  }
+
+  .bd-nums > div {
+    display: inline;
+  }
+
+  .bd-nums .bd-weight {
+    margin-left: 10px;
+  }
+
+  .bd-adds {
+    grid-column: 5;
+    grid-row: 1 / span 2;
+  }
 }

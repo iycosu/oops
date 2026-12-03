@@ -61,3 +61,8 @@
   font-weight: 600;
   cursor: pointer;
 }
+
+/* the sessions table's headings may take two lines, so the table fits a narrow window */
+#strain th {
+  white-space: normal;
+}

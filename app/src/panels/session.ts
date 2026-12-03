@@ -183,7 +183,13 @@ function playsTable(list: Play[]): HTMLElement {
     const st = storedStats(p);
     const tr = el("tr", { class: "sb-row", tabIndex: 0 }, [
       el("td", { class: "n" }, [clock(p.date)]),
-      el("td", { class: "sb-map" }, [mapName(p), ...[osuButton(p.title ? p.beatmap_id : null)].filter((b): b is HTMLButtonElement => !!b)]),
+      el("td", { class: "sb-map", title: mapName(p) }, [
+        // the name shortens with "..." in a narrow window; the O! always shows
+        el("div", { class: "sb-mapline" }, [
+          el("span", { class: "sb-mapname" }, [mapName(p)]),
+          ...[osuButton(p.title ? p.beatmap_id : null)].filter((b): b is HTMLButtonElement => !!b),
+        ]),
+      ]),
       el("td", {}, [modList(p).join(" ")]),
       el("td", {}, [grade(p)]),
       el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),

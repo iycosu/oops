@@ -85,6 +85,13 @@ function day(seconds: number): string {
   return new Date(seconds * 1000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 }
 
+/** The date in a table row, kept short so the table fits the window: "Nov 27", with the year only when it isn't this year. */
+function shortDay(seconds: number): string {
+  const d = new Date(seconds * 1000);
+  const thisYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString("en-US", thisYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+}
+
 function clock(seconds: number): string {
   const d = new Date(seconds * 1000);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -169,13 +176,15 @@ function hit(count: number, cls: string): HTMLElement {
 function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   const h = hits(p);
   // the whole row, the map's name included, opens the play in the Play inspector; the O! opens the map in osu!
-  const name = el("td", { class: "sb-map" }, [mapName(p)]);
+  // The name is what shortens (with "...") when the window is narrow; the O! and the tags always show in full.
+  const line = el("div", { class: "sb-mapline" }, [el("span", { class: "sb-mapname" }, [mapName(p)])]);
+  const name = el("td", { class: "sb-map", title: mapName(p) }, [line]);
   const inGame = osuButton(p.title ? p.beatmap_id : null, status);
-  if (inGame) name.append(inGame);
+  if (inGame) line.append(inGame);
   const statusTag = mapStatusTag(p);
-  if (statusTag) name.append(el("span", { class: "sb-tag" }, [`${statusTag} map`]));
-  if (p.off_boards) name.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
-  if (!p.in_lazer) name.append(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
+  if (statusTag) line.append(el("span", { class: "sb-tag" }, [`${statusTag} map`]));
+  if (p.off_boards) line.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
+  if (!p.in_lazer) line.append(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
   const g = el("td", { class: "sb-grade" }, [grade(p)]);
   if (failed(p)) g.classList.add("fail");
   const b = bpm(p);
@@ -192,7 +201,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     if (e.key === "Enter" && e.target === row) choose();
   });
   const cells: Record<string, () => HTMLElement> = {
-    date: () => el("td", { class: "n" }, [withDay ? `${day(p.date)} ${clock(p.date)}` : clock(p.date)]),
+    date: () => el("td", { class: "n" }, [withDay ? `${shortDay(p.date)} ${clock(p.date)}` : clock(p.date)]),
     map: () => name,
     mods: () => el("td", {}, [modList(p).join(" ")]),
     grade: () => g,
