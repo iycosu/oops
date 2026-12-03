@@ -106,9 +106,25 @@
 }
 
 .sb-map {
-  max-width: 420px;
+  /* narrower in a narrow window, so the number columns stay in view; the full name is in the tooltip */
+  max-width: clamp(220px, 30vw, 460px);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.sb-mapline {
+  display: flex;
+  align-items: center;
+}
+
+.sb-mapname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-mapline > :not(.sb-mapname) {
+  flex-shrink: 0;
 }
 
 .sb-link {

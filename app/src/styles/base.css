@@ -103,26 +103,33 @@ body {
 
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 24px;
-  padding: 0 20px;
+  gap: 20px;
+  padding: 0 16px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
 
 .name {
+  flex-shrink: 0;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.5px;
 }
 
+/* The tabs take the room the bar has and wrap onto a second row when the
+   window is narrow or the text is large, so every tab stays reachable. */
 .tabs {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0 2px;
 }
 
 /* back and forward, beside the name */
 .nav-arrows {
+  flex-shrink: 0;
   display: flex;
   gap: 2px;
   margin: 0 -12px;
@@ -153,7 +160,7 @@ body {
 }
 
 .tabs button {
-  padding: 14px 14px 12px;
+  padding: 14px 10px 12px;
   font: inherit;
   color: var(--muted);
   background: none;
@@ -314,8 +321,9 @@ td.none {
 
 /* ---- settings ---- */
 
+/* Beside the name while there is room for most of the tabs; on a row of their own when not. */
 .tabs {
-  flex: 1;
+  flex: 1 1 560px;
 }
 
 .tabs .tab-end {
