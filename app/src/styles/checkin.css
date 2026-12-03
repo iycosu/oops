@@ -155,6 +155,8 @@ td[data-band] {
 }
 
 .ci-save {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 8px 18px;
   font-weight: 600;
   color: var(--on-accent);
@@ -262,4 +264,19 @@ td[data-band] {
 
 .ci-tag[hidden] {
   display: none;
+}
+
+/* a choice row that is switched off (e.g. General / Top 3 / All while pp is chosen) stays hidden */
+.ci-seg[hidden] {
+  display: none;
+}
+
+/* what is still to answer takes the room; the short status after it keeps to one line */
+#ci-todo {
+  flex: 1;
+}
+
+#ci-status {
+  flex-shrink: 0;
+  white-space: nowrap;
 }

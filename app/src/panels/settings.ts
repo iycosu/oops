@@ -234,7 +234,7 @@ export async function initSettings(panel: HTMLElement) {
   const exportBox = document.createElement("section");
   exportBox.className = "ci-sub";
   const exportHead = document.createElement("h2");
-  exportHead.textContent = "Send your plays to the oO!ps model";
+  exportHead.replaceChildren("Send your plays to the ", Object.assign(document.createElement("span"), { className: "brand", textContent: "oO!ps" }), " model");
   const exportNote = document.createElement("p");
   exportNote.className = "hint";
   exportNote.textContent =
