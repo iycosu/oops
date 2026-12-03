@@ -23,14 +23,23 @@ describe("the app's page", () => {
 describe("the stylesheet", () => {
   it("closes every block it opens", async () => {
     // an unclosed block swallows every rule after it without any error
-    const { readFileSync } = await import("node:fs");
-    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    let depth = 0;
-    for (const ch of css) {
-      if (ch === "{") depth++;
-      if (ch === "}") depth--;
-      expect(depth).toBeGreaterThanOrEqual(0);
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const folder = new URL("../src/styles/", import.meta.url);
+    const files = readdirSync(folder).filter((f) => f.endsWith(".css"));
+    // styles.css only lists the files, and lists every one of them
+    const index = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+    const listed = [...index.matchAll(/@import "\.\/styles\/([^"]+)";/g)].map((m) => m[1]);
+    expect([...listed].sort()).toEqual([...files].sort());
+    expect(index.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import "[^"]+";/g, "").trim()).toBe("");
+    for (const file of files) {
+      const css = readFileSync(new URL(file, folder), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      let depth = 0;
+      for (const ch of css) {
+        if (ch === "{") depth++;
+        if (ch === "}") depth--;
+        expect(depth, file).toBeGreaterThanOrEqual(0);
+      }
+      expect(depth, file).toBe(0);
     }
-    expect(depth).toBe(0);
   });
 });
