@@ -1,0 +1,318 @@
+/* The Play inspector. */
+
+/* ---- Play inspector ---- */
+.pi-title {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.pi-title strong {
+  color: var(--text);
+}
+
+.pi-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pi-card {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.pi-k {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+#pi-tl {
+  cursor: crosshair;
+}
+
+#pi-pf,
+#pi-map-pf {
+  margin: 0 auto;
+  background: var(--bg);
+  border-radius: 6px;
+}
+
+#pi-keys {
+  margin-top: 10px;
+}
+
+.pi-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.pi-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pi-span {
+  width: 52px;
+}
+
+/* Two columns that fold into one when there isn't room, at any text size */
+.pi-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.pi-main {
+  flex: 3 1 420px;
+  min-width: 0;
+}
+
+.pi-side {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.pi-table {
+  width: 100%;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.pi-table td {
+  padding: 3px 6px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+.pi-table td.k {
+  width: 42%;
+  color: var(--muted);
+}
+
+.pi-table td.v {
+  text-align: right;
+}
+
+.pi-scroll {
+  max-height: 260px;
+  margin-bottom: 12px;
+  overflow: auto;
+}
+
+#pi-mistakes tr {
+  cursor: pointer;
+}
+
+#pi-mistakes tr:hover td,
+#pi-mistakes tr.current td {
+  background: var(--hover);
+}
+
+#pi-mistakes tr.current td {
+  box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
+}
+
+.pi-table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+
+.pi-scroll.tall {
+  max-height: 60vh;
+}
+
+.pi-plays th {
+  padding: 3px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+}
+
+.pi-plays td.n,
+.pi-plays th:nth-child(n + 4) {
+  text-align: right;
+}
+
+.pi-plays tr {
+  cursor: pointer;
+}
+
+.pi-plays tbody tr:hover td,
+.pi-plays tr.current td {
+  background: var(--hover);
+}
+
+.pi-plays tr.current td {
+  box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent);
+}
+
+#pi-seek {
+  margin-bottom: 8px;
+}
+
+/* the playfield's key: was / is / will be, and the two keys */
+.pi-keyline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.pi-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pi-key i {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 3px solid var(--cursor-past);
+}
+
+.pi-key i.next {
+  border-top: 3px dotted var(--cursor-next);
+}
+
+.pi-key i.now {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--cursor-now);
+  border-radius: 50%;
+}
+
+.pi-key i.k1,
+.pi-key i.k2 {
+  width: 9px;
+  height: 9px;
+  border: none;
+  border-radius: 50%;
+  background: var(--hit-300);
+}
+
+.pi-key i.k2 {
+  background: var(--accent);
+}
+
+.pi-table td,
+.pi-table th {
+  white-space: normal;
+}
+
+.pi-plays th:first-child {
+  width: 30%;
+}
+
+.pi-plays th:nth-child(2) {
+  width: 17%;
+}
+
+.pi-plays {
+  table-layout: auto;
+  overflow-wrap: normal;
+}
+
+.pi-plays td.n {
+  white-space: nowrap;
+}
+
+/* ---- play inspector: timing of every hit ---- */
+
+#pi-hist {
+  width: 100%;
+}
+
+.pi-hist-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  justify-content: space-between;
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.pi-hist-line strong {
+  color: var(--text);
+}
+
+.pi-nav h2 {
+  margin: 0;
+}
+
+/* ---- play inspector: playback controls under the playfield ---- */
+
+.pi-transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0 4px;
+}
+
+.pi-transport #pi-play {
+  min-width: 110px;
+  font-weight: 600;
+}
+
+.pi-side .ci-seg {
+  margin-bottom: 8px;
+}
+
+/* the zoom read-outs keep one width, so the buttons beside them never move as the text changes */
+#pi-tl-zoom,
+#pi-keys-zoom {
+  display: inline-block;
+  width: 78px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+#pi-keys-zoom {
+  width: 34px;
+}
+
+/* ---- play inspector: map analysis ---- */
+
+#pi-risk {
+  width: 100%;
+  cursor: pointer;
+}
+
+.pi-level {
+  width: 84px;
+}
+
+.pi-card .sb-tag {
+  display: block;
+  margin: 4px 0 0;
+  width: fit-content;
+}
+
+.pi-gap {
+  margin-top: 18px;
+}
+
+#pi-cursor {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}

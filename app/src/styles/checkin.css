@@ -1,0 +1,265 @@
+/* The Check-in tab. */
+
+.ci-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.ci-head h1 {
+  margin-bottom: 2px;
+}
+
+.ci-head .hint {
+  margin: 0;
+  max-width: 60ch;
+}
+
+.ci-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-sub {
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ci-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ci-scale {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 32px;
+}
+
+@media (max-width: 760px) {
+  .ci-groups {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ci-row {
+  display: grid;
+  grid-template-columns: 170px 1fr 28px;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+}
+
+.ci-label {
+  line-height: 1.25;
+}
+
+.ci-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.ci-row[data-band] .ci-value,
+td[data-band] {
+  color: var(--band);
+}
+
+.ci-row[data-band] input[type="range"] {
+  accent-color: var(--band);
+}
+
+.ci-sens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.ci-senslab {
+  width: 76px;
+  font-size: 14px;
+}
+
+.ci-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ci-seg button {
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ci-seg button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.ci-alert {
+  margin: 10px 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--alert-bg);
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+}
+
+.ci-notes {
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-notes textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 4px;
+  resize: vertical;
+}
+
+.ci-savebar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.ci-save {
+  padding: 8px 18px;
+  font-weight: 600;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ci-save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ci-status {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-tablewrap {
+  overflow-x: auto;
+}
+
+#ci-hist tr {
+  cursor: pointer;
+}
+
+#ci-hist tr:hover td,
+#ci-hist tr.current td {
+  background: var(--hover);
+}
+
+.ci-why {
+  max-width: 75ch;
+  margin: 18px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ci-why p {
+  margin: 0;
+}
+
+/* a body area that hasn't been answered yet */
+.ci-row.unset .ci-value {
+  color: var(--muted);
+}
+
+.ci-row.unset input[type="range"] {
+  opacity: 0.55;
+}
+
+.ci-row.ci-buzz {
+  animation: ci-buzz 0.12s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ci-row.ci-buzz {
+    animation: none;
+  }
+}
+
+/* "Why check in" on the very first visit: on top, large, until OK is clicked */
+.ci-why.ci-why-first {
+  max-width: 60ch;
+  margin: 6px 0 22px;
+  padding: 16px 20px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+}
+
+.ci-why.ci-why-first button {
+  margin-top: 14px;
+  font-size: 15px;
+}
+
+/* the tag that follows the pointer along a check-in slider: the score and what it means */
+.ci-row {
+  position: relative;
+}
+
+.ci-tag {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  z-index: 4;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.ci-tag.ci-tag-strong {
+  font-weight: 700;
+  border-color: var(--accent);
+}
+
+.ci-tag[hidden] {
+  display: none;
+}

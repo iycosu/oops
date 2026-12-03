@@ -1,0 +1,106 @@
+/* Settings. */
+
+.set-player {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.set-button,
+.pl-use,
+.pl-cancel {
+  margin-top: 10px;
+  padding: 6px 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.set-button:hover,
+.pl-use:hover,
+.pl-cancel:hover {
+  border-color: var(--accent);
+}
+
+.set-size {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.set-size-now {
+  min-width: 48px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- Current session ---- */
+.cs-note {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.cs-warn {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  background: var(--alert-bg);
+  border-left: 3px solid var(--band-red);
+  border-radius: 6px;
+}
+
+.cs-band[data-band="green"] {
+  color: var(--band-green);
+}
+
+.cs-band[data-band="yellow"] {
+  color: var(--band-yellow);
+}
+
+.cs-band[data-band="orange"] {
+  color: var(--band-orange);
+}
+
+.cs-band[data-band="red"] {
+  color: var(--band-red);
+}
+
+.set-guests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+/* Settings: data management */
+.set-sizes {
+  border-collapse: collapse;
+  margin: 4px 0 6px;
+}
+
+.set-sizes td {
+  padding: 4px 18px 4px 0;
+}
+
+.set-sizes td.n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-sizes .set-total td {
+  padding-top: 8px;
+  font-weight: 700;
+  border-top: 1px solid var(--line);
+}
+
+.set-button.set-danger {
+  color: var(--bad, #ff6b6b);
+  border-color: var(--bad, #ff6b6b);
+}

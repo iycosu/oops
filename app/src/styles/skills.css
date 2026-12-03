@@ -1,0 +1,183 @@
+/* The Skills tab. */
+
+/* ---- skills ---- */
+
+.sk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.sk-card {
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.sk-card h2 {
+  margin: 0 0 4px;
+}
+
+.sk-level {
+  display: block;
+  font-size: 1.9rem;
+  line-height: 1.2;
+}
+
+.sk-card .hint {
+  margin: 2px 0;
+}
+
+.sk-early {
+  margin: 2px 0;
+  font-size: 13px;
+  color: var(--hit-50);
+}
+
+.sk-line {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+
+/* ---- skills: the sidebar, the tiles of graphs, the bar of graphs put away ---- */
+
+.sk-layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.sk-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sk-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sk-nav:hover {
+  background: var(--hover);
+}
+
+.sk-nav[aria-current="true"] {
+  background: var(--panel);
+  border-color: var(--accent);
+}
+
+.sk-nav strong {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* fewer graphs get more room each: the tiles share the height of the window */
+.sk-tiles {
+  display: grid;
+  /* never more than three graphs in a row, however wide the window */
+  grid-template-columns: repeat(auto-fit, minmax(max(380px, (100% - 24px) / 3), 1fr));
+  grid-auto-rows: minmax(350px, 1fr);
+  gap: 12px;
+  min-height: calc(100vh - 250px);
+  margin: 12px 0;
+}
+
+.sk-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.sk-tile-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.sk-tile-head h2 {
+  margin: 0 0 6px;
+}
+
+.sk-hide,
+.sk-chip {
+  padding: 2px 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sk-hide:hover,
+.sk-chip:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.sk-body {
+  flex: 1;
+  min-height: 170px;
+}
+
+.sk-body.sk-open {
+  cursor: pointer;
+}
+
+.sk-canvas {
+  display: block;
+  width: 100%;
+}
+
+.sk-tile .hint {
+  margin: 6px 0 0;
+}
+
+.sk-away {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.sk-chip {
+  color: var(--text);
+}
+
+/* General's page: General's own graph is the big one (the full width, and taller), the skills sit under it three to a row */
+.sk-tiles.sk-general {
+  grid-template-rows: 520px;
+  grid-auto-rows: 370px;
+  min-height: 0;
+}
+
+.sk-tiles.sk-general > .sk-tile:first-child {
+  grid-column: 1 / -1;
+}
