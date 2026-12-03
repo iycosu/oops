@@ -9,6 +9,7 @@ import { Play, Session, boardValue, grade, hits, mapName, modList, sessionInProg
 import { bestBoards, boardCell, oopsShow, worth, worthCell, worthColumns, worthPicker } from "../data/worth";
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
+import { fittedTable } from "./fit-columns";
 import { allPlays } from "./sessions";
 import { ppTotal } from "../data/trainer";
 
@@ -181,7 +182,7 @@ function playsTable(list: Play[]): HTMLElement {
   const rows = ordered.map((p) => {
     const h = hits(p);
     const st = storedStats(p);
-    const tr = el("tr", { class: "sb-row", tabIndex: 0 }, [
+    const cells = [
       el("td", { class: "n" }, [clock(p.date)]),
       el("td", { class: "sb-map", title: mapName(p) }, [
         // the name shortens with "..." in a narrow window; the O! always shows
@@ -196,7 +197,9 @@ function playsTable(list: Play[]): HTMLElement {
       el("td", { class: "n" }, [el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
       ...worthColumns().map((c) => (c.board ? boardCell(p, c.board) : worthCell(p))),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
-    ]);
+    ];
+    cells.forEach((cell, i) => (cell.dataset.col = columns[i].key));
+    const tr = el("tr", { class: "sb-row", tabIndex: 0 }, cells);
     const open = () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: p }));
     tr.addEventListener("click", open);
     tr.addEventListener("keydown", (e) => {
@@ -219,9 +222,14 @@ function playsTable(list: Play[]): HTMLElement {
       paint();
     });
     th.append(b);
+    th.dataset.col = c.key;
     head.append(th);
   }
-  return el("div", { class: "ci-tablewrap" }, [el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, rows)])]);
+  // Same columns and order as Plays; this table has only UR and Grade of them.
+  return fittedTable(el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, rows)]), [
+    { key: "ur", label: "UR" },
+    { key: "grade", label: "Grade" },
+  ]);
 }
 
 /**
