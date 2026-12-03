@@ -478,6 +478,7 @@ def run(argv):
     mp.add_argument("--mods", default="[]")
     mp.add_argument("--replay", help="take the mods from this replay instead of --mods")
     mp.add_argument("--cache", required=True)
+    mp.add_argument("--levels", help='answer with the timing the model expects at these levels instead of the entry: a number of points, or {"<board id>": points}')
     ss = sub.add_parser("skill-stats", help="the numbers for the skill pages' graphs, from stored stats blocks")
     ss.add_argument("--input", required=True, help='a JSON file: {"blocks": {...}, "groups": [...], "levels": {...}}')
     sm = sub.add_parser("score-maps", help="the trainer: each map's level on the boards, for maps not played")
@@ -541,6 +542,16 @@ def run(argv):
             # the mods as lazer's list, or as plain text ("HDDT") when they come from the trainer
             mods = _mods_list(args.mods) if args.mods.strip().startswith("[") else args.mods.strip()
             entry = oops.score_map(osu_bytes, mods, "", rel, notes="all")
+        if args.levels:
+            # the timing the model expects on each note at these levels (the core's own call; the screens only draw it)
+            levels = json.loads(args.levels)
+            if isinstance(levels, dict):
+                levels = {str(k): float(v) for k, v in levels.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+            elif isinstance(levels, (int, float)) and not isinstance(levels, bool):
+                levels = float(levels)
+            else:
+                raise ValueError("the levels must be a number of points or one per board")
+            return {"ok": True, "stamp": stamp(), "timing": oops.expected_timing(entry, levels, rel)}
         boards = rel["boards"]
         # what the screens need to turn the entry's levels into points and chances; all of it from the release
         return {"ok": True, "stamp": stamp(), "entry": entry, "points": boards["points"], "kinds": list(rel["rulers"]["kinds"]),

@@ -55,7 +55,7 @@ jobs:
           grep -q '"numpy":"2.5.3"' core-version.txt
           grep -q '"pp_lazer_version":"20' core-version.txt
           # the model's release must be inside the packed program and load there
-          grep -q '"model":"fit v13"' core-version.txt
+          grep -q '"model":"fit v14"' core-version.txt
           # the pp calculation is a translation of osu!'s MIT-licensed code; its notice travels with the program
           cp core/lazerpp/NOTICE.md app/src-tauri/core-dist/oops-core/LAZERPP-NOTICE.md
           du -sh app/src-tauri/core-dist/oops-core

@@ -10,12 +10,14 @@ import {
   InspectObject,
   Levels,
   MapModel,
+  MapTiming,
   Play,
   grade,
   hits,
   inspectPlay,
   loadLevels,
   loadMapModel,
+  loadMapTiming,
   loadCursorTrace,
   type CursorTrace,
   loadMapModelAlone,
@@ -61,6 +63,12 @@ let modelRow = new Map<number, number>(); // an object's index in the map -> its
 let myLevels: Levels | null = null; // the player's levels, for the miss chances
 let levelFrom: "mine" | "ref" = "mine"; // miss chances at the player's own levels, or at one reference level
 let refLevel = 500; // the reference level, in points
+let showWhat: "miss" | "timing" | "both" = "both"; // what Map analysis draws on the notes and the strip
+let timing: MapTiming | null = null; // the timing the model expects on each note at the chosen levels
+let timingRow = new Map<number, number>(); // an object's index in the map -> its row in the timing lists
+let timingKey = ""; // which map and levels `timing` is for (or is being asked for)
+let timingProblem = "";
+let timingTimer: number | null = null;
 let tlGrab: number | null = null; // while the strip's scroll bar is dragged: how far into the view it was grabbed
 let tlDragged = false;
 let missesOnly = true; // the mistakes list shows misses only, or every mistake
@@ -465,6 +473,27 @@ function drawPlayfield(id: string, withCursor: boolean) {
     g.arc(X(c.x), Y(c.y), R, 0, 7);
     g.fillStyle = css("--panel");
     g.fill();
+    if (sub === "map" && !withCursor) {
+      // Map analysis: the fill is the timing the model expects on the note, a red ring its chance of a miss
+      const tm = showTiming() ? noteTiming(i) : null;
+      if (tm) {
+        g.globalAlpha = fade(d) * (tm.miss > 0.5 ? 0.25 : 0.6);
+        g.fillStyle = timingColour(tm);
+        g.fill();
+      }
+      const risk = showMiss() ? noteChances(i)?.any ?? null : null;
+      if (risk !== null && risk >= 0.003) {
+        g.globalAlpha = fade(d) * riskSolid(risk);
+        g.lineWidth = 2 + Math.min(1, risk / 0.3) * Math.max(3, R * 0.22);
+        g.strokeStyle = riskColour();
+        g.beginPath();
+        g.arc(X(c.x), Y(c.y), R + g.lineWidth / 2 + 2.5, 0, 7);
+        g.stroke();
+        g.beginPath();
+        g.arc(X(c.x), Y(c.y), R, 0, 7);
+      }
+      g.globalAlpha = fade(d);
+    }
     g.lineWidth = d === 0 ? 3 : 2;
     g.strokeStyle = d === 0 ? css("--accent") : cn && cn.reached ? judgeColour(cn.judgement) : css("--muted");
     g.stroke();
@@ -658,8 +687,10 @@ function drawPlaying(now: number) {
     const n = mapOnly ? undefined : noteOf.get(o.i);
     const settled = mapOnly ? o.t : settledAt(o, n);
     // Map analysis: a note leaves in the colour of how likely a miss on it is at the chosen level
-    const risk = mapOnly ? noteChances(i)?.any ?? null : null;
-    const colour = mapOnly ? (risk === null ? css("--muted") : riskColour(risk)) : n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    // and, with timing shown, filled in the colour of the timing the model expects on it
+    const risk = mapOnly && showMiss() ? noteChances(i)?.any ?? null : null;
+    const tm = mapOnly && showTiming() ? noteTiming(i) : null;
+    const colour = mapOnly ? (tm ? timingColour(tm) : risk === null ? css("--muted") : riskColour()) : n && n.reached ? judgeColour(n.judgement) : css("--muted");
     // how solid the note is: it fades in as it appears; with Hidden it fades out again before its time
     // These follow osu!lazer's own code (DrawableHitCircle, OsuHitObject, OsuModHidden):
     // a circle fades in over 400 ms (less above AR 10); with Hidden it fades in over
@@ -730,9 +761,26 @@ function drawPlaying(now: number) {
       g.arc(X(o.x), Y(o.y), R, 0, 7);
       g.fillStyle = css("--panel");
       g.fill();
+      if (tm) {
+        // Map analysis: the fill is the timing expected (the game's result colours, mixed)
+        g.globalAlpha = alpha * (tm.miss > 0.5 ? 0.25 : 0.6);
+        g.fillStyle = timingColour(tm);
+        g.fill();
+        g.globalAlpha = alpha;
+      }
       g.lineWidth = 2.5;
       g.strokeStyle = css("--text");
       g.stroke();
+      if (risk !== null && risk >= 0.003) {
+        // and a red ring around it for the chance of a miss: thicker and more solid as the chance rises
+        g.globalAlpha = alpha * riskSolid(risk);
+        g.lineWidth = 2 + Math.min(1, risk / 0.3) * Math.max(3, R * 0.22);
+        g.strokeStyle = riskColour();
+        g.beginPath();
+        g.arc(X(o.x), Y(o.y), R + g.lineWidth / 2 + 1.5, 0, 7);
+        g.stroke();
+        g.globalAlpha = alpha;
+      }
       // the approach circle closes on the note as its time comes (none with Hidden)
       if (!hd && now < o.t) {
         // lazer: from 4 times the circle's size down to 1 over the approach time, fading in to 90%
@@ -761,7 +809,7 @@ function drawPlaying(now: number) {
         g.fillText(n.judgement === 0 ? "miss" : String(n.judgement), X(o.x), Y(o.y));
       }
       if (mapOnly && risk !== null && risk >= 0.02) {
-        g.fillStyle = colour;
+        g.fillStyle = riskColour();
         g.font = `700 ${Math.max(11, R * 0.5)}px sans-serif`;
         g.textAlign = "center";
         g.textBaseline = "middle";
@@ -838,6 +886,7 @@ function playTick(stamp: number) {
     followSelection();
     drawTimeline();
     drawRisk();
+    drawVersus();
     drawNotePanel();
   }
   drawPlaying(playT);
@@ -1339,6 +1388,7 @@ function drawAll() {
     drawPlayfield("#pi-map-pf", false);
   }
   drawRisk();
+  drawVersus();
   drawKeys();
   drawTiming();
   drawNotePanel();
@@ -1543,9 +1593,73 @@ const KIND_BOARD: Record<string, string> = { aim: "aim", ssaim: "spaced_streams"
 
 const percent = (p: number) => (p >= 0.995 ? "100%" : p >= 0.1 ? `${Math.round(p * 100)}%` : p >= 0.001 ? `${(p * 100).toFixed(1)}%` : "<0.1%");
 
-/** From green through orange to red as a miss gets likelier; full red at 30%. */
-function riskColour(p: number): string {
-  return p < 0.03 ? css("--hit-100") : p < 0.12 ? css("--hit-50") : css("--band-red");
+/** Miss chance is one red: how solid it is says how likely the miss (fully solid from 30%). The game's colours are kept for timing. */
+const riskColour = () => css("--band-red");
+const riskSolid = (p: number) => Math.min(1, 0.14 + (p / 0.3) * 0.86);
+
+const showMiss = () => showWhat !== "timing";
+const showTiming = () => showWhat !== "miss" && !!timing?.notes;
+
+function rgbOf(colour: string): [number, number, number] {
+  const hex = colour.trim().replace("#", "");
+  const full = hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex;
+  const v = parseInt(full, 16);
+  return Number.isFinite(v) && full.length === 6 ? [(v >> 16) & 255, (v >> 8) & 255, v & 255] : [160, 160, 160];
+}
+
+/** What the model expects of timing on a note, by its place among the targets. */
+function noteTiming(i: number): { spread: number; p300: number; p100: number; p50: number; miss: number; level: number } | null {
+  const row = timingRow.get(targets[i].i);
+  const t = timing?.notes;
+  if (row === undefined || !t) return null;
+  return { spread: t.spread_ms[row], p300: t.p_300[row], p100: t.p_100[row], p50: t.p_50[row], miss: t.p_miss[row], level: t.level_timing[row] };
+}
+
+/** A note's timing as a colour: the game's own result colours (blue 300, green 100, orange 50) mixed by the share of each the model expects. */
+function timingColour(t: { p300: number; p100: number; p50: number }): string {
+  const parts: [number, [number, number, number]][] = [[t.p300, rgbOf(css("--hit-300"))], [t.p100, rgbOf(css("--hit-100"))], [t.p50, rgbOf(css("--hit-50"))]];
+  const sum = parts.reduce((a, [w]) => a + w, 0) || 1;
+  const mix = [0, 1, 2].map((c) => Math.round(parts.reduce((a, [w, rgb]) => a + w * rgb[c], 0) / sum));
+  return `rgb(${mix[0]}, ${mix[1]}, ${mix[2]})`;
+}
+
+/** The levels the timing is asked at: one reference level, or the player's own on every board they have one. */
+function timingLevels(): number | Record<string, number> | null {
+  if (levelFrom === "ref") return refLevel;
+  const mine: Record<string, number> = {};
+  for (const [board, b] of Object.entries(myLevels?.boards ?? {})) if (typeof b.level === "number") mine[board] = b.level;
+  return Object.keys(mine).length ? mine : null;
+}
+
+/** Ask the core for the expected timing at the chosen levels (again when they change), then draw it. */
+function wantTiming(soon = false) {
+  const p = play;
+  const levels = timingLevels();
+  if (!p || !model?.entry.notes || levels === null) return;
+  const target = mapOnly ? { mapHash: p.map_hash ?? "", mods: aloneMods } : { replayHash: p.replay_hash };
+  const key = JSON.stringify([target, levels]);
+  if (key === timingKey) return;
+  timingKey = key;
+  if (timingTimer !== null) window.clearTimeout(timingTimer);
+  // typing in the level box asks once the typing stops, not at every digit
+  timingTimer = window.setTimeout(async () => {
+    timingTimer = null;
+    try {
+      const got = await loadMapTiming(target, levels);
+      if (key !== timingKey) return;
+      timing = got;
+      timingRow = new Map((got.notes?.note_idx ?? []).map((idx, row) => [idx, row]));
+      timingProblem = "";
+    } catch (err) {
+      if (key !== timingKey) return;
+      [timing, timingRow, timingProblem] = [null, new Map(), String(err)];
+    }
+    if (sub !== "map") return;
+    drawRisk();
+    drawVersus();
+    drawModelNote();
+    if (!playing) drawPlayfield("#pi-map-pf", false);
+  }, soon ? 0 : 350);
 }
 
 /** The level a kind of miss is read at, in points: the player's own on that kind's board (General if they have none there), or the reference level. */
@@ -1587,8 +1701,10 @@ function noteChances(i: number): { kinds: Record<string, number | null>; any: nu
 function drawRisk() {
   const canvas = maybe<HTMLCanvasElement>("#pi-risk");
   if (!canvas || !model?.entry.notes || !targets.length) return;
+  wantTiming(true);
   const kinds = model.kinds;
-  const rows = [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"];
+  const missRows = showMiss() ? kinds.length + 1 : 0;
+  const rows = [...(showMiss() ? [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"] : []), ...(showTiming() ? ["Timing"] : [])];
   const rh = 20;
   const lw = 132;
   const { g, W } = fit(canvas, rows.length * rh + 20);
@@ -1608,14 +1724,25 @@ function drawRisk() {
     const c = noteChances(i);
     if (!c) return;
     expected += c.any;
+    if (!showMiss()) return;
     const x = X(o.t);
     [...kinds.map((k) => c.kinds[k]), c.any].forEach((p, r) => {
       if (p === null || p < 0.003) return;
-      g.globalAlpha = Math.min(1, 0.25 + p / 0.3); // fully solid from a 30% chance up
-      g.fillStyle = riskColour(p);
+      g.globalAlpha = riskSolid(p); // one red, fully solid from a 30% chance up
+      g.fillStyle = riskColour();
       g.fillRect(x - cell / 2, r * rh + 3, cell, rh - 6);
     });
   });
+  if (showTiming()) {
+    // the Timing row: each note in the game's result colours, mixed by the share of 300s, 100s and 50s expected
+    targets.forEach((o, i) => {
+      const t = noteTiming(i);
+      if (!t) return;
+      g.globalAlpha = t.miss > 0.5 ? 0.3 : 1; // dimmed where a miss is the likely result
+      g.fillStyle = timingColour(t);
+      g.fillRect(X(o.t) - cell / 2, missRows * rh + 3, cell, rh - 6);
+    });
+  }
   g.globalAlpha = 1;
   const sx = X(targets[sel].t);
   g.strokeStyle = css("--accent");
@@ -1647,10 +1774,18 @@ function drawRisk() {
     const i = nearestNote(t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0));
     const c = noteChances(i);
     const said = c ? [`Any miss ${percent(c.any)}`, ...kinds.flatMap((k) => { const p = c.kinds[k]; return typeof p === "number" && p >= 0.003 ? [`${KIND_NAMES[k] ?? k} ${percent(p)}`] : []; })] : ["no chances for this note"];
+    const tm = timing?.notes ? noteTiming(i) : null;
+    if (tm) said.push(`Timing spread ${tm.spread.toFixed(1)} ms`, `300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)}`);
     return { x: X(targets[i].t), top: 0, bottom: rows.length * rh, title: `Note ${i + 1} of ${targets.length} · ${clockAt(targets[i].t)}`, rows: said.map((text) => ({ text })) };
   });
   const sum = maybe("#pi-risk-sum");
-  if (sum) sum.textContent = `About ${expected < 10 ? expected.toFixed(1) : Math.round(expected)} misses expected over the map at ${levelFrom === "ref" ? `a level of ${refLevel} points` : "your levels"}.`;
+  const where = levelFrom === "ref" ? `a level of ${refLevel} points` : "your levels";
+  const tmap = timing?.map;
+  const few = (v: number) => (v < 10 ? v.toFixed(1) : String(Math.round(v)));
+  if (sum)
+    sum.textContent = tmap
+      ? `Expected over the map at ${where}: about ${few(tmap.expected_misses)} misses, ${few(tmap.expected_100s)} 100s and ${few(tmap.expected_50s)} 50s, ${(tmap.expected_accuracy * 100).toFixed(2)}% accuracy and an unstable rate of ${Math.round(tmap.expected_unstable_rate)}.`
+      : `About ${few(expected)} misses expected over the map at ${where}.${timingProblem ? ` The expected timing could not be worked out: ${timingProblem}` : ""}`;
 }
 
 /** The selected note as the model sees it: how hard, and how likely a miss. */
@@ -1675,8 +1810,10 @@ function drawModelNote() {
     ]);
   }
   if (c) rows.push(["Any miss", percent(c.any)]);
-  const timing = modelValue(sel, "timing_reading");
-  if (timing !== null) rows.push(["Timing", `even odds at ${Math.round(toPoints(timing, m))} points`]);
+  const tm = noteTiming(sel);
+  if (tm) rows.push(["Timing expected", `spread ${tm.spread.toFixed(1)} ms · 300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)} · read at ${Math.round(tm.level)} points`]);
+  const reading = modelValue(sel, "timing_reading");
+  if (reading !== null) rows.push(["Timing", `even odds at ${Math.round(toPoints(reading, m))} points`]);
   const bpm = modelValue(sel, "speed_bpm_held");
   if (bpm !== null) rows.push(["Tap rate held", `${Math.round(bpm)} BPM`]);
   if (modelValue(sel, "st_member")) rows.push(["Stream", "part of a stream"]);
@@ -1726,6 +1863,114 @@ function mapLevels(m: MapModel): HTMLElement {
   }));
 }
 
+/** What Map analysis shows on the strip and the notes: the chance of a miss, the timing expected, or both. */
+function showPicker(): HTMLElement {
+  const seg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "Misses" }), el("button", { type: "button", textContent: "Timing" }), el("button", { type: "button", textContent: "Both" })]);
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "What the strip and the notes show");
+  (["miss", "timing", "both"] as const).forEach((v, i) => {
+    const b = seg.children[i] as HTMLButtonElement;
+    b.setAttribute("aria-pressed", String(showWhat === v));
+    b.addEventListener("click", () => {
+      showWhat = v;
+      build();
+    });
+  });
+  return seg;
+}
+
+/** With a play: its real hit errors drawn over the spread the model expects on each note. */
+function drawVersus() {
+  const canvas = maybe<HTMLCanvasElement>("#pi-versus");
+  if (!canvas || !targets.length) return;
+  const lw = 132;
+  const h = 120;
+  const { g, W } = fit(canvas, h + 20);
+  const sum = maybe("#pi-versus-sum");
+  if (!timing?.notes) {
+    g.fillStyle = css("--muted");
+    g.font = "12px sans-serif";
+    g.textBaseline = "middle";
+    g.fillText(timingProblem ? "The expected timing could not be worked out" : "Working out the expected timing…", lw, h / 2);
+    if (sum) sum.textContent = "";
+    return setProbe(canvas, null);
+  }
+  const [t0, t1] = playSpan();
+  const X = (t: number) => lw + ((t - t0) / (t1 - t0)) * (W - lw - 4);
+  const cell = Math.max(1.5, Math.min(12, (W - lw) / targets.length));
+  const rows = targets.map((o, i) => ({ o, tm: noteTiming(i), n: noteOf.get(o.i) }));
+  const errs = rows.flatMap((r) => (r.n?.reached && r.n.judgement !== 0 && typeof r.n.hit_err_ms === "number" ? [Math.abs(r.n.hit_err_ms)] : []));
+  const spreads = rows.flatMap((r) => (r.tm ? [r.tm.spread] : [])).sort((a, b) => a - b);
+  const typical = spreads[Math.floor(spreads.length * 0.9)] ?? 20;
+  const top = Math.max(30, Math.min(100, Math.max(typical * 2.4, [...errs].sort((a, b) => a - b)[Math.floor(errs.length * 0.98)] ?? 0)));
+  const Y = (ms: number) => h / 2 - (Math.max(-top, Math.min(top, ms)) / top) * (h / 2 - 2);
+  g.fillStyle = css("--hover");
+  g.fillRect(lw, 0, W - lw - 4, h);
+  g.font = "11px ui-monospace, monospace";
+  g.fillStyle = css("--muted");
+  g.textBaseline = "middle";
+  g.fillText(`late +${Math.round(top)} ms`, 4, 8);
+  g.fillText("on time", 4, h / 2);
+  g.fillText(`early -${Math.round(top)} ms`, 4, h - 8);
+  // the expected spread on each note: once (darker) and twice (lighter)
+  g.fillStyle = css("--text");
+  for (const { o, tm } of rows) {
+    if (!tm) continue;
+    for (const [k, a] of [[2, 0.07], [1, 0.12]] as const) {
+      g.globalAlpha = a;
+      g.fillRect(X(o.t) - cell / 2, Y(k * tm.spread), cell + 0.5, Y(-k * tm.spread) - Y(k * tm.spread));
+    }
+  }
+  g.globalAlpha = 1;
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(lw, h / 2);
+  g.lineTo(W - 4, h / 2);
+  g.stroke();
+  // the hits themselves
+  let [hits, wide] = [0, 0];
+  for (const { o, tm, n } of rows) {
+    if (!n?.reached || n.judgement === 0 || typeof n.hit_err_ms !== "number") continue;
+    hits++;
+    const out = !!tm && Math.abs(n.hit_err_ms) > 2 * tm.spread;
+    if (out) wide++;
+    g.globalAlpha = out ? 1 : 0.75;
+    g.fillStyle = judgeColour(n.judgement);
+    g.beginPath();
+    g.arc(X(o.t), Y(n.hit_err_ms), out ? 2.6 : 1.8, 0, 7);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+  const sx = X(targets[sel].t);
+  g.strokeStyle = css("--accent");
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(sx, 0);
+  g.lineTo(sx, h);
+  g.stroke();
+  canvas.onclick = (e) => {
+    const b = canvas.getBoundingClientRect();
+    select(nearestNote(t0 + ((((e.clientX - b.left) / b.width) * W - lw) / (W - lw - 4)) * (t1 - t0)));
+  };
+  setProbe(canvas, (x) => {
+    if (x < lw || x > W - 4) return null;
+    const i = nearestNote(t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0));
+    const [tm, n] = [noteTiming(i), noteOf.get(targets[i].i)];
+    const said = [
+      n?.reached ? (n.judgement === 0 ? "You: miss" : `You: ${n.judgement}${typeof n.hit_err_ms === "number" ? `, ${Math.abs(n.hit_err_ms).toFixed(0)} ms ${n.hit_err_ms < 0 ? "early" : "late"}` : ""}`) : "You: not reached",
+      ...(tm ? [`Expected spread ${tm.spread.toFixed(1)} ms`, `300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)}`] : []),
+    ];
+    return { x: X(targets[i].t), top: 0, bottom: h, title: `Note ${i + 1} of ${targets.length} · ${clockAt(targets[i].t)}`, rows: said.map((text) => ({ text })) };
+  });
+  const ur = (data?.header as Record<string, unknown> | undefined)?.unstable_rate;
+  const expectedUr = timing.map?.expected_unstable_rate;
+  if (sum)
+    sum.textContent =
+      `${wide} of your ${hits} hits (${hits ? ((wide / hits) * 100).toFixed(1) : "0"}%) fell outside twice the expected spread.` +
+      (typeof ur === "number" && typeof expectedUr === "number" ? ` Your unstable rate on this play was ${ur.toFixed(1)}; the model expected about ${Math.round(expectedUr)} at ${levelFrom === "ref" ? `a level of ${refLevel} points` : "your levels"}.` : "");
+}
+
 /** The choice of whose level the miss chances are read at. */
 function levelPicker(): HTMLElement {
   const seg = el("div", { class: "ci-seg" }, [el("button", { type: "button", textContent: "My levels" }), el("button", { type: "button", textContent: "A reference level" })]);
@@ -1741,6 +1986,7 @@ function levelPicker(): HTMLElement {
     }
     b.addEventListener("click", () => {
       levelFrom = v;
+      wantTiming(true);
       build();
     });
   });
@@ -1752,6 +1998,7 @@ function levelPicker(): HTMLElement {
     const v = Number(box.value);
     if (!Number.isFinite(v) || box.value === "") return;
     refLevel = Math.max(0, Math.min(2300, v));
+    wantTiming();
     drawRisk();
     drawModelNote();
     if (!playing) drawPlayfield("#pi-map-pf", false);
@@ -1780,14 +2027,25 @@ function modelSection(): HTMLElement {
       termLink("oops-level", "oO!ps points"),
       `, with this play's mods (${m.entry.key?.[1] ?? "NM"}${m.entry.key?.[2] ? `, ${m.entry.key[2]}` : ""}). A map's level is the value of a play that loses nothing on it. A dash means the board has too little on this map; "low confidence" means the level is above anything the model has seen played.`,
     ]),
-    el("h2", {}, ["Chance of a miss on each note"]),
-    levelPicker(),
+    el("h2", {}, ["What the model expects on each note"]),
+    el("div", { class: "pi-nav" }, [levelPicker(), showPicker()]),
     ...(levelsLine ? [el("p", { class: "hint" }, [`Read at your levels: ${levelsLine}. Each kind of miss is read at your level on the board it mainly belongs to.`])] : []),
     el("canvas", { id: "pi-risk" }),
     el("p", { class: "hint", id: "pi-risk-sum" }),
     el("p", { class: "hint" }, [
-      "One mark per note and kind of miss: green a small chance, orange a real one, red a likely one (solid from 30%). Click to go to a note. These are the model's chances read clean, with no carry-over from earlier mistakes, so the total is a little under what the model expects for a whole play.",
+      "Misses: one red mark per note and kind of miss, more solid as a miss gets likelier (fully solid from 30%). Timing: each note in the game's own colours, blue for 300, green for 100 and orange for 50, mixed by the share of each the model expects, and dimmed where a miss is the likelier result. On the playfield the note's fill is its timing and a red ring its chance of a miss. Click to go to a note. All of it is read clean, with no carry-over from earlier mistakes, and the accuracy leaves out slider ticks and ends.",
     ]),
+    el("p", { class: "hint" }, ["What the model expects of a typical player at this level. Your own timing can sit a good deal off this on some kinds of note."]),
+    ...(mapOnly
+      ? []
+      : [
+          el("h2", {}, ["Your timing on this play against what was expected"]),
+          el("canvas", { id: "pi-versus" }),
+          el("p", { class: "hint", id: "pi-versus-sum" }),
+          el("p", { class: "hint" }, [
+            "Each dot is one of your hits: above the middle late, below early, in the colour of its result. The darker band is the spread the model expects on that note at the chosen level, the lighter band twice that. Dots far outside the band are where your timing was wider than expected. A steady early or late offset of yours is not part of what the model expects.",
+          ]),
+        ]),
   ]);
 }
 
@@ -1936,6 +2194,7 @@ export async function inspect(p: Play, keepView = false, alone: string | null = 
   play = p;
   data = null;
   [model, modelProblem, modelRow] = [null, "", new Map()];
+  [timing, timingRow, timingKey, timingProblem] = [null, new Map(), "", ""];
   root.replaceChildren(el("h1", {}, ["Play inspector"]), el("p", { class: "empty" }, [`Reading ${mapName(p)}…`]));
   try {
     const got = mapOnly ? await inspectMapAlone(p.map_hash ?? "", aloneMods) : await inspectPlay(p.replay_hash);
