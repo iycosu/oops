@@ -214,10 +214,30 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     length: () => el("td", { class: "n" }, [lengthText(p)]),
   };
   for (const c of columns()) {
-    if (cells[c.key]) row.append(cells[c.key]());
-    else row.append(boardCell(p, c.key.slice(2)));
+    const cell = cells[c.key] ? cells[c.key]() : boardCell(p, c.key.slice(2));
+    cell.dataset.col = c.key;
+    row.append(cell);
   }
   return row;
+}
+
+// When the window is too narrow for every column, these step aside one by one, in this order (iyc's order).
+const DROP_ORDER: SortKey[] = ["miss", "ur", "length", "bpm", "combo", "grade"];
+
+/** Hide as few columns as it takes, in DROP_ORDER, for the table to fit its box; say so under it when any are hidden. */
+function fitColumns(wrap: HTMLElement, table: HTMLTableElement, note: HTMLElement) {
+  if (!wrap.isConnected || wrap.clientWidth === 0) return; // not on screen: fitted when it shows
+  const hidden: string[] = [];
+  table.dataset.hide = "";
+  for (const key of DROP_ORDER) {
+    if (table.scrollWidth <= wrap.clientWidth) break;
+    if (!table.querySelector(`th[data-col="${key}"]`)) continue;
+    hidden.push(key);
+    table.dataset.hide = hidden.join(" ");
+  }
+  const names = hidden.map((k) => columns().find((c) => c.key === k)?.label ?? k);
+  note.hidden = names.length === 0;
+  note.textContent = names.length ? `Hidden to fit the window: ${names.join(", ")}. A wider window or smaller text shows them.` : "";
 }
 
 
@@ -236,11 +256,19 @@ function table(list: Play[], withDay: boolean): HTMLElement {
       paint();
     });
     th.append(b);
+    th.dataset.col = c.key;
     head.append(th);
   }
-  return el("div", { class: "ci-tablewrap" }, [
-    el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => playRow(p, withDay)))]),
-  ]);
+  const tableEl = el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => playRow(p, withDay)))]);
+  const wrap = el("div", { class: "ci-tablewrap" }, [tableEl]);
+  const note = el("p", { class: "hint sb-hidden-note", hidden: true });
+  // Re-fit whenever the box changes width (window resized, text size changed, tab shown).
+  const watch = new ResizeObserver(() => {
+    if (!wrap.isConnected) watch.disconnect(); // a newer table replaced this one
+    else fitColumns(wrap, tableEl, note);
+  });
+  watch.observe(wrap);
+  return el("div", {}, [wrap, note]);
 }
 
 // ---- the two views ---------------------------------------------------------

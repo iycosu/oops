@@ -216,3 +216,13 @@
 #boards .sb-head .ci-seg {
   flex-wrap: wrap;
 }
+
+/* Plays: columns stepped aside to fit a narrow window (set by fitColumns in sessions.ts) */
+.sb-table[data-hide~="miss"] [data-col="miss"],
+.sb-table[data-hide~="ur"] [data-col="ur"],
+.sb-table[data-hide~="length"] [data-col="length"],
+.sb-table[data-hide~="bpm"] [data-col="bpm"],
+.sb-table[data-hide~="combo"] [data-col="combo"],
+.sb-table[data-hide~="grade"] [data-col="grade"] {
+  display: none;
+}
