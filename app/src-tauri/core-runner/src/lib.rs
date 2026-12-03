@@ -202,20 +202,31 @@ impl Core {
     /// One map as the model sees it under a replay's mods, with every
     /// per-note field: for Map analysis. Takes a quarter of a second to a few seconds.
     pub fn map_of_play(&self, replay: &Path, map: &Path) -> Result<Value, String> {
-        self.run(&[
-            "map".into(),
-            "--map".into(),
-            map.into(),
-            "--replay".into(),
-            replay.into(),
-            "--cache".into(),
-            "unused".into(),
-        ])
+        self.map_of_play_at(replay, map, None)
+    }
+
+    /// The same, or with `levels` (a number of points, or one per board, as JSON text) the timing the
+    /// model expects on each of the map's notes at those levels in place of the entry.
+    pub fn map_of_play_at(&self, replay: &Path, map: &Path, levels: Option<&str>) -> Result<Value, String> {
+        let mut args: Vec<OsString> = vec!["map".into(), "--map".into(), map.into(), "--replay".into(), replay.into(), "--cache".into(), "unused".into()];
+        if let Some(levels) = levels {
+            args.extend(["--levels".into(), levels.into()]);
+        }
+        self.run(&args)
     }
 
     /// A map alone under a mod combination ("" or "HDDT"), as the model sees it. For Map analysis without a play.
     pub fn map_alone(&self, map: &Path, mods: &str) -> Result<Value, String> {
-        self.run(&["map".into(), "--map".into(), map.into(), "--mods".into(), mods.into(), "--cache".into(), "unused".into()])
+        self.map_alone_at(map, mods, None)
+    }
+
+    /// The same, or with `levels` the timing the model expects at those levels in place of the entry.
+    pub fn map_alone_at(&self, map: &Path, mods: &str, levels: Option<&str>) -> Result<Value, String> {
+        let mut args: Vec<OsString> = vec!["map".into(), "--map".into(), map.into(), "--mods".into(), mods.into(), "--cache".into(), "unused".into()];
+        if let Some(levels) = levels {
+            args.extend(["--levels".into(), levels.into()]);
+        }
+        self.run(&args)
     }
 
     /// The same shape as `inspect`, for a map with no play: its objects and measurements, nothing played.

@@ -221,7 +221,7 @@ async fn play_inspect(app: tauri::AppHandle, replay_hash: String, trace: Option<
 /// on each board and every per-note value. For Map analysis. Reads the app's own copy of
 /// the replay and beatmap, or lazer's if the app hasn't copied them yet.
 #[tauri::command]
-async fn play_map_model(app: tauri::AppHandle, replay_hash: String) -> Result<Value, String> {
+async fn play_map_model(app: tauri::AppHandle, replay_hash: String, levels: Option<String>) -> Result<Value, String> {
     if replay_hash.is_empty() || !replay_hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("that is not a play".to_string());
     }
@@ -239,14 +239,15 @@ async fn play_map_model(app: tauri::AppHandle, replay_hash: String) -> Result<Va
     };
     let replay = find(&replay_hash, "replay")?;
     let map = find(&map_hash, "beatmap")?;
-    scoring_core(&app)?.map_of_play(&replay, &map)
+    // with `levels`: the timing the model expects at those levels, in place of the map's entry
+    scoring_core(&app)?.map_of_play_at(&replay, &map, levels.as_deref())
 }
 
 /// A map of the library with no play, for Map analysis: `model` false gives
 /// its objects (what the playfield draws), `model` true the model's entry.
 /// `mods` is "" or text like "HDDT".
 #[tauri::command]
-async fn map_alone(app: tauri::AppHandle, map_hash: String, mods: String, model: bool) -> Result<Value, String> {
+async fn map_alone(app: tauri::AppHandle, map_hash: String, mods: String, model: bool, levels: Option<String>) -> Result<Value, String> {
     if map_hash.is_empty() || !map_hash.chars().all(|c| c.is_ascii_hexdigit()) || !mods.chars().all(|c| c.is_ascii_uppercase()) {
         return Err("that is not a map".to_string());
     }
@@ -257,7 +258,7 @@ async fn map_alone(app: tauri::AppHandle, map_hash: String, mods: String, model:
         .ok_or("the beatmap file is no longer on this PC")?;
     let core = scoring_core(&app)?;
     if model {
-        core.map_alone(&map, &mods)
+        core.map_alone_at(&map, &mods, levels.as_deref())
     } else {
         core.inspect_map(&map, &mods)
     }

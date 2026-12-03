@@ -171,3 +171,23 @@ def test_a_map_can_be_scored_on_its_own_with_every_field():
     # the same map from a replay's own mods
     code, same = call("map", "--map", str(data / pick["map_file"]), "--replay", str(data / pick["replay_file"]), "--cache", "unused")
     assert code == 0 and same["entry"]["scored"] and same["entry"]["key"][0] == entry["key"][0]
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_the_timing_the_model_expects_comes_with_a_level():
+    data = Path(DATA)
+    pick = next(p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file())
+    ask = lambda levels: call("map", "--map", str(data / pick["map_file"]), "--mods", "", "--cache", "unused", "--levels", levels)[1]["timing"]
+    low, high = ask("300"), ask("900")
+    notes = low["notes"]
+    assert {"note_idx", "spread_ms", "p_300", "p_100", "p_50", "p_miss", "marks", "level_timing"} <= set(notes)
+    assert len(notes["spread_ms"]) == len(notes["note_idx"]) == low["map"]["notes"] > 100
+    assert all(abs(a + b + c - 1) < 1e-3 for a, b, c in zip(notes["p_300"], notes["p_100"], notes["p_50"]))
+    # a better player is expected to time tighter, miss less and score higher
+    assert high["map"]["expected_unstable_rate"] < low["map"]["expected_unstable_rate"]
+    assert high["map"]["expected_misses"] < low["map"]["expected_misses"] and high["map"]["expected_accuracy"] > low["map"]["expected_accuracy"]
+    # a level per board is taken too; a board left out falls back as the core decides
+    mine = ask(json.dumps({"general": 600, "aim": 640, "streams": 480}))
+    assert mine["map"]["notes"] == low["map"]["notes"] and 0 < mine["map"]["expected_accuracy"] <= 1
+    code, bad = call("map", "--map", str(data / pick["map_file"]), "--mods", "", "--cache", "unused", "--levels", '"high"')
+    assert code != 0 or not bad.get("ok")

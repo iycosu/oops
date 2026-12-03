@@ -165,6 +165,54 @@ export interface MapModel {
   stamp: { model: string; core_version: string } | null;
 }
 
+/** The timing the model expects on a map at given levels (the core's `expected_timing`). */
+export interface MapTiming {
+  scored?: boolean;
+  /** one list per field, one entry per scoring note */
+  notes?: {
+    note_idx: number[];
+    /** the level, in points, the note's timing is read at */
+    level_timing: number[];
+    /** the spread of the hit error among hits, real ms (the note's unstable rate is 10 times this) */
+    spread_ms: number[];
+    /** given the note is hit */
+    p_300: number[];
+    p_100: number[];
+    p_50: number[];
+    marks: number[];
+    p_miss: number[];
+  };
+  map?: { notes: number; expected_misses: number; expected_100s: number; expected_50s: number; expected_accuracy: number; expected_unstable_rate: number };
+}
+
+/**
+ * Ask the core what timing it expects on a play's map (or on a map alone, under mods) at `levels`:
+ * one number of points for everything, or the player's own points per board.
+ */
+export async function loadMapTiming(target: { replayHash: string } | { mapHash: string; mods: string }, levels: number | Record<string, number>): Promise<MapTiming> {
+  if (isTauri()) {
+    const text = JSON.stringify(levels);
+    const got = "replayHash" in target ? await invoke<{ timing: MapTiming }>("play_map_model", { replayHash: target.replayHash, levels: text }) : await invoke<{ timing: MapTiming }>("map_alone", { mapHash: target.mapHash, mods: target.mods, model: true, levels: text });
+    return got.timing;
+  }
+  // outside the app: made-up numbers in the right shape, so the screens can be looked at
+  const res = await fetch("/demo-map-model.json");
+  if (!res.ok) throw new Error("Map analysis needs the desktop app.");
+  const idx = (((await res.json()) as MapModel).entry.notes?.note_idx ?? []) as number[];
+  const at = typeof levels === "number" ? levels : (levels.general ?? 500);
+  const ease = Math.max(0.5, Math.min(2, 600 / Math.max(100, at)));
+  const spread = idx.map((_, i) => (9 + 7 * Math.abs(Math.sin(i / 23)) + (i % 41 < 6 ? 14 : 0)) * ease);
+  const p300 = spread.map((v) => Math.max(0.05, Math.min(0.995, 1.35 - v / 28)));
+  const p50 = spread.map((v, i) => Math.max(0, (1 - p300[i]) * Math.min(0.5, v / 120)));
+  const miss = spread.map((_v, i) => Math.min(0.9, 0.002 + (i % 41 < 6 ? 0.08 : 0.004) * ease));
+  const n = idx.length;
+  return {
+    scored: true,
+    notes: { note_idx: idx, level_timing: idx.map(() => at), spread_ms: spread, p_300: p300, p_100: p300.map((v, i) => 1 - v - p50[i]), p_50: p50, marks: p300.map((v) => (1 - v) * 0.7), p_miss: miss },
+    map: { notes: n, expected_misses: miss.reduce((a, b) => a + b, 0), expected_100s: p300.reduce((a, v, i) => a + 1 - v - p50[i], 0), expected_50s: p50.reduce((a, b) => a + b, 0), expected_accuracy: p300.reduce((a, b) => a + b, 0) / Math.max(1, n), expected_unstable_rate: 10 * Math.sqrt(spread.reduce((a, v) => a + v * v, 0) / Math.max(1, n)) },
+  };
+}
+
 const mapModels = new Map<string, Promise<MapModel>>();
 
 /** What an export holds, or would hold. */
