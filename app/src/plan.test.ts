@@ -12,9 +12,9 @@ describe("a pasted training session", () => {
   });
 
   it("reads plain lines of links or ids, with a title, mods and repeats", () => {
-    const p = parsePlan("Evening set\nhttps://osu.ppy.sh/beatmapsets/123#osu/4777711 aim x2\nosu://b/5869838 +HDDT - aim control\n1527979 push\n");
+    const p = parsePlan("Evening set\nhttps://osu.ppy.sh/beatmapsets/123#osu/4777711 aim x2\nosu://b/5869838 +HDDT - cursor control\n1527979 push\n");
     expect(p.title).toBe("Evening set");
-    expect(p.tries.map((t) => [t.map, t.mods, t.role])).toEqual([[4777711, "", "aim"], [4777711, "", "aim"], [5869838, "HDDT", "aim control"], [1527979, "", "push"]]);
+    expect(p.tries.map((t) => [t.map, t.mods, t.role])).toEqual([[4777711, "", "aim"], [4777711, "", "aim"], [5869838, "HDDT", "cursor control"], [1527979, "", "push"]]);
   });
 
   it("says plainly what is wrong", () => {

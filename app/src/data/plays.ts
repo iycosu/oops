@@ -119,9 +119,19 @@ export interface Levels {
   reasons: Record<string, string[]>;
 }
 
+/**
+ * Names the app shows in place of the core's own, by board id. Only names: every number stays the core's.
+ * iyc 2026-12-03: "Aim control" has its own meaning among players that is not quite what this board measures.
+ */
+export const SHOWN_AS: Record<string, string> = { aim_control: "Cursor control" };
+
+function shownNames<T extends { board_list: { id: string; name: string }[] }>(x: T): T {
+  return { ...x, board_list: (x.board_list ?? []).map((b) => ({ ...b, name: SHOWN_AS[b.id] ?? b.name })) };
+}
+
 /** The player's level on each board, from every valued play. */
 export async function loadLevels(player: Player): Promise<Levels> {
-  if (isTauri()) return invoke("levels", { userId: player.user_id });
+  if (isTauri()) return shownNames(await invoke<Levels>("levels", { userId: player.user_id }));
   const names = ["General", "Aim", "Aim control", "Speed", "Streams", "Spaced streams", "Finger control", "Reading", "Slider tech"];
   const boards: Record<string, BoardLevel> = {};
   names.forEach((n, i) => {
@@ -139,7 +149,7 @@ export async function loadLevels(player: Player): Promise<Levels> {
       leaderboard: { total, entries: ranked.length, decay: 0.95, best_play_per: "map_and_mods", value_field: "value", ranked },
     };
   });
-  return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
+  return shownNames({ stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } });
 }
 
 /** One map under one mod combination as the model sees it, with what is needed to read its numbers. */
@@ -248,10 +258,10 @@ export async function inspectMapAlone(mapHash: string, mods: string): Promise<In
 
 /** The same map as the model sees it. */
 export function loadMapModelAlone(mapHash: string, mods: string): Promise<MapModel> {
-  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true });
+  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true }).then(shownNames);
   return fetch("/demo-map-model.json").then((r) => {
     if (!r.ok) throw new Error("Map analysis needs the desktop app.");
-    return r.json() as Promise<MapModel>;
+    return (r.json() as Promise<MapModel>).then(shownNames);
   });
 }
 
@@ -260,10 +270,10 @@ export function loadMapModel(replayHash: string): Promise<MapModel> {
   let got = mapModels.get(replayHash);
   if (!got) {
     got = isTauri()
-      ? invoke<MapModel>("play_map_model", { replayHash })
+      ? invoke<MapModel>("play_map_model", { replayHash }).then(shownNames)
       : fetch("/demo-map-model.json").then((r) => {
           if (!r.ok) throw new Error("Map analysis needs the desktop app.");
-          return r.json() as Promise<MapModel>;
+          return (r.json() as Promise<MapModel>).then(shownNames);
         });
     got.catch(() => mapModels.delete(replayHash)); // a failure can be tried again
     mapModels.set(replayHash, got);

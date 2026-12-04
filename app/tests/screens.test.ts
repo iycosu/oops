@@ -43,3 +43,17 @@ describe("the stylesheet", () => {
     }
   });
 });
+
+describe("board names", () => {
+  it("shows the core's aim_control board as Cursor control everywhere", async () => {
+    const { loadLevels } = await import("../src/data/plays");
+    const { BOARDS } = await import("../src/data/worth");
+    const levels = await loadLevels({ user_id: 1, username: "x" } as never);
+    expect(levels.board_list.find((b) => b.id === "aim_control")?.name).toBe("Cursor control");
+    expect(BOARDS.find((b) => b.id === "aim_control")?.name).toBe("Cursor control");
+    // nothing a player reads still says the old name
+    for (const file of ["../src/data/glossary.ts", "../src/data/agent-prompts.ts", "../src/panels/skills.ts", "../src/panels/inspector.ts", "../src/panels/training.ts"]) {
+      expect(readFileSync(new URL(file, import.meta.url), "utf8"), file).not.toMatch(/aim control/i);
+    }
+  });
+});

@@ -11,7 +11,7 @@ Experimental and early. The skill model is still changing, and nothing here is r
 ## What it does
 
 - Reads a replay together with its beatmap and judges the play note by note.
-- Gives the play a value on each skill board (aim, aim control, speed, streams, spaced streams, finger control, reading) and overall.
+- Gives the play a value on each skill board (aim, cursor control, speed, streams, spaced streams, finger control, reading) and overall.
 - Tracks a player's levels over time for training.
 
 Only osu!standard is covered.
