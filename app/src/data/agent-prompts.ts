@@ -60,6 +60,8 @@ WHAT oO!ps MEASURES
 - Boards. The model rates everything on nine boards. Their ids are: general, aim,
   aim_control, speed, streams, spaced_streams, finger_control, reading,
   slider_tech. "General" is everything together; the other eight are skills.
+  The app shows aim_control to the player as "Cursor control"; use that name
+  when you talk to them.
 - Points. Levels and values are in oO!ps points, the app's own scale. They are
   not pp and not star rating.
 - A player's level on a board is where the model puts them from their counted
