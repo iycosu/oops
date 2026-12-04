@@ -30,6 +30,7 @@ import { osuButton, osuLegend } from "../osu-link";
 import { termLink } from "../data/glossary";
 import { BOARDS, bestBoards, boardCell, oopsShow, worth, worthCell, worthPicker } from "../data/worth";
 import { currentPlayer } from "./player";
+import { fittedTable } from "./fit-columns";
 
 type View = "sessions" | "all";
 // "b:<board id>" sorts by a play's value on one board (the nine columns of the oO!ps "All" choice)
@@ -214,12 +215,22 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     length: () => el("td", { class: "n" }, [lengthText(p)]),
   };
   for (const c of columns()) {
-    if (cells[c.key]) row.append(cells[c.key]());
-    else row.append(boardCell(p, c.key.slice(2)));
+    const cell = cells[c.key] ? cells[c.key]() : boardCell(p, c.key.slice(2));
+    cell.dataset.col = c.key;
+    row.append(cell);
   }
   return row;
 }
 
+// When the window is too narrow for every column, these step aside one by one, in this order (iyc's order).
+const DROP_ORDER = [
+  { key: "miss", label: "300 / 100 / 50 / miss" },
+  { key: "ur", label: "UR" },
+  { key: "length", label: "Length" },
+  { key: "bpm", label: "BPM" },
+  { key: "combo", label: "Combo" },
+  { key: "grade", label: "Grade" },
+];
 
 function table(list: Play[], withDay: boolean): HTMLElement {
   const head = el("tr");
@@ -236,11 +247,11 @@ function table(list: Play[], withDay: boolean): HTMLElement {
       paint();
     });
     th.append(b);
+    th.dataset.col = c.key;
     head.append(th);
   }
-  return el("div", { class: "ci-tablewrap" }, [
-    el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => playRow(p, withDay)))]),
-  ]);
+  const tableEl = el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => playRow(p, withDay)))]);
+  return fittedTable(tableEl, DROP_ORDER);
 }
 
 // ---- the two views ---------------------------------------------------------
