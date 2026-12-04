@@ -456,7 +456,7 @@ function mapTitle(m: LibraryMap | undefined, mods: string, onError: (message: st
 // that map arrives. Nothing here chooses maps.
 
 interface Held {
-  /** what was pasted, kept so a removed session can be loaded again */
+  /** what was pasted */
   raw: string;
   plan: Plan;
   /** when it was loaded, in seconds: only plays after this count as tries */
@@ -620,9 +620,9 @@ function sessionView(head: HTMLElement, player: number) {
     saveHeld();
     paint();
   });
-  const remove = el("button", { type: "button", class: "set-button", textContent: "Remove session", title: "Take this session away; its text is put back in the paste box in case you want it again" });
+  const remove = el("button", { type: "button", class: "set-button", textContent: "Remove session", title: "Take this session away and empty the paste box, ready for the next one" });
   remove.addEventListener("click", () => {
-    [pasteText, pasteProblem] = [held!.raw, ""];
+    [pasteText, pasteProblem] = ["", ""]; // iyc: the paste box starts empty, ready for the next session
     held = null;
     saveHeld();
     paint();
