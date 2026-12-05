@@ -118,11 +118,12 @@ function playRow(rank: number, play: Play, value: number, weight: number, adds: 
   if (inGame) name.append(inGame);
   const row = el("div", { class: "bd-row", tabIndex: 0 }, [
     el("span", { class: "bd-rank" }, [String(rank)]),
-    el("span", { class: `bd-grade ${toneClass(play)}` }, [g || "–"]),
     el("div", { class: "bd-name" }, [name, under]),
     el("span", { class: "bd-mods" }, modList(play).map((m) => el("span", { class: "sb-tag" }, [m]))),
     el("div", { class: "bd-nums" }, [
       el("div", {}, [
+        // iyc 2026-12-05: the grade pill sits just left of the accuracy
+        el("span", { class: `bd-grade ${toneClass(play)}` }, [g || "–"]),
         el("span", { class: `bd-acc ${toneClass(play)}` }, [play.accuracy === null ? "" : `${(play.accuracy * 100).toFixed(2)}%`]),
         el("strong", { class: "bd-value", title: "The play's oO!ps value on this board" }, [num(value)]),
       ]),
