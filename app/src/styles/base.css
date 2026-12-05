@@ -2,6 +2,8 @@
 
 :root,
 [data-theme="purple"] {
+  --grade-gold: #f7c843;
+  --grade-silver: #dfe3ec;
   --bg: #17152a;
   --panel: #1f1c36;
   --line: #34305a;
@@ -26,6 +28,8 @@
 }
 
 [data-theme="night"] {
+  --grade-gold: #f7c843;
+  --grade-silver: #dfe3ec;
   --bg: #0c0c0e;
   --panel: #16161a;
   --line: #2a2a31;
@@ -50,6 +54,8 @@
 }
 
 [data-theme="day"] {
+  --grade-gold: #b88a00;
+  --grade-silver: #7d8796;
   --bg: #f4f3f8;
   --panel: #ffffff;
   --line: #dcd9e8;
@@ -614,4 +620,30 @@ button.primary:hover {
 /* "oO!ps" is always spelled that way, also inside headings written in capitals */
 .brand {
   text-transform: none;
+}
+
+/* grade colours, for the grade letter and the play's accuracy (panels/grade-tone.ts);
+   the class is doubled so it wins over a screen's own colour for that text */
+.tone-gold.tone-gold {
+  color: var(--grade-gold);
+}
+
+.tone-silver.tone-silver {
+  color: var(--grade-silver);
+}
+
+.tone-green.tone-green {
+  color: var(--band-green);
+}
+
+.tone-yellow.tone-yellow {
+  color: var(--band-yellow);
+}
+
+.tone-orange.tone-orange {
+  color: var(--band-orange);
+}
+
+.tone-red.tone-red {
+  color: var(--band-red);
 }

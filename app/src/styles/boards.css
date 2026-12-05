@@ -57,27 +57,9 @@
   border: 1px solid var(--line);
 }
 
-.bd-grade.g-ss,
-.bd-grade.g-s {
-  color: var(--hit-300);
-  border-color: var(--hit-300);
-}
-
-.bd-grade.g-a {
-  color: var(--hit-100);
-  border-color: var(--hit-100);
-}
-
-.bd-grade.g-b,
-.bd-grade.g-c {
-  color: var(--hit-50);
-  border-color: var(--hit-50);
-}
-
-.bd-grade.g-d,
-.bd-grade.g-f {
-  color: var(--band-red);
-  border-color: var(--band-red);
+/* the pill takes the grade's colour (tone-* in base.css), its edge too */
+.bd-grade[class*="tone-"] {
+  border-color: currentColor;
 }
 
 .bd-name {

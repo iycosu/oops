@@ -8,6 +8,7 @@ import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../
 import { keepPlace, recordPlace } from "../nav";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
+import { toneClass } from "./grade-tone";
 
 const TOP = 200; // how many plays the list shows, and how many maps the sum must hold before its graph starts
 const SPANS = [90, 30]; // the graph can show only the changes of the last so many days
@@ -117,12 +118,12 @@ function playRow(rank: number, play: Play, value: number, weight: number, adds: 
   if (inGame) name.append(inGame);
   const row = el("div", { class: "bd-row", tabIndex: 0 }, [
     el("span", { class: "bd-rank" }, [String(rank)]),
-    el("span", { class: `bd-grade g-${g.toLowerCase() || "none"}` }, [g || "–"]),
+    el("span", { class: `bd-grade ${toneClass(play)}` }, [g || "–"]),
     el("div", { class: "bd-name" }, [name, under]),
     el("span", { class: "bd-mods" }, modList(play).map((m) => el("span", { class: "sb-tag" }, [m]))),
     el("div", { class: "bd-nums" }, [
       el("div", {}, [
-        el("span", { class: "bd-acc" }, [play.accuracy === null ? "" : `${(play.accuracy * 100).toFixed(2)}%`]),
+        el("span", { class: `bd-acc ${toneClass(play)}` }, [play.accuracy === null ? "" : `${(play.accuracy * 100).toFixed(2)}%`]),
         el("strong", { class: "bd-value", title: "The play's oO!ps value on this board" }, [num(value)]),
       ]),
       el("div", { class: "bd-weight" }, [`weighted ${Math.round(weight * 100)}%`]),

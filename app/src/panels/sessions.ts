@@ -31,6 +31,7 @@ import { termLink } from "../data/glossary";
 import { BOARDS, bestBoards, boardCell, oopsShow, worth, worthCell, worthPicker } from "../data/worth";
 import { currentPlayer } from "./player";
 import { fittedTable } from "./fit-columns";
+import { toneClass } from "./grade-tone";
 import { hasLevelDots, levelDots, levelRange } from "./level-dots";
 
 type View = "sessions" | "all";
@@ -187,8 +188,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   if (statusTag) line.append(el("span", { class: "sb-tag" }, [`${statusTag} map`]));
   if (p.off_boards) line.append(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
   if (!p.in_lazer) line.append(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
-  const g = el("td", { class: "sb-grade" }, [grade(p)]);
-  if (failed(p)) g.classList.add("fail");
+  const g = el("td", { class: `sb-grade ${toneClass(p)}` }, [grade(p)]);
   const b = bpm(p);
   const st = storedStats(p);
   const row = el("tr", { class: p.replay_hash === chosen ? "sb-row chosen" : "sb-row", tabIndex: 0 });
@@ -207,7 +207,7 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
     map: () => name,
     mods: () => el("td", {}, [modList(p).join(" ")]),
     grade: () => g,
-    acc: () => el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
+    acc: () => el("td", { class: `n ${toneClass(p)}` }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
     combo: () => el("td", { class: "n" }, [p.max_combo === null ? "" : `${num(p.max_combo)}x`]),
     miss: () => el("td", { class: "n" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
     pp: () => worthCell(p),
