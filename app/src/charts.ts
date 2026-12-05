@@ -576,17 +576,19 @@ export interface DotSpot {
 
 /**
  * Dots on one shared scale across and up, with the line where the two are
- * equal drawn dashed (named `equalName`). Gives back where each dot was drawn.
+ * equal drawn dashed. `range` fixes the scale (lowest, highest) so several
+ * graphs can be compared; without it the scale fits the dots. Gives back where
+ * each dot was drawn.
  */
-export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[], names: { across: string; up: string; equal: string }, fmt: (v: number) => string = short): DotSpot[] {
+export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[], names: { across: string; up: string; equal: string }, fmt: (v: number) => string = short, range?: [number, number]): DotSpot[] {
   if (!dots.length) {
     nothing(canvas, height, "Nothing to show");
     return [];
   }
   const { g, W, H, box } = frame(canvas, height);
-  // one scale for both directions, so the equal line runs corner to corner
+  // one scale for both directions, so the equal line runs corner to corner; fixed when `range` is given
   const all = dots.flatMap((d) => [d.x, d.y]);
-  let [lo, hi] = [Math.min(...all), Math.max(...all)];
+  let [lo, hi] = range ?? [Math.min(...all), Math.max(...all)];
   if (hi === lo) [lo, hi] = [lo - 10, hi + 10];
   const pad = (hi - lo) * 0.08;
   [lo, hi] = [lo - pad, hi + pad];

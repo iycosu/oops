@@ -5,8 +5,8 @@
 
 import { osuButton, osuLegend } from "../osu-link";
 import { BODY_AREAS, Checkin, areasAtThreshold, bodyBand, latestCheckin, loadCheckins, today } from "../data/checkins";
-import { Play, Session, boardValue, grade, hits, mapLevel, mapLevelUnsure, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
-import { DotSpot, drawDots } from "../charts";
+import { Play, Session, boardValue, grade, hits, mapName, modList, sessionInProgress, sessions, storedStats, summarise } from "../data/plays";
+import { hasLevelDots, levelDots } from "./level-dots";
 import { bestBoards, boardCell, oopsShow, worth, worthCell, worthColumns, worthPicker } from "../data/worth";
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
@@ -113,77 +113,13 @@ function drawLine(id: string, values: (number | null)[], format: (v: number) => 
   g.textAlign = "left";
 }
 
-// ---- General value against the map's level --------------------------------------------
-//
-// iyc 2026-12-05: one dot per play of the session, its General value against its map's
-// General level; the closer the play came to the most that map gives, the larger the dot.
-// The core gives a clean play (nothing lost) the map's level, so that most is the dashed
-// line where value and level are equal. Both numbers are the core's; the size only ranks
-// the session's plays by how far each sat below its map's level.
-
-/** The session's plays that have both numbers. */
-function plotted(plays: Play[]): { play: Play; value: number; level: number }[] {
-  return plays.flatMap((play) => {
-    const value = boardValue(play, "general");
-    const level = mapLevel(play, "general");
-    return value === null || level === null ? [] : [{ play, value, level }];
-  });
-}
-
-let dotSpots: { spots: DotSpot[]; plays: Play[] } = { spots: [], plays: [] };
-
-function drawLevelDots() {
-  const canvas = root.querySelector<HTMLCanvasElement>("#cs-dots");
-  if (!canvas || !shown) return;
-  const list = plotted(shown.plays);
-  const below = list.map((p) => Math.max(0, p.level - p.value)); // a value over its level counts as at the line
-  const [least, most] = [Math.min(...below), Math.max(...below)];
-  const spots = drawDots(
-    canvas,
-    260,
-    list.map((p, i) => ({
-      x: p.level,
-      y: p.value,
-      size: most === least ? 1 : 1 - (below[i] - least) / (most - least),
-      hollow: mapLevelUnsure(p.play, "general"),
-      title: mapName(p.play),
-      rows: [
-        `${clock(p.play.date)}${modList(p.play).length ? " · " + modList(p.play).join(" ") : ""}`,
-        `General value ${Math.round(p.value)}`,
-        `Map level ${Math.round(p.level)}${mapLevelUnsure(p.play, "general") ? " (less sure)" : ""}`,
-        `${p.play.accuracy === null ? "" : (p.play.accuracy * 100).toFixed(2) + "% · "}${hits(p.play).miss} misses`,
-      ],
-    })),
-    { across: "map's General level", up: "General value", equal: "dashed: a clean play (value = map level)" },
-    (v) => String(Math.round(v)),
-  );
-  dotSpots = { spots, plays: list.map((p) => p.play) };
-  if (!canvas.dataset.clicks) {
-    canvas.dataset.clicks = "1";
-    canvas.addEventListener("click", (e) => {
-      const r = canvas.getBoundingClientRect();
-      const k = r.width ? canvas.clientWidth / r.width : 1; // the text-size setting scales the page
-      const [x, y] = [(e.clientX - r.left) * k, (e.clientY - r.top) * k];
-      const hit = dotSpots.spots.find((s) => Math.hypot(s.x - x, s.y - y) <= s.r + 3);
-      if (hit) root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: dotSpots.plays[hit.index] }));
-    });
-  }
-}
-
 function levelDotsBox(session: Session): HTMLElement[] {
-  const list = plotted(session.plays);
-  if (!list.length) return [];
-  return [
-    el("section", { class: "ci-sub" }, [
-      el("h2", {}, ["General value against the map's level"]),
-      el("canvas", { id: "cs-dots", class: "cs-dots" }),
-    ]),
-  ];
+  if (!hasLevelDots(session.plays)) return [];
+  return [el("section", { class: "ci-sub" }, [el("h2", {}, ["General value against the map's level"]), levelDots(session.plays)])];
 }
 
 function drawCharts() {
   if (!shown || root.hidden) return;
-  drawLevelDots();
   const order = shown.plays; // oldest first
   drawLine("#cs-ur", order.map((p) => storedStats(p)?.unstable_rate ?? null), (v) => v.toFixed(0), css("--hit-300"));
   drawLine("#cs-acc", order.map((p) => (typeof p.accuracy === "number" ? p.accuracy * 100 : null)), (v) => `${v.toFixed(1)}%`, css("--hit-100"));
