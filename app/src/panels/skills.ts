@@ -8,6 +8,7 @@ import { termLink } from "../data/glossary";
 import { LEFT_OUT_REASONS, checkCore, loadLevels, loadSkillStats, sessions, type BoardLevel, type Levels, type SkillStats } from "../data/plays";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
+import { timingPage } from "./timing";
 
 const RANGES: { id: string; label: string; days: number | null }[] = [
   { id: "2w", label: "2 weeks", days: 14 },
@@ -492,18 +493,19 @@ function paint() {
   if (!levels) return root.replaceChildren(el("h1", {}, ["Skills"]), el("p", { class: "empty" }, ["Working out your levels…"]));
   const l = levels;
   const skills = l.board_list.filter((b) => b.id !== "general");
-  if (page !== "general" && !skills.some((b) => b.id === page)) page = "general";
+  if (page !== "general" && page !== "timing" && !skills.some((b) => b.id === page)) page = "general";
 
   // the sidebar: General, then each skill with its level
   const side = el("nav", { class: "sk-side" });
   side.setAttribute("aria-label", "Skills");
-  const entry = (id: string, name: string, b: BoardLevel | undefined) => {
-    const button = el("button", { type: "button", class: "sk-nav" }, [el("span", {}, [name]), el("strong", {}, [b?.level != null ? String(Math.round(b.level)) : "—"])]);
+  const entry = (id: string, name: string, b: BoardLevel | undefined, noLevel = false) => {
+    const button = el("button", { type: "button", class: "sk-nav" }, [el("span", {}, [name]), el("strong", {}, [noLevel ? "" : b?.level != null ? String(Math.round(b.level)) : "—"])]);
     button.setAttribute("aria-current", String(page === id));
     button.addEventListener("click", () => open(id));
     return button;
   };
-  side.append(entry("general", "General", l.boards.general), ...skills.map((b) => entry(b.id, b.name, l.boards[b.id])));
+  // Timing has no level (iyc 2026-12-05)
+  side.append(entry("general", "General", l.boards.general), ...skills.map((b) => entry(b.id, b.name, l.boards[b.id])), entry("timing", "Timing", undefined, true));
 
   // the time range
   const pick = el("div", { class: "ci-seg" }, RANGES.map((r) => {
@@ -529,7 +531,15 @@ function paint() {
     stretches: (stats?.groups ?? []).filter((g) => g.id.startsWith(STRETCH) && g.plays > 0).map((g) => ({ t: Number(g.id.slice(STRETCH.length)), boards: g.boards })).sort((a, b) => a.t - b.t),
   };
 
-  const name = page === "general" ? "General" : (skills.find((b) => b.id === page)?.name ?? page);
+  const name = page === "general" ? "General" : page === "timing" ? "Timing" : (skills.find((b) => b.id === page)?.name ?? page);
+  if (page === "timing") {
+    const main = el("div", { class: "sk-main" }, [
+      el("div", { class: "sb-head" }, [el("h1", {}, [name]), pick]),
+      el("p", { class: "hint" }, ["How steady your timing is: every play's UR over the time range, failed plays left out. Pick skills to keep only plays on maps with those skills among their top 3. Click a dot to open the play."]),
+      ...timingPage(skills, from, to, paint),
+    ]);
+    return root.replaceChildren(el("div", { class: "sk-layout" }, [side, main]));
+  }
   const graphs: { g: Graph; open?: () => void }[] =
     page === "general"
       ? [{ g: levelGraph("general", "General") }, ...skills.map((b) => ({ g: { ...levelGraph(b.id, b.name), id: `level-${b.id}` }, open: () => open(b.id) }))]
@@ -586,7 +596,7 @@ function open(id: string) {
   page = id;
   recordPlace();
   paint();
-  if (page !== "general") refreshStats();
+  if (page !== "general" && page !== "timing") refreshStats();
   root.scrollTop = 0;
 }
 

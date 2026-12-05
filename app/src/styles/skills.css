@@ -182,3 +182,49 @@
 .sk-tiles.sk-general > .sk-tile:first-child {
   grid-column: 1 / -1;
 }
+
+/* the Timing page: skill filters and the dot graph of every play's UR */
+.tm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tm-chip {
+  padding: 4px 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tm-chip:hover {
+  color: var(--text);
+}
+
+.tm-chip[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.tm-clear {
+  margin-top: 8px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tm-canvas {
+  display: block;
+  width: 100%;
+  cursor: pointer;
+}
