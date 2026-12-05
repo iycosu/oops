@@ -31,6 +31,7 @@ import { termLink } from "../data/glossary";
 import { BOARDS, bestBoards, boardCell, oopsShow, worth, worthCell, worthPicker } from "../data/worth";
 import { currentPlayer } from "./player";
 import { fittedTable } from "./fit-columns";
+import { hasLevelDots, levelDots, levelRange } from "./level-dots";
 
 type View = "sessions" | "all";
 // "b:<board id>" sorts by a play's value on one board (the nine columns of the oO!ps "All" choice)
@@ -288,6 +289,8 @@ function sessionsView(): HTMLElement {
   const s = grouped[picked];
   const detail = el("div", { class: "sb-detail" }, [
     el("p", { class: "sb-meta" }, [`${day(s.start)}, ${clock(s.start)} to ${clock(s.end)} · ${sessionSummary(s)}`]),
+    // one scale for every session (iyc: "make sure the scale doesn't change when you change session")
+    ...(hasLevelDots(s.plays) ? [levelDots(s.plays, levelRange(plays))] : []),
     table(sorted(s.plays), false),
   ]);
   return el("div", { class: "sb-wrap" }, [list, detail]);

@@ -226,3 +226,8 @@
   width: 100%;
   cursor: pointer;
 }
+
+/* the session browser: the graph sits between the session's line and its plays */
+.sb-detail .cs-dots {
+  margin: 4px 0 16px;
+}
