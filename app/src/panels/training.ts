@@ -690,7 +690,11 @@ function libraryBox(): HTMLElement {
 function paint() {
   if (!root || root.hidden) return;
   const player = currentPlayer();
-  const head = el("div", { class: "sb-head" }, [el("h1", {}, ["Training"]), osuLegend()]);
+  const head = el("div", {}, [
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Training"]), osuLegend()]),
+    // iyc 2026-12-05: "can you add a big WIP under contrstuction on the training tab"
+    el("div", { class: "tr-wip", role: "note" }, [el("strong", {}, ["WIP"]), el("span", {}, ["Under construction"])]),
+  ]);
   if (!player) return root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
   if (view === "session") return sessionView(head, player.user_id); // works without levels or a rated library
   if (problem) return root.replaceChildren(head, viewSeg(), el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
