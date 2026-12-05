@@ -296,3 +296,27 @@
   border-radius: 8px;
   resize: vertical;
 }
+
+/* the work-in-progress banner at the top of the Training tab */
+.tr-wip {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin: 4px 0 14px;
+  padding: 14px 20px;
+  border: 2px dashed var(--accent);
+  border-radius: 8px;
+  background: repeating-linear-gradient(-45deg, transparent 0 14px, color-mix(in srgb, var(--accent) 10%, transparent) 14px 28px);
+}
+
+.tr-wip strong {
+  font-size: 2rem;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.tr-wip span {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--text);
+}
