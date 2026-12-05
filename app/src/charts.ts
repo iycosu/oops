@@ -648,3 +648,51 @@ export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[],
   });
   return spots;
 }
+
+// ---- one dot per play over time ---------------------------------------------------
+
+/** One play as a dot: when, the number, and what the pointer shows on it. */
+export interface PlayDot {
+  t: number;
+  v: number;
+  title: string;
+  rows: string[];
+}
+
+/**
+ * Every play as a small dot over time, from `from` to `to` (seconds), with the
+ * number up the side. The pointer shows the nearest play across; gives back
+ * where each dot was drawn so a click can find its play.
+ */
+export function drawPlayDots(canvas: HTMLCanvasElement, height: number, dots: PlayDot[], from: number, to: number, fmt: (v: number) => string = short): DotSpot[] {
+  if (!dots.length) {
+    nothing(canvas, height, "No plays to show");
+    return [];
+  }
+  const { g, W, H, box } = frame(canvas, height);
+  let [lo, hi] = [Math.min(...dots.map((d) => d.v)), Math.max(...dots.map((d) => d.v))];
+  if (hi === lo) [lo, hi] = [lo - 1, hi + 1];
+  const pad = (hi - lo) * 0.06;
+  [lo, hi] = [lo - pad, hi + pad];
+  const X = (t: number) => box.left + ((t - from) / (to - from || 1)) * (W - box.left - box.right);
+  const Y = (v: number) => H - box.bottom - ((v - lo) / (hi - lo)) * (H - box.top - box.bottom);
+  g.fillStyle = css("--accent");
+  g.globalAlpha = dots.length > 800 ? 0.45 : 0.7;
+  const spots: DotSpot[] = dots.map((d, index) => {
+    const [x, y] = [X(d.t), Y(d.v)];
+    g.beginPath();
+    g.arc(x, y, 2.6, 0, 7);
+    g.fill();
+    return { x, y, r: 2.6, index };
+  });
+  g.globalAlpha = 1;
+  axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), dayText(from), dayText(to));
+  setProbe(canvas, (px) => {
+    let best: DotSpot | null = null;
+    for (const s of spots) if (Math.abs(s.x - px) <= 6 && (!best || Math.abs(s.x - px) < Math.abs(best.x - px))) best = s;
+    if (!best) return null;
+    const d = dots[best.index];
+    return { x: best.x, top: box.top, bottom: H - box.bottom, title: d.title, rows: d.rows.map((text) => ({ text })) };
+  });
+  return spots;
+}
