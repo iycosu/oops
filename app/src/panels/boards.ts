@@ -2,7 +2,7 @@
 // how it moved over time under it, then the best plays on that board.
 import { css, fit } from "../draw";
 import { setProbe } from "../charts";
-import { termLink } from "../data/glossary";
+import { skillTerm, termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
 import { Levels, Play, grade, hits, loadLevels, modList, storedStats } from "../data/plays";
 import { keepPlace, recordPlace } from "../nav";
@@ -172,10 +172,11 @@ function paint() {
   if (sum) {
     nodes.push(
       el("section", { class: "ci-sub" }, [
-        // the number and its unit: "14,590 oO!ps" on General, "12,030 oO!ps:speed" on a skill; the unit opens its Glossary entry
+        // the number and its unit: "14,590 oO!ps" on General, "12,030 oO!ps:speed" on a skill; the unit opens
+        // that skill's Glossary entry (iyc 2026-12-05; the "oops-sum" entry stays in the Glossary, unlinked)
         el("div", { class: "bd-total" }, [
           el("strong", { class: "bd-big" }, [sum.total === null ? "—" : num(sum.total)]),
-          termLink("oops-sum", board === "general" ? "oO!ps" : `oO!ps:${name.toLowerCase()}`),
+          termLink(skillTerm(board), board === "general" ? "oO!ps" : `oO!ps:${name.toLowerCase()}`),
         ]),
         canvas,
         el("p", { class: "hint" }, ["The sum after each counted play, worked back over your whole history. Plays are spaced evenly, not by date."]),

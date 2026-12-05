@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TERMS, searchTerms } from "../src/data/glossary";
+import { SKILLS_APPROVED, TERMS, searchTerms, skillTerm } from "../src/data/glossary";
 import { NO_PP_REASONS, ppText, type Play } from "../src/data/plays";
 
 describe("the glossary", () => {
@@ -41,5 +41,29 @@ describe("pp as shown", () => {
   });
   it("has words for every reason the app stores", () => {
     for (const why of ["failed", "mod", "map", "map_gone", "score"]) expect(NO_PP_REASONS[why]).toBeTruthy();
+  });
+});
+
+describe("the skill entries", () => {
+  const file = async (path: string) => (await import("node:fs")).readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const AGAIN =
+    "The skill entries in app/src/data/glossary.ts say what each skill measures, and iyc approved them for the core and release in SKILLS_APPROVED. Redraft them from the new release, show iyc the drafts, and only after iyc approves, update the entries and SKILLS_APPROVED.";
+
+  it("were approved by iyc for the core's current version", async () => {
+    const now = /CORE_VERSION = '([^']+)'/.exec(await file("core/oops.py"))?.[1];
+    expect(SKILLS_APPROVED.core_version, `The core is now ${now}. ${AGAIN}`).toBe(now);
+  });
+
+  it("were approved by iyc for the model release the core uses", async () => {
+    const { readdirSync } = await import("node:fs");
+    const releases = readdirSync(new URL("../../core/release/", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    expect(releases, `The release is now ${releases.join(", ")}. ${AGAIN}`).toEqual([SKILLS_APPROVED.release]);
+  });
+
+  it("cover every board, and each opens from Top plays", async () => {
+    const boards = /Boards \(ids\): (.+)\./.exec(await file("core/FIELDS.md"))?.[1].replace(/`/g, "").split(", ") ?? [];
+    expect(boards.length).toBeGreaterThanOrEqual(9);
+    const ids = TERMS.map((t) => t.id);
+    for (const board of boards) expect(ids, `The board "${board}" has no skill entry. ${AGAIN}`).toContain(skillTerm(board));
   });
 });

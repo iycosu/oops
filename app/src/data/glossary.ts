@@ -11,6 +11,84 @@ export interface Term {
   text: string[];
 }
 
+/**
+ * What the skill entries below (ids "skill-...") were written against and approved by iyc for.
+ * Each skill's meaning comes from the model release, and shifts a little with every core update.
+ * app/tests/glossary.test.ts fails when the core's version or its release moves past these:
+ * then redraft the skill entries from the new release, show iyc the drafts, and change these
+ * two only after iyc approves them (iyc 2026-12-05: "everytime there is a core update i have
+ * to re approve these entries").
+ */
+export const SKILLS_APPROVED = {
+  /** the core's own version (CORE_VERSION in core/oops.py) */
+  core_version: "1.0.15",
+  /** the model release folder (core/release/<name>) */
+  release: "fit-v14",
+  /** who approved, and when */
+  by: "iyc 2026-12-05",
+};
+
+/** The Glossary entry for a board's skill, by the board's id ("aim_control" -> "skill-aim-control"). */
+export const skillTerm = (board: string) => `skill-${board.replace(/_/g, "-")}`;
+
+/** One entry per skill: what it measures. Approved for the core in SKILLS_APPROVED. */
+const SKILL_TERMS: Term[] = [
+  {
+    id: "skill-general",
+    name: "General (skill)",
+    also: ["oO!ps", "overall"],
+    text: ["The play as a whole: everything every note asks of you, whatever kind it is. It is the one number for how well you handled the map overall, and the level the other skills are compared against."],
+  },
+  {
+    id: "skill-aim",
+    name: "Aim (skill)",
+    also: ["oO!ps:aim", "jumps"],
+    text: ["Getting the cursor to the next note in time on jumps. It grows with how fast the cursor has to travel between notes, and more when a move suddenly speeds up after the one before or comes in a long run of hard jumps. Close, stream-like moves count toward Spaced streams instead."],
+  },
+  {
+    id: "skill-aim-control",
+    name: "Cursor control (skill)",
+    also: ["oO!ps:cursor control"],
+    text: ["Precise cursor moves when the speed of moving changes: slowing into a tight note after a fast move, or going from a still cursor into a quick one. It is about small moves and fades out beyond about two circle widths."],
+  },
+  {
+    id: "skill-speed",
+    name: "Speed (skill)",
+    also: ["oO!ps:speed", "tapping"],
+    text: ["How fast you tap. It grows with taps per second, whatever the pattern, so a stream and a fast run of jumps at the same pace count the same here."],
+  },
+  {
+    id: "skill-streams",
+    name: "Streams (skill)",
+    also: ["oO!ps:streams", "bursts"],
+    text: ["Keeping a run of quick notes going. It grows with how fast you tap and how long the run is, up to about eight notes, and getting out cleanly at the end counts too. Uneven rhythm inside a run belongs to Finger control."],
+  },
+  {
+    id: "skill-spaced-streams",
+    name: "Spaced streams (skill)",
+    also: ["oO!ps:spaced streams"],
+    text: ["Streams with the notes far apart, so the cursor has to travel while you keep tapping at pace. It grows with the spacing and the tapping speed, and with how soon the next note comes after the stream ends."],
+  },
+  {
+    id: "skill-finger-control",
+    name: "Finger control (skill)",
+    also: ["oO!ps:finger control", "rhythm", "triplets"],
+    text: ["Tapping rhythms that are not plain and steady: triplets (1/3, 1/6), rhythms that mix those with straight ones, and notes where the rhythm switches onto an off-beat."],
+  },
+  {
+    id: "skill-reading",
+    name: "Reading (skill)",
+    also: ["oO!ps:reading", "approach rate", "AR"],
+    text: ["Seeing what comes next in time. It grows with how crowded the screen is when a note appears, how far a note breaks from where the pattern seemed to be going, another note sitting where you would expect the real next one, and how early notes appear (approach rate). Hidden and Flashlight add their own parts."],
+  },
+  {
+    id: "skill-slider-tech",
+    name: "Slider tech (skill)",
+    also: ["oO!ps:slider tech", "sliders"],
+    text: ["Following sliders: the cursor movement a slider's path asks for beyond what the follow circle lets you skip. Fast, long or twisty sliders score higher."],
+  },
+];
+
 export const TERMS: Term[] = [
   {
     id: "pp",
@@ -58,6 +136,7 @@ export const TERMS: Term[] = [
       "Plays that don't count are still valued and kept: failed plays, plays that stop before the end, maps that aren't ranked, plays made while signed out, and plays with mods the model does not read.",
     ],
   },
+  ...SKILL_TERMS,
   {
     id: "ur",
     name: "UR",
