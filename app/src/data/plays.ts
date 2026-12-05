@@ -599,6 +599,21 @@ export async function lazerStamp(): Promise<string | null> {
   return "demo";
 }
 
+const DEMO_SKILLS = ["aim", "aim_control", "speed", "streams", "spaced_streams", "finger_control", "reading", "slider_tech"];
+
+/**
+ * Made-up map levels on every board for the browser: General as given, and each skill somewhere under or a
+ * little over it, a different three on top from one map to the next (the same map always gets the same ones).
+ */
+function demoMapLevels(map: number, general: number): Record<string, number> {
+  const out: Record<string, number> = { general };
+  DEMO_SKILLS.forEach((id, k) => {
+    const place = (k * 3 + map * 5) % DEMO_SKILLS.length; // 0 is this map's strongest skill
+    out[id] = Math.round((general * (1.04 - place * 0.07)) * 10) / 10;
+  });
+  return out;
+}
+
 /** Every play of the chosen player, newest first. */
 export async function listPlays(player: Player): Promise<Play[]> {
   if (isTauri()) return invoke("plays_list", { userId: player.user_id });
@@ -872,7 +887,7 @@ function demoPlays(): Play[] {
       bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1, map_status: i % 11 === 3 ? 4 : 1,
       scored: fail || i % 7 === 6 ? null : JSON.stringify({ map_key: [`map${m[1]}`, dt ? "DT" : "NM", ""], boards: { general: { value: Math.round(420 + m[3] * 0.6 - miss * 11 + (dt ? 90 : 0)), value_before_rule: 0, marks_lost: miss, claimed: 600, misses: miss, counts: i % 9 !== 2 } } }),
       // the map's level: what a play with nothing lost is worth, so every value above sits at or under it
-      map_level: fail || i % 7 === 6 ? null : JSON.stringify({ general: 420 + m[3] * 0.6 + (dt ? 90 : 0) }),
+      map_level: fail || i % 7 === 6 ? null : JSON.stringify(demoMapLevels(maps.indexOf(m), 420 + m[3] * 0.6 + (dt ? 90 : 0))),
       map_level_low_confidence: fail || i % 7 === 6 ? null : JSON.stringify({ general: i % 10 === 8 }),
       pp: fail || i === 4 ? null : Math.round((120 + m[3] * 0.9 - miss * 9 - ok * 0.6 + (dt ? 80 : 0)) * 100) / 100,
       pp_why: fail ? "failed" : i === 4 ? "mod" : null,

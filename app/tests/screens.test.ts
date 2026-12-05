@@ -72,5 +72,14 @@ describe("the map's level with each play", () => {
       expect(mapLevel(p, "no_such_board")).toBeNull();
     }
     expect(plays.some((p) => mapLevelUnsure(p, "general"))).toBe(true);
+    // every skill has a level too, and which skills lead differs from map to map (so filters by a map's top skills can be looked at)
+    const { BOARDS } = await import("../src/data/worth");
+    const skills = BOARDS.map((b) => b.id).filter((id) => id !== "general");
+    const leaders = new Set<string>();
+    for (const p of with_level) {
+      for (const id of skills) expect(mapLevel(p, id), id).not.toBeNull();
+      leaders.add([...skills].sort((a, b) => (mapLevel(p, b) as number) - (mapLevel(p, a) as number))[0]);
+    }
+    expect(leaders.size).toBeGreaterThan(3);
   });
 });
