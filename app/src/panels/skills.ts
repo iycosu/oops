@@ -169,7 +169,7 @@ function levelGraph(board: string, name: string): Graph {
 function gapGraph(board: string, name: string): Graph {
   return {
     id: "gap", title: `${name} against General`,
-    note: "This skill's level minus your General level at the same moment. Above zero: the skill is ahead of your overall level. Below: behind it.",
+    note: "", // iyc: no text under these; it was the same on every skill's page
     draw: (canvas, height, ctx) => {
       const general = ctx.levels.boards.general?.series ?? [];
       let g = 0;
