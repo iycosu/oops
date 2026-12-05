@@ -26,3 +26,27 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent);
 }
+
+/* a section of the Glossary (Skills, Your plays...), opened and closed by its heading */
+.gl-section {
+  margin: 14px 0;
+}
+
+.gl-group {
+  padding: 8px 2px;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+
+.gl-group:hover {
+  color: var(--accent);
+}
+
+.gl-count {
+  font-weight: 400;
+  font-size: 0.9rem;
+  color: var(--muted);
+}

@@ -9,12 +9,105 @@ export interface Term {
   also?: string[];
   /** one paragraph each */
   text: string[];
+  /** the section it is listed under; one of GROUPS */
+  group: (typeof GROUPS)[number];
 }
+
+/** The Glossary's sections, in the order shown. Each opens and closes on its own. */
+export const GROUPS = ["oO!ps numbers", "Skills", "Your plays", "Maps and mods", "Sessions and check-ins"] as const;
+
+/**
+ * What the skill entries below (ids "skill-...") were written against and approved by iyc for.
+ * Each skill's meaning comes from the model release, and shifts a little with every core update.
+ * app/tests/glossary.test.ts fails when the core's version or its release moves past these:
+ * then redraft the skill entries from the new release, show iyc the drafts, and change these
+ * two only after iyc approves them (iyc 2026-12-05: "everytime there is a core update i have
+ * to re approve these entries").
+ */
+export const SKILLS_APPROVED = {
+  /** the core's own version (CORE_VERSION in core/oops.py) */
+  core_version: "1.0.15",
+  /** the model release folder (core/release/<name>) */
+  release: "fit-v14",
+  /** who approved, and when */
+  by: "iyc 2026-12-05",
+};
+
+/** The Glossary entry for a board's skill, by the board's id ("aim_control" -> "skill-aim-control"). */
+export const skillTerm = (board: string) => `skill-${board.replace(/_/g, "-")}`;
+
+/** One entry per skill: what it measures. Approved for the core in SKILLS_APPROVED. */
+const SKILL_TERMS: Term[] = [
+  {
+    id: "skill-general",
+    name: "General",
+    group: "Skills",
+    also: ["oO!ps", "overall"],
+    text: ["The play as a whole: everything every note asks of you, whatever kind it is. It is the one number for how well you handled the map overall, and the level the other skills are compared against."],
+  },
+  {
+    id: "skill-aim",
+    name: "Aim",
+    group: "Skills",
+    also: ["oO!ps:aim", "jumps"],
+    text: ["Getting the cursor to the next note in time on jumps. It grows with how fast the cursor has to travel between notes, and more when a move suddenly speeds up after the one before or comes in a long run of hard jumps. Close, stream-like moves count toward Spaced streams instead."],
+  },
+  {
+    id: "skill-aim-control",
+    name: "Cursor control",
+    group: "Skills",
+    also: ["oO!ps:cursor control"],
+    text: ["Precise cursor moves when the speed of moving changes: slowing into a tight note after a fast move, or going from a still cursor into a quick one. It is about small moves and fades out beyond about two circle widths."],
+  },
+  {
+    id: "skill-speed",
+    name: "Speed",
+    group: "Skills",
+    also: ["oO!ps:speed", "tapping"],
+    text: ["How fast you tap. It grows with taps per second, whatever the pattern, so a stream and a fast run of jumps at the same pace count the same here."],
+  },
+  {
+    id: "skill-streams",
+    name: "Streams",
+    group: "Skills",
+    also: ["oO!ps:streams", "bursts"],
+    text: ["Keeping a run of quick notes going. It grows with how fast you tap and how long the run is, up to about eight notes, and getting out cleanly at the end counts too. Uneven rhythm inside a run belongs to Finger control."],
+  },
+  {
+    id: "skill-spaced-streams",
+    name: "Spaced streams",
+    group: "Skills",
+    also: ["oO!ps:spaced streams"],
+    text: ["Streams with the notes far apart, so the cursor has to travel while you keep tapping at pace. It grows with the spacing and the tapping speed, and with how soon the next note comes after the stream ends."],
+  },
+  {
+    id: "skill-finger-control",
+    name: "Finger control",
+    group: "Skills",
+    also: ["oO!ps:finger control", "rhythm", "triplets"],
+    text: ["Tapping rhythms that are not plain and steady: triplets (1/3, 1/6), rhythms that mix those with straight ones, and notes where the rhythm switches onto an off-beat."],
+  },
+  {
+    id: "skill-reading",
+    name: "Reading",
+    group: "Skills",
+    also: ["oO!ps:reading", "approach rate", "AR"],
+    text: ["Seeing what comes next in time. It grows with how crowded the screen is when a note appears, how far a note breaks from where the pattern seemed to be going, another note sitting where you would expect the real next one, and how early notes appear (approach rate). Hidden and Flashlight add their own parts."],
+  },
+  {
+    id: "skill-slider-tech",
+    name: "Slider tech",
+    group: "Skills",
+    also: ["oO!ps:slider tech", "sliders"],
+    text: ["Following sliders: the cursor movement a slider's path asks for beyond what the follow circle lets you skip. Fast, long or twisty sliders score higher."],
+  },
+];
 
 export const TERMS: Term[] = [
   {
     id: "pp",
     name: "pp",
+    group: "Your plays",
     also: ["performance points"],
     text: [
       "Performance points: osu!'s own number for how good a play was. A harder map, higher accuracy, fewer misses and a longer combo all raise it.",
@@ -26,6 +119,7 @@ export const TERMS: Term[] = [
   {
     id: "oops-sum",
     name: "oO!ps (the number on Top plays)",
+    group: "oO!ps numbers",
     also: ["decaying sum", "top plays", "oO!ps:aim", "leaderboard", "total"],
     text: [
       "The big number on Top plays, written like \"14,590 oO!ps\" for General and \"12,030 oO!ps:speed\" for a skill. It is a decaying sum, built the way osu! builds a pp total.",
@@ -37,6 +131,7 @@ export const TERMS: Term[] = [
   {
     id: "bpm-limit",
     name: "BPM limit (Speed page)",
+    group: "oO!ps numbers",
     also: ["limit", "wall", "bpm wall", "timing limit", "miss limit", "single tapping", "key 1", "key 2"],
     text: [
       "The speed where your tapping falls off a cliff, measured against yourself. It is not a hard wall and not a comfort speed: it is where you are clearly worse than you are at slower speeds.",
@@ -50,6 +145,7 @@ export const TERMS: Term[] = [
   {
     id: "oops-level",
     name: "oO!ps level and points",
+    group: "oO!ps numbers",
     also: ["level", "skills", "points", "board", "value"],
     text: [
       "The app's own measure of how good you are at each of nine skills (General, Aim, Cursor control, Speed, Streams, Spaced streams, Finger control, Reading, Slider tech), built from what happened on every single note of your plays. It is given in points; about 144 points is one step of the model's scale.",
@@ -61,6 +157,7 @@ export const TERMS: Term[] = [
   {
     id: "ur",
     name: "UR",
+    group: "Your plays",
     also: ["unstable rate", "timing"],
     text: [
       "Unstable rate: how consistent your timing was in a play. It is the spread (standard deviation) of how early or late your hits were, in milliseconds, times 10. Lower is steadier. It says nothing about whether you were early or late on average, only how much the hits varied.",
@@ -70,6 +167,7 @@ export const TERMS: Term[] = [
   {
     id: "judging",
     name: "Judging",
+    group: "oO!ps numbers",
     also: ["judged"],
     text: [
       "Reading a replay note by note to see what happened on each one: how early or late the press was, where the cursor was, whether a slider was held to its end. UR, slider breaks and the Play inspector all come from it. It happens on this PC and nothing is sent anywhere.",
@@ -78,6 +176,7 @@ export const TERMS: Term[] = [
   {
     id: "accuracy",
     name: "Accuracy",
+    group: "Your plays",
     also: ["acc"],
     text: [
       "How close to perfect the hits were, as osu!lazer counted it: a 300 counts in full, a 100 as a third, a 50 as a sixth and a miss as nothing. In lazer, slider ends and slider ticks count towards it too.",
@@ -86,6 +185,7 @@ export const TERMS: Term[] = [
   {
     id: "hits",
     name: "300 / 100 / 50 / miss",
+    group: "Your plays",
     also: ["great", "ok", "meh", "hit windows", "hit window"],
     text: [
       "How many notes you hit with each result. A press close enough in time to the note is a 300 (blue), a bit further off a 100 (green), further still a 50 (orange), and outside that a miss (red).",
@@ -95,6 +195,7 @@ export const TERMS: Term[] = [
   {
     id: "grade",
     name: "Grade",
+    group: "Your plays",
     also: ["rank", "SS", "S", "A", "B", "C", "D", "F"],
     text: [
       "The letter osu!lazer gave the play. SS is 100% accuracy; S is 95% or more with no misses; A is 90% or more; B 80%; C 70%; D below that. F is a failed play.",
@@ -103,12 +204,14 @@ export const TERMS: Term[] = [
   {
     id: "combo",
     name: "Combo",
+    group: "Your plays",
     also: ["max combo"],
     text: ["The longest run of hits in a row without a miss or a slider break in the play."],
   },
   {
     id: "slider-break",
     name: "Slider break",
+    group: "Your plays",
     also: ["sliderbreak"],
     text: [
       "Losing your combo on a slider without it counting as a miss: missing the slider's start, or letting go or drifting off so a tick or repeat is missed. The accuracy barely moves but the combo starts again.",
@@ -117,6 +220,7 @@ export const TERMS: Term[] = [
   {
     id: "slider-end",
     name: "Slider end dropped, slider tick missed",
+    group: "Your plays",
     also: ["slider tail", "tails", "ticks"],
     text: [
       "A slider end is dropped when you weren't holding the slider at its last moment; it costs a little accuracy but not the combo. A slider tick is one of the small dots along a slider; missing one breaks the combo.",
@@ -125,6 +229,7 @@ export const TERMS: Term[] = [
   {
     id: "wrong-note",
     name: "Wrong-note miss",
+    group: "Your plays",
     also: ["notelock", "misread"],
     text: [
       "A miss where you did press, but the press landed on another note that was on screen: usually reading the notes in the wrong order, or pressing a later note early.",
@@ -133,11 +238,13 @@ export const TERMS: Term[] = [
   {
     id: "extra-press",
     name: "Extra press",
+    group: "Your plays",
     text: ["A key press that hit nothing: no note was there to take it."],
   },
   {
     id: "mods",
     name: "Mods",
+    group: "Maps and mods",
     also: ["HD", "HR", "DT", "NC", "HT", "DC", "EZ", "NF", "DA", "CL", "FL"],
     text: [
       "Changes to how a map plays, chosen before starting. The common ones: HD Hidden (notes fade out), HR Hard Rock (smaller circles, stricter timing, map flipped), DT Double Time and NC Nightcore (faster), HT Half Time and DC Daycore (slower), EZ Easy, NF No Fail, FL Flashlight, DA Difficulty Adjust (the map's settings set by hand), CL Classic (osu!stable's rules).",
@@ -146,6 +253,7 @@ export const TERMS: Term[] = [
   {
     id: "bpm-length",
     name: "BPM and length",
+    group: "Maps and mods",
     text: [
       "The map's main tempo in beats per minute, and how long it lasts from first note to last. Both are shown as played: a Double Time play shows the faster tempo and the shorter length.",
     ],
@@ -153,6 +261,7 @@ export const TERMS: Term[] = [
   {
     id: "map-settings",
     name: "AR, CS, OD",
+    group: "Maps and mods",
     also: ["approach rate", "circle size", "overall difficulty"],
     text: [
       "A map's settings. AR (approach rate) is how early a note appears before it must be hit; higher is later. CS (circle size) is how small the circles are; higher is smaller. OD (overall difficulty) is how strict the timing is; higher is stricter.",
@@ -161,6 +270,7 @@ export const TERMS: Term[] = [
   {
     id: "session",
     name: "Session",
+    group: "Sessions and check-ins",
     text: [
       "A run of plays with no gap of two hours or more between them. Current session shows the one in progress, which is the latest one if its last play was within the past two hours.",
     ],
@@ -168,6 +278,7 @@ export const TERMS: Term[] = [
   {
     id: "check-in",
     name: "Check-in",
+    group: "Sessions and check-ins",
     text: [
       "A minute of scoring how your hands, arms and the rest of you feel before playing: body areas from 0 (nothing) to 10 (worst), general questions from 0 to 10 with 5 as ordinary. It stays on this PC and is never uploaded.",
     ],
@@ -175,6 +286,7 @@ export const TERMS: Term[] = [
   {
     id: "map-status",
     name: "Map status",
+    group: "Maps and mods",
     also: ["ranked", "loved", "graveyard", "qualified", "pending"],
     text: [
       "Where a map stands on the osu! website, as osu!lazer last knew it: Ranked and Approved maps give official pp there, Loved, Qualified, Pending and Graveyard maps don't. The Plays list marks the maps that aren't ranked.",
@@ -183,11 +295,13 @@ export const TERMS: Term[] = [
   {
     id: "not-counted",
     name: "Not counted",
+    group: "oO!ps numbers",
     also: ["off the boards"],
     text: [
       "A play that is kept and shown but will stay out of levels and boards, for instance one made while signed out or under another name, so that every counted play is known to be yours.",
     ],
   },
+  ...SKILL_TERMS,
 ];
 
 /** The entries a search finds: every word of the search must be in the name, the other names, or the text. */
