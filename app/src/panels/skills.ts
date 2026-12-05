@@ -538,6 +538,14 @@ function paint() {
       el("p", { class: "hint" }, ["How steady your timing is: every play's UR over the time range, failed plays left out. Pick skills to keep only plays on maps with those skills among their top 3. Click a dot to open the play."]),
       ...timingPage(skills, from, to, paint),
     ]);
+    // timing by note type, as far as the core gives it per session today (the rest: project note on the Timing page)
+    const heads = overTime("timing-heads", "UR on slider heads and circles, all plays", "", [
+      { name: "slider heads", path: "slider_tech.heads.unstable_rate" },
+      { name: "circles", path: "slider_tech.circles.unstable_rate" },
+    ], (v) => v.toFixed(0));
+    if (statsProblem) main.append(el("p", { class: "cs-warn" }, [`Timing by note type can't be shown: ${statsProblem}`]));
+    else if (!stats) main.append(el("p", { class: "hint" }, ["Working out timing by note type…"]));
+    else main.append(el("h2", { class: "tm-sub" }, ["Timing by note type"]), el("div", { class: "tm-tiles" }, [tile(heads, ctx)]));
     return root.replaceChildren(el("div", { class: "sk-layout" }, [side, main]));
   }
   const graphs: { g: Graph; open?: () => void }[] =
@@ -596,7 +604,7 @@ function open(id: string) {
   page = id;
   recordPlace();
   paint();
-  if (page !== "general" && page !== "timing") refreshStats();
+  if (page !== "general") refreshStats();
   root.scrollTop = 0;
 }
 
