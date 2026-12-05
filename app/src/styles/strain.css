@@ -66,3 +66,28 @@
 #strain th {
   white-space: normal;
 }
+
+/* the session graph's heading, with Earlier / a list of sessions / Later beside it */
+.st-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.st-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-pick {
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
