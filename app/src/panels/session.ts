@@ -173,18 +173,10 @@ function drawLevelDots() {
 function levelDotsBox(session: Session): HTMLElement[] {
   const list = plotted(session.plays);
   if (!list.length) return [];
-  const left = session.plays.length - list.length;
-  const anyUnsure = list.some((p) => mapLevelUnsure(p.play, "general"));
   return [
     el("section", { class: "ci-sub" }, [
       el("h2", {}, ["General value against the map's level"]),
       el("canvas", { id: "cs-dots", class: "cs-dots" }),
-      el("p", { class: "hint" }, [
-        "One dot per play. Across: the map's General level. Up: the play's General value. A play that lost nothing sits on the dashed line; the bigger the dot, the closer the play came to it." +
-          (anyUnsure ? " A ring is a map whose level the model is less sure of." : "") +
-          (left ? ` ${left} of the ${session.plays.length} plays have no General value or map level yet (failed, not judged, or not counted) and are left out.` : "") +
-          " Click a dot to open the play.",
-      ]),
     ]),
   ];
 }
