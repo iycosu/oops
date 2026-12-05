@@ -9,6 +9,37 @@ import { allPlays } from "./sessions";
 
 const BATCH = 40;
 
+// iyc 2026-12-05: "the ability to look at different sessions for the strain graphs and the ability to extend
+// the date range of the strain over time graph. something like the 2 week 4 week ect that we have in skills"
+const RANGES: { id: string; label: string; days: number | null }[] = [
+  { id: "2w", label: "2 weeks", days: 14 },
+  { id: "4w", label: "4 weeks", days: 28 },
+  { id: "3m", label: "3 months", days: 91 },
+  { id: "6m", label: "6 months", days: 183 },
+  { id: "1y", label: "1 year", days: 365 },
+  { id: "2y", label: "2 years", days: 730 },
+  { id: "all", label: "All time", days: null },
+];
+const SAVED = "oops.strainView";
+let range = "4w";
+try {
+  const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { range?: string };
+  if (RANGES.some((r) => r.id === v.range)) range = v.range as string;
+} catch {
+  // storage unavailable: start at 4 weeks
+}
+const saveRange = () => {
+  try {
+    localStorage.setItem(SAVED, JSON.stringify({ range }));
+  } catch {
+    // not kept
+  }
+};
+/** Which session the session graph shows, by its start; null is the latest. */
+let pickedStart: number | null = null;
+/** Every play's fixed strain is read, however old, so any range and any session can be shown. */
+const ALL_DAYS = 36500;
+
 let root: HTMLElement;
 let fixed = new Map<string, Fixed>(); // each play's strain as it was fixed, never counted again
 let limits: Limits | null = null; // the limits a play made today would be counted against
@@ -28,6 +59,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 
 const num = (v: number) => Math.round(v).toLocaleString("en-US");
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+const clockOf = (t: number) => new Date(t * 1000).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 const dayOf = (t: number) => new Date(t * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** The words that stand at the top of the tab, always. */
@@ -104,8 +136,7 @@ function paint() {
   if (problem) return (children.push(el("p", { class: "empty" }, [`Strain can't be shown: ${problem}`])), done());
   if (working) children.push(el("p", { class: "hint" }, [working]));
   if (!loaded) return (children.push(el("p", { class: "hint" }, ["Reading your plays…"])), done());
-  const since = Date.now() / 1000 - STRAIN.days * 86400;
-  const plays = allPlays().filter((p) => p.date >= since);
+  const plays = allPlays();
   if (!fixed.size) return (children.push(el("p", { class: "empty" }, [working ? "Nothing to show until every play has been measured: each play is counted against the plays of the 28 days before it, so those have to be in first." : `No plays of the last ${STRAIN.days} days have been measured yet, so there is nothing to show.`])), done());
 
   const measures =
@@ -128,14 +159,35 @@ function paint() {
   const withData = grouped.map((s, i) => ({ s, sum: sums[i] })).filter((x) => x.sum.plays > 0);
   if (!withData.length) return (children.push(el("p", { class: "empty" }, ["None of your recent plays has been measured yet."]), measures), done());
 
-  // the latest session against the usual one
-  const [latest, ...earlier] = withData;
+  // one session (the latest unless another is picked) against the usual one: the other sessions of the 90 days before it
+  let at = withData.findIndex((x) => x.s.start === pickedStart);
+  if (at < 0) [at, pickedStart] = [0, null];
+  const latest = withData[at];
+  const earlier = withData.filter((x, i) => i !== at && x.s.start < latest.s.start && x.s.start >= latest.s.start - STRAIN.days * 86400);
   const usual = (pick: (x: Sum) => number) => (earlier.length ? earlier.reduce((a, x) => a + pick(x.sum), 0) / earlier.length : null);
   const perPlay = el("canvas", { class: "st-canvas" });
   const inSession = latest.s.plays.map(strainOf);
+  const go = (i: number) => {
+    pickedStart = i === 0 ? null : withData[i].s.start;
+    paint();
+  };
+  const older = el("button", { type: "button", class: "set-button", textContent: "Earlier", title: "The session before this one" });
+  older.disabled = at >= withData.length - 1;
+  older.addEventListener("click", () => go(at + 1));
+  const newer = el("button", { type: "button", class: "set-button", textContent: "Later", title: "The session after this one" });
+  newer.disabled = at === 0;
+  newer.addEventListener("click", () => go(at - 1));
+  const choose = el("select", { class: "st-pick", title: "Which session" });
+  choose.setAttribute("aria-label", "Which session");
+  withData.forEach((x, i) => {
+    const o = el("option", { value: String(i), textContent: `${i === 0 ? "Latest: " : ""}${new Date(x.s.start * 1000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}, ${clockOf(x.s.start)}, ${x.sum.plays} ${x.sum.plays === 1 ? "play" : "plays"}` });
+    o.selected = i === at;
+    choose.append(o);
+  });
+  choose.addEventListener("change", () => go(Number(choose.value)));
   children.push(
     el("section", { class: "ci-sub" }, [
-      el("h2", {}, [`Latest session (${dayOf(latest.s.start)}, ${latest.sum.plays} ${latest.sum.plays === 1 ? "play" : "plays"})`]),
+      el("div", { class: "st-head" }, [el("h2", {}, [`${at === 0 ? "Latest session" : "Session"} (${dayOf(latest.s.start)}, ${clockOf(latest.s.start)}, ${latest.sum.plays} ${latest.sum.plays === 1 ? "play" : "plays"})`]), el("div", { class: "st-nav" }, [older, choose, newer])]),
       el("div", { class: "st-cards" }, [card("Tap strain", latest.sum.tap, usual((x) => x.tap), latest.sum.peak_tap), card("Aim strain", latest.sum.aim, usual((x) => x.aim), latest.sum.peak_aim)]),
       el("p", { class: "hint" }, [`${num(latest.sum.hard_seconds)} seconds at 80% of a limit or more.`]),
       perPlay,
@@ -143,29 +195,51 @@ function paint() {
     ]),
   );
 
-  // the last 28 days, day by day
-  const days: { label: string; tap: number; aim: number }[] = [];
+  // day by day over the chosen range (all time: from the first measured play)
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  for (let d = 27; d >= 0; d--) {
-    const from = today.getTime() / 1000 - d * 86400;
-    const list = plays.filter((p) => p.date >= from && p.date < from + 86400).map(strainOf).filter((x): x is PlayStrain => !!x);
-    const total = sum(list);
-    days.push({ label: d % 7 === 0 ? dayOf(from) : "", tap: total.tap, aim: total.aim });
+  const firstMeasured = Math.min(...plays.filter((p) => strainOf(p)).map((p) => p.date));
+  const span = RANGES.find((r) => r.id === range)?.days ?? Math.max(28, Math.ceil((today.getTime() / 1000 - firstMeasured) / 86400) + 1);
+  // one point a day up to 3 months; past that a week's strain added up, past 2 years a month's (30 days),
+  // so a long range stays readable
+  const per = span <= 92 ? { days: 1, word: "day" } : span <= 731 ? { days: 7, word: "week" } : { days: 30, word: "month" };
+  const dayTotals = (from: number) => sum(plays.filter((p) => p.date >= from && p.date < from + 86400).map(strainOf).filter((x): x is PlayStrain => !!x));
+  const end = today.getTime() / 1000 + 86400; // the end of today
+  const buckets: { label: string; tap: number; aim: number }[] = [];
+  for (let k = Math.ceil(span / per.days) - 1; k >= 0; k--) {
+    const to = end - k * per.days * 86400;
+    const from = to - per.days * 86400;
+    const total = sum(plays.filter((p) => p.date >= from && p.date < to).map(strainOf).filter((x): x is PlayStrain => !!x));
+    buckets.push({ label: dayOf(from), tap: total.tap, aim: total.aim });
   }
+  // the last 7 days against the last 28, whatever range is shown
+  const last28 = Array.from({ length: 28 }, (_, i) => dayTotals(end - (28 - i) * 86400));
   const week = (pick: (d: { tap: number; aim: number }) => number) => {
-    const last7 = days.slice(-7).reduce((a, d) => a + pick(d), 0) / 7;
-    const last28 = days.reduce((a, d) => a + pick(d), 0) / 28;
-    return last28 > 0 ? last7 / last28 : null;
+    const last7 = last28.slice(-7).reduce((a, d) => a + pick(d), 0) / 7;
+    const all28 = last28.reduce((a, d) => a + pick(d), 0) / 28;
+    return all28 > 0 ? last7 / all28 : null;
   };
+  const pick = el("div", { class: "ci-seg" }, RANGES.map((r) => {
+    const b = el("button", { type: "button", textContent: r.label });
+    b.setAttribute("aria-pressed", String(r.id === range));
+    b.addEventListener("click", () => {
+      range = r.id;
+      saveRange();
+      paint();
+    });
+    return b;
+  }));
+  pick.setAttribute("role", "group");
+  pick.setAttribute("aria-label", "How far back the graph goes");
   const ratio = (v: number | null) => (v === null ? "—" : `${v.toFixed(2)}×`);
   const byDay = el("canvas", { class: "st-canvas" });
   children.push(
     el("section", { class: "ci-sub" }, [
-      el("h2", {}, ["The last 28 days"]),
+      el("h2", {}, [`Strain per ${per.word}`]),
+      pick,
       byDay,
       el("p", { class: "hint" }, [
-        `Strain per day; days without plays count as zero. The last 7 days against your last 28: tapping ${ratio(week((d) => d.tap))}, aiming ${ratio(week((d) => d.aim))}. Above 1 you have been playing more than your recent usual, below 1 less. That is all it says.`,
+        `Strain per ${per.word}${per.days > 1 ? ` (each point adds up ${per.days} days)` : ""}; days without plays count as zero. The last 7 days against your last 28: tapping ${ratio(week((d) => d.tap))}, aiming ${ratio(week((d) => d.aim))}. Above 1 you have been playing more than your recent usual, below 1 less. That is all it says.`,
       ]),
     ]),
   );
@@ -204,9 +278,9 @@ function paint() {
       { name: "tap", colour: colours[0], values: inSession.map((x) => x?.tap ?? null) },
       { name: "aim", colour: colours[1], values: inSession.map((x) => x?.aim ?? null) },
     ], (v) => v.toFixed(0));
-    drawRows(byDay, 200, days.map((d) => d.label), [
-      { name: "tap", colour: colours[0], values: days.map((d) => d.tap) },
-      { name: "aim", colour: colours[1], values: days.map((d) => d.aim) },
+    drawRows(byDay, 200, buckets.map((d) => d.label), [
+      { name: "tap", colour: colours[0], values: buckets.map((d) => d.tap) },
+      { name: "aim", colour: colours[1], values: buckets.map((d) => d.aim) },
     ], (v) => v.toFixed(0));
   });
 }
@@ -229,7 +303,7 @@ async function reload(fix: boolean) {
     const scores = fixStrain(everyone.filter((p) => wanted.has(p.hash)).sort((a, b) => a.date - b.date), everyone, loads, dayStart);
     for (let i = 0; i < scores.length; i += 500) await strainFreeze(scores.slice(i, i + 500));
   }
-  fixed = await loadFixed(player, STRAIN.days);
+  fixed = await loadFixed(player, ALL_DAYS);
   // what a play made today would be counted against, for the line that names the limits
   const recent = await loadStrain(player, all.map((p) => p.replay_hash), STRAIN.limit_days + 2);
   const today = new Date();
