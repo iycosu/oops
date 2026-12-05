@@ -26,3 +26,8 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent);
 }
+
+/* a section heading over a group of entries, e.g. Skills */
+.gl-group {
+  margin: 22px 0 4px;
+}

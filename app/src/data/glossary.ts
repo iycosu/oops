@@ -9,6 +9,8 @@ export interface Term {
   also?: string[];
   /** one paragraph each */
   text: string[];
+  /** a section heading the entry is listed under, with the others that share it (e.g. "Skills") */
+  group?: string;
 }
 
 /**
@@ -35,55 +37,64 @@ export const skillTerm = (board: string) => `skill-${board.replace(/_/g, "-")}`;
 const SKILL_TERMS: Term[] = [
   {
     id: "skill-general",
-    name: "General (skill)",
+    name: "General",
+    group: "Skills",
     also: ["oO!ps", "overall"],
     text: ["The play as a whole: everything every note asks of you, whatever kind it is. It is the one number for how well you handled the map overall, and the level the other skills are compared against."],
   },
   {
     id: "skill-aim",
-    name: "Aim (skill)",
+    name: "Aim",
+    group: "Skills",
     also: ["oO!ps:aim", "jumps"],
     text: ["Getting the cursor to the next note in time on jumps. It grows with how fast the cursor has to travel between notes, and more when a move suddenly speeds up after the one before or comes in a long run of hard jumps. Close, stream-like moves count toward Spaced streams instead."],
   },
   {
     id: "skill-aim-control",
-    name: "Cursor control (skill)",
+    name: "Cursor control",
+    group: "Skills",
     also: ["oO!ps:cursor control"],
     text: ["Precise cursor moves when the speed of moving changes: slowing into a tight note after a fast move, or going from a still cursor into a quick one. It is about small moves and fades out beyond about two circle widths."],
   },
   {
     id: "skill-speed",
-    name: "Speed (skill)",
+    name: "Speed",
+    group: "Skills",
     also: ["oO!ps:speed", "tapping"],
     text: ["How fast you tap. It grows with taps per second, whatever the pattern, so a stream and a fast run of jumps at the same pace count the same here."],
   },
   {
     id: "skill-streams",
-    name: "Streams (skill)",
+    name: "Streams",
+    group: "Skills",
     also: ["oO!ps:streams", "bursts"],
     text: ["Keeping a run of quick notes going. It grows with how fast you tap and how long the run is, up to about eight notes, and getting out cleanly at the end counts too. Uneven rhythm inside a run belongs to Finger control."],
   },
   {
     id: "skill-spaced-streams",
-    name: "Spaced streams (skill)",
+    name: "Spaced streams",
+    group: "Skills",
     also: ["oO!ps:spaced streams"],
     text: ["Streams with the notes far apart, so the cursor has to travel while you keep tapping at pace. It grows with the spacing and the tapping speed, and with how soon the next note comes after the stream ends."],
   },
   {
     id: "skill-finger-control",
-    name: "Finger control (skill)",
+    name: "Finger control",
+    group: "Skills",
     also: ["oO!ps:finger control", "rhythm", "triplets"],
     text: ["Tapping rhythms that are not plain and steady: triplets (1/3, 1/6), rhythms that mix those with straight ones, and notes where the rhythm switches onto an off-beat."],
   },
   {
     id: "skill-reading",
-    name: "Reading (skill)",
+    name: "Reading",
+    group: "Skills",
     also: ["oO!ps:reading", "approach rate", "AR"],
     text: ["Seeing what comes next in time. It grows with how crowded the screen is when a note appears, how far a note breaks from where the pattern seemed to be going, another note sitting where you would expect the real next one, and how early notes appear (approach rate). Hidden and Flashlight add their own parts."],
   },
   {
     id: "skill-slider-tech",
-    name: "Slider tech (skill)",
+    name: "Slider tech",
+    group: "Skills",
     also: ["oO!ps:slider tech", "sliders"],
     text: ["Following sliders: the cursor movement a slider's path asks for beyond what the follow circle lets you skip. Fast, long or twisty sliders score higher."],
   },
@@ -136,7 +147,6 @@ export const TERMS: Term[] = [
       "Plays that don't count are still valued and kept: failed plays, plays that stop before the end, maps that aren't ranked, plays made while signed out, and plays with mods the model does not read.",
     ],
   },
-  ...SKILL_TERMS,
   {
     id: "ur",
     name: "UR",
@@ -267,6 +277,8 @@ export const TERMS: Term[] = [
       "A play that is kept and shown but will stay out of levels and boards, for instance one made while signed out or under another name, so that every counted play is known to be yours.",
     ],
   },
+  // last, under their own heading, so no other entry looks like part of Skills
+  ...SKILL_TERMS,
 ];
 
 /** The entries a search finds: every word of the search must be in the name, the other names, or the text. */

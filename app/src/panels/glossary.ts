@@ -15,7 +15,7 @@ function paint() {
     return;
   }
   list.replaceChildren(
-    ...found.map((t) => {
+    ...found.flatMap((t, i) => {
       const box = document.createElement("section");
       box.className = "gl-term";
       box.id = `gl-${t.id}`;
@@ -28,7 +28,12 @@ function paint() {
         p.textContent = para;
         box.append(p);
       }
-      return box;
+      // a heading where a group of entries starts (the skills sit together under "Skills")
+      if (!t.group || found[i - 1]?.group === t.group) return [box];
+      const head = document.createElement("h2");
+      head.className = "gl-group";
+      head.textContent = t.group;
+      return [head, box];
     }),
   );
 }
