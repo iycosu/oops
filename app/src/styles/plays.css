@@ -106,20 +106,23 @@
 }
 
 .sb-map {
-  /* narrower in a narrow window, so the number columns stay in view; the full name is in the tooltip */
-  max-width: clamp(220px, 30vw, 460px);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* The width limit sits on the line inside the cell, not on the cell: a table cell
+   can grow past its own max-width, which pushed the O! out of sight on long names.
+   Narrower in a narrow window, so the number columns stay in view; the full name is in the tooltip. */
 .sb-mapline {
   display: flex;
   align-items: center;
+  max-width: clamp(220px, 30vw, 460px);
 }
 
 .sb-mapname {
   min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 

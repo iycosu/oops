@@ -397,7 +397,7 @@ function ppResults(): HTMLElement {
     });
     const off = Math.round(p.pp - aim);
     return el("tr", {}, [
-      el("td", { class: "sb-map" }, [mapTitle(m, p.candidate.mods, (err) => ((ppNote = err), paint()))]),
+      el("td", { class: "sb-map", title: m ? `${m.artist} - ${m.title} [${m.difficulty_name}]` : "" }, [tableTitle(mapTitle(m, p.candidate.mods, (err) => ((ppNote = err), paint())))]),
       el("td", {}, [modName(p.candidate.mods)]),
       el("td", { class: "n" }, [p.stars ? p.stars.toFixed(2) : "—"]),
       el("td", { class: "n" }, [m?.bpm ? String(Math.round(m.bpm)) : "—"]),
@@ -439,6 +439,13 @@ function targetBox(): HTMLElement {
 }
 
 /** A map's name: a click opens it in the Play inspector's Map analysis under these mods; the O! opens it in osu!. */
+/** A map title in a table: the name shortens with "..." when the column is narrow, and the O! always shows. */
+function tableTitle(box: HTMLElement): HTMLElement {
+  box.classList.add("sb-mapline");
+  box.firstElementChild?.classList.add("sb-mapname");
+  return box;
+}
+
 function mapTitle(m: LibraryMap | undefined, mods: string, onError: (message: string) => void): HTMLElement {
   const name = el("button", { type: "button", class: "tr-title", textContent: `${m?.artist ?? "?"} - ${m?.title ?? "?"} [${m?.difficulty_name ?? "?"}]`, title: "Open this map in the Play inspector (Map analysis)" });
   name.disabled = !m;
