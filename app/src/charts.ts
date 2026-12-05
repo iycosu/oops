@@ -664,7 +664,7 @@ export interface PlayDot {
  * number up the side. The pointer shows the nearest play across; gives back
  * where each dot was drawn so a click can find its play.
  */
-export function drawPlayDots(canvas: HTMLCanvasElement, height: number, dots: PlayDot[], from: number, to: number, fmt: (v: number) => string = short): DotSpot[] {
+export function drawPlayDots(canvas: HTMLCanvasElement, height: number, dots: PlayDot[], from: number, to: number, fmt: (v: number) => string = short, line?: { t: number; v: number; title: string }[]): DotSpot[] {
   if (!dots.length) {
     nothing(canvas, height, "No plays to show");
     return [];
@@ -686,10 +686,27 @@ export function drawPlayDots(canvas: HTMLCanvasElement, height: number, dots: Pl
     return { x, y, r: 2.6, index };
   });
   g.globalAlpha = 1;
+  // a line over the dots (e.g. the weekly median), with a point at each of its values
+  if (line && line.length) {
+    g.strokeStyle = css("--text");
+    g.fillStyle = css("--text");
+    g.lineWidth = 2.2;
+    g.beginPath();
+    line.forEach((p, i) => (i ? g.lineTo(X(p.t), Y(p.v)) : g.moveTo(X(p.t), Y(p.v))));
+    g.stroke();
+    for (const p of line) {
+      g.beginPath();
+      g.arc(X(p.t), Y(p.v), 4, 0, 7);
+      g.fill();
+    }
+  }
   axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), dayText(from), dayText(to));
   setProbe(canvas, (px) => {
     let best: DotSpot | null = null;
     for (const s of spots) if (Math.abs(s.x - px) <= 6 && (!best || Math.abs(s.x - px) < Math.abs(best.x - px))) best = s;
+    // the line's point wins when the pointer is closer to it than to any play
+    const near = (line ?? []).map((p) => ({ p, x: X(p.t) })).filter((q) => Math.abs(q.x - px) <= 6).sort((a, b) => Math.abs(a.x - px) - Math.abs(b.x - px))[0];
+    if (near && (!best || Math.abs(near.x - px) <= Math.abs(best.x - px))) return { x: near.x, top: box.top, bottom: H - box.bottom, title: near.p.title, rows: [{ text: fmt(near.p.v) }] };
     if (!best) return null;
     const d = dots[best.index];
     return { x: best.x, top: box.top, bottom: H - box.bottom, title: d.title, rows: d.rows.map((text) => ({ text })) };

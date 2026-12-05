@@ -228,3 +228,51 @@
   width: 100%;
   cursor: pointer;
 }
+
+.tm-summary {
+  margin: 2px 0 6px;
+  color: var(--muted);
+}
+
+/* the key over the dot graph: a play is a dot, the weekly median a line */
+.tm-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tm-line {
+  width: 14px;
+  height: 3px;
+  margin-left: 10px;
+  background: var(--text);
+}
+
+.tm-sub {
+  margin: 22px 0 10px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* timing by note type: tiles of a fixed height, up to two a row (they don't share the window's height) */
+.tm-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 12px;
+}
+
+.tm-tiles .sk-body {
+  height: 260px;
+}

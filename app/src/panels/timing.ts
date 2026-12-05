@@ -7,6 +7,7 @@
 import { drawPlayDots, type DotSpot } from "../charts";
 import { type Play, failed, mapLevel, mapName, modList, storedStats } from "../data/plays";
 import { allPlays } from "./sessions";
+import { median, weeklyMedians } from "./median";
 
 const SAVED = "oops.timing";
 let chosen = new Set<string>();
@@ -75,6 +76,15 @@ export function timingPage(skills: { id: string; name: string }[], from: number,
     repaint();
   });
 
+  // the weekly median (weeks with 3+ plays) and the summary line: a count and medians, which a screen may take
+  const ur = (p: Play) => storedStats(p)!.unstable_rate as number;
+  const weeks = weeklyMedians(shown.map((p) => ({ t: p.date, v: ur(p) })));
+  const byDate = [...shown].sort((a, b) => a.date - b.date);
+  const half = Math.floor(byDate.length / 2);
+  const f1 = (v: number | null) => (v === null ? "—" : v.toFixed(1));
+  const summary =
+    `${shown.length.toLocaleString("en-US")} ${shown.length === 1 ? "play" : "plays"}${chosen.size ? "" : " (all skills)"} · median UR ${f1(median(shown.map(ur)))}` +
+    (half >= 1 ? ` · earlier half ${f1(median(byDate.slice(0, half).map(ur)))} → later half ${f1(median(byDate.slice(half).map(ur)))}` : "");
   const canvas = el("canvas", { class: "tm-canvas" });
   let spots: DotSpot[] = [];
   let width = -1;
@@ -89,6 +99,7 @@ export function timingPage(skills: { id: string; name: string }[], from: number,
       from,
       to,
       (v) => String(Math.round(v)),
+      weeks.map((w) => ({ t: w.t, v: w.v, title: `Week of ${new Date((w.t - 3.5 * 86400) * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}: median of ${w.n} plays` })),
     );
   };
   // drawn when it has a width, and again when the width changes
@@ -110,7 +121,9 @@ export function timingPage(skills: { id: string; name: string }[], from: number,
   return [
     el("section", { class: "ci-sub tm-filters" }, [el("h2", {}, ["Skills of the map"]), chips, clear]),
     el("section", { class: "ci-sub" }, [
-      el("h2", {}, [`UR of every play (${shown.length.toLocaleString("en-US")})`]),
+      el("h2", {}, ["UR of every play"]),
+      el("p", { class: "tm-summary" }, [summary]),
+      el("div", { class: "tm-key" }, [el("span", { class: "tm-dot" }), "one play", el("span", { class: "tm-line" }), "weekly median (weeks with 3+ plays)"]),
       canvas,
     ]),
   ];
