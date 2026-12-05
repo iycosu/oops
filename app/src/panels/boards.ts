@@ -37,14 +37,19 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 /** A number over time as a line, with its lowest and highest value and first and last day written on. */
-function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: number }[]) {
+/**
+ * The line over time, each play at its date (iyc 2026-12-05: "make them spaced by date").
+ * The number holds between plays, so it is drawn in steps. The time axis runs from `from`
+ * (or the first play) to `to` (or the last).
+ */
+function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: number }[], from?: number, to?: number) {
   const { g, W, H } = fit(canvas, 220);
   if (points.length < 2) return setProbe(canvas, null);
   const lo = Math.min(...points.map((p) => p.value));
   const hi = Math.max(...points.map((p) => p.value));
   const [left, right, top, bottom] = [56, 10, 12, 24];
-  // evenly by play, not by day: a month away is not a flat stretch
-  const X = (i: number) => left + (i / (points.length - 1)) * (W - left - right);
+  const [t0, t1] = [from ?? points[0].date, to ?? points[points.length - 1].date];
+  const X = (t: number) => left + ((t - t0) / (t1 - t0 || 1)) * (W - left - right);
   const Y = (v: number) => H - bottom - ((v - lo) / (hi - lo || 1)) * (H - top - bottom);
   g.strokeStyle = css("--line");
   g.lineWidth = 1;
@@ -53,7 +58,12 @@ function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: numb
   g.lineWidth = 1.8;
   g.lineJoin = "round";
   g.beginPath();
-  points.forEach((p, i) => (i ? g.lineTo(X(i), Y(p.value)) : g.moveTo(X(i), Y(p.value))));
+  points.forEach((p, i) => {
+    if (!i) return g.moveTo(X(p.date), Y(p.value));
+    g.lineTo(X(p.date), Y(points[i - 1].value)); // held until this play
+    g.lineTo(X(p.date), Y(p.value));
+  });
+  g.lineTo(X(t1), Y(points[points.length - 1].value)); // and on to the end of the axis
   g.stroke();
   g.fillStyle = css("--muted");
   g.font = "11px ui-monospace, monospace";
@@ -63,14 +73,17 @@ function drawLine(canvas: HTMLCanvasElement, points: { date: number; value: numb
   g.fillText(num(lo), left - 6, H - bottom - 4);
   g.textBaseline = "top";
   g.textAlign = "left";
-  g.fillText(day(points[0].date), left, H - bottom + 6);
+  g.fillText(day(t0), left, H - bottom + 6);
   g.textAlign = "right";
-  g.fillText(day(points[points.length - 1].date), W - right, H - bottom + 6);
-  // with the pointer: the play under it (plays are spaced evenly), its day and the value after it
+  g.fillText(day(t1), W - right, H - bottom + 6);
+  // with the pointer: the day under it, and the number as it stood then
   setProbe(canvas, (x) => {
     if (x < left || x > W - right) return null;
-    const i = Math.max(0, Math.min(points.length - 1, Math.round(((x - left) / (W - left - right || 1)) * (points.length - 1))));
-    return { x: X(i), top, bottom: H - bottom, title: day(points[i].date), rows: [{ colour: css("--accent"), text: num(points[i].value) }] };
+    const t = t0 + ((x - left) / (W - left - right || 1)) * (t1 - t0);
+    let i = -1;
+    while (i + 1 < points.length && points[i + 1].date <= t) i++;
+    if (i < 0) return null;
+    return { x, top, bottom: H - bottom, title: day(t), rows: [{ colour: css("--accent"), text: num(points[i].value) }] };
   });
 }
 
@@ -179,18 +192,23 @@ function paint() {
           termLink(skillTerm(board), board === "general" ? "oO!ps" : `oO!ps:${name.toLowerCase()}`),
         ]),
         canvas,
-        el("p", { class: "hint" }, ["The sum after each counted play, worked back over your whole history. Plays are spaced evenly, not by date."]),
+        el("p", { class: "hint", hidden: true }), // only when there is nothing to draw
       ]),
     );
     // Which part of the history the graph shows. The sum itself always holds every earlier play.
     const byHash = new Map(allPlays().map((p) => [p.replay_hash, p.scored]));
     const points = series.filter((p) => typeof p.leaderboard === "number");
     let shown = points;
-    let note = "";
+    let from: number | undefined;
+    let to: number | undefined;
     if (span !== "all") {
       const since = Date.now() / 1000 - span * 86400;
       shown = points.filter((p) => p.played_at_unix >= since);
-      note = `Only the changes of the last ${span} days; plays from before are still in the sum.`;
+      // the line starts at the window's left edge, where the number stood then
+      const earlier = points.filter((p) => p.played_at_unix < since);
+      const before = earlier[earlier.length - 1];
+      if (before && shown.length) shown = [{ ...before, played_at_unix: since }, ...shown];
+      [from, to] = [since, Date.now() / 1000]; // the whole window, so a quiet week shows as a flat stretch
     } else {
       // All time starts at the play that first filled the sum with 200 maps: the steep climb
       // before that is the list filling up, and it flattens everything after it.
@@ -199,10 +217,8 @@ function paint() {
         maps.add(mapOf(byHash.get(p.replay_sha256)) ?? p.replay_sha256);
         return maps.size >= TOP;
       });
-      if (full > 0) {
-        shown = points.slice(full);
-        note = `Starts at the play that first put ${TOP} maps into the sum (${day(points[full].played_at_unix)}); the climb before that is the list filling up.`;
-      } else note = `The sum holds fewer than ${TOP} maps so far, so the whole history is shown.`;
+      if (full > 0) shown = points.slice(full);
+      to = Date.now() / 1000; // up to today, so time without plays shows as a flat stretch
     }
     const spans: ("all" | number)[] = ["all", ...SPANS];
     const seg = el("div", { class: "ci-seg" }, spans.map((v) => el("button", { type: "button", textContent: v === "all" ? "All time" : `Last ${v} days` })));
@@ -217,9 +233,12 @@ function paint() {
       });
     });
     canvas.before(seg);
-    const hint = canvas.nextElementSibling;
-    if (hint) hint.textContent = shown.length < 2 ? `${span !== "all" ? `No counted play in the last ${span} days changed anything to draw.` : "Not enough plays to draw yet."}` : `The sum after each counted play. ${note} Plays are spaced evenly, not by date.`;
-    requestAnimationFrame(() => drawLine(canvas, shown.map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number }))));
+    const hint = canvas.nextElementSibling as HTMLElement | null;
+    if (hint) {
+      hint.hidden = shown.length >= 2;
+      hint.textContent = span !== "all" ? `No counted play in the last ${span} days changed anything to draw.` : "Not enough plays to draw yet.";
+    }
+    requestAnimationFrame(() => drawLine(canvas, shown.map((p) => ({ date: p.played_at_unix, value: p.leaderboard as number })), from, to));
   } else {
     nodes.push(
       el("section", { class: "ci-sub" }, [
@@ -227,10 +246,9 @@ function paint() {
         el("strong", { class: "bd-big" }, [level?.level != null ? num(level.level) : "—"]),
         el("p", { class: "cs-warn" }, ["The decaying sum is not shown: this model release does not define it. This is your level on the board instead, which moves with recent plays."]),
         canvas,
-        el("p", { class: "hint" }, ["Your level after each counted play. Plays are spaced evenly, not by date."]),
       ]),
     );
-    requestAnimationFrame(() => drawLine(canvas, series.map((p) => ({ date: p.played_at_unix, value: p.level }))));
+    requestAnimationFrame(() => drawLine(canvas, series.map((p) => ({ date: p.played_at_unix, value: p.level })), undefined, Date.now() / 1000));
   }
 
   // the best plays on the board: the core's own ranked list (the best play per map), with what each adds
