@@ -157,7 +157,7 @@ function evenSpacing(rows: Record<string, unknown>[]): { at: number; text: strin
 function levelGraph(board: string, name: string): Graph {
   return {
     id: "level", title: `${name}: current level`,
-    note: "Your level on this skill after each counted play. It moves up when you do better than the model expects of you on a map, and down when you do worse.",
+    note: "", // iyc: no text under these; it was the same on every skill's graph
     draw: (canvas, height, ctx) => {
       const pts = (ctx.levels.boards[board]?.series ?? []).filter((p) => p.played_at_unix >= ctx.from).map((p) => ({ t: p.played_at_unix, v: p.level }));
       drawTime(canvas, height, [{ name, colour: A(), points: pts }], ctx.from, ctx.to, (v) => String(Math.round(v)));
@@ -169,7 +169,7 @@ function levelGraph(board: string, name: string): Graph {
 function gapGraph(board: string, name: string): Graph {
   return {
     id: "gap", title: `${name} against General`,
-    note: "This skill's level minus your General level at the same moment. Above zero: the skill is ahead of your overall level. Below: behind it.",
+    note: "", // iyc: no text under these; it was the same on every skill's page
     draw: (canvas, height, ctx) => {
       const general = ctx.levels.boards.general?.series ?? [];
       let g = 0;
@@ -445,7 +445,7 @@ function tile(g: Graph, ctx: Ctx, onOpen?: () => void): HTMLElement {
   });
   const body = el("div", { class: "sk-body" }, [canvas]);
   if (g.tall) body.style.minHeight = `${g.tall}px`;
-  const box = el("section", { class: "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, el("p", { class: "hint" }, typeof g.note === "string" ? [g.note] : g.note(ctx))]);
+  const box = el("section", { class: "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, ...(g.note === "" ? [] : [el("p", { class: "hint" }, typeof g.note === "string" ? [g.note] : g.note(ctx))])]);
   if (onOpen) {
     body.classList.add("sk-open");
     body.title = "Open this skill's page";
