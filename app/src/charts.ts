@@ -549,3 +549,100 @@ export function drawLimit(canvas: HTMLCanvasElement, height: number, lines: Limi
   const every = (b1 - b0) / 10 > (W - left - right) / 46 ? 20 : 10;
   for (let b = Math.ceil(b0 / every) * every; b <= b1; b += every) g.fillText(String(b), X(b), H - bottom + 5);
 }
+
+// ---- dots: one thing against another --------------------------------------------
+
+/** One dot on a dot graph. */
+export interface Dot {
+  /** across and up, in the graph's own numbers */
+  x: number;
+  y: number;
+  /** 0 to 1: how large the dot is drawn, smallest to largest */
+  size: number;
+  /** drawn as a ring instead of a filled dot (e.g. a number the core is less sure of) */
+  hollow?: boolean;
+  /** what the pointer shows on it */
+  title: string;
+  rows: string[];
+}
+
+/** Where a dot was drawn, in the page's pixels, so a click can find it. */
+export interface DotSpot {
+  x: number;
+  y: number;
+  r: number;
+  index: number;
+}
+
+/**
+ * Dots on one shared scale across and up, with the line where the two are
+ * equal drawn dashed (named `equalName`). Gives back where each dot was drawn.
+ */
+export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[], names: { across: string; up: string; equal: string }, fmt: (v: number) => string = short): DotSpot[] {
+  if (!dots.length) {
+    nothing(canvas, height, "Nothing to show");
+    return [];
+  }
+  const { g, W, H, box } = frame(canvas, height);
+  // one scale for both directions, so the equal line runs corner to corner
+  const all = dots.flatMap((d) => [d.x, d.y]);
+  let [lo, hi] = [Math.min(...all), Math.max(...all)];
+  if (hi === lo) [lo, hi] = [lo - 10, hi + 10];
+  const pad = (hi - lo) * 0.08;
+  [lo, hi] = [lo - pad, hi + pad];
+  const X = (v: number) => box.left + ((v - lo) / (hi - lo)) * (W - box.left - box.right);
+  const Y = (v: number) => H - box.bottom - ((v - lo) / (hi - lo)) * (H - box.top - box.bottom);
+  g.save();
+  g.strokeStyle = css("--muted");
+  g.setLineDash([4, 4]);
+  g.beginPath();
+  g.moveTo(X(lo), Y(lo));
+  g.lineTo(X(hi), Y(hi));
+  g.stroke();
+  g.restore();
+  // names: the dashed line's in the top left (above the line, where dots are rare), the axes' along them
+  g.fillStyle = css("--muted");
+  g.font = "11px sans-serif";
+  g.textAlign = "left";
+  g.textBaseline = "top";
+  g.fillText(names.equal, box.left + 6, box.top + 6);
+  g.textAlign = "center";
+  g.fillText(names.across, (box.left + W - box.right) / 2, H - box.bottom + 5);
+  g.save();
+  g.translate(12, (box.top + H - box.bottom) / 2);
+  g.rotate(-Math.PI / 2);
+  g.textBaseline = "middle";
+  g.fillText(names.up, 0, 0);
+  g.restore();
+  // largest first, so a small dot is never hidden under a large one
+  const order = dots.map((d, index) => ({ d, index })).sort((a, b) => b.d.size - a.d.size);
+  const spots: DotSpot[] = [];
+  const colour = css("--accent");
+  for (const { d, index } of order) {
+    const r = 3.5 + 7.5 * Math.max(0, Math.min(1, d.size));
+    const [x, y] = [X(d.x), Y(d.y)];
+    g.beginPath();
+    g.arc(x, y, r, 0, 7);
+    if (d.hollow) {
+      g.strokeStyle = colour;
+      g.lineWidth = 1.6;
+      g.stroke();
+    } else {
+      g.globalAlpha = 0.8;
+      g.fillStyle = colour;
+      g.fill();
+      g.globalAlpha = 1;
+    }
+    spots.push({ x, y, r, index });
+  }
+  axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), fmt(lo + pad), fmt(hi - pad));
+  // with the pointer: the nearest dot across, if there is one close by
+  setProbe(canvas, (px) => {
+    let best: DotSpot | null = null;
+    for (const s of spots) if (Math.abs(s.x - px) <= s.r + 4 && (!best || Math.abs(s.x - px) < Math.abs(best.x - px))) best = s;
+    if (!best) return null;
+    const d = dots[best.index];
+    return { x: best.x, top: box.top, bottom: H - box.bottom, title: d.title, rows: d.rows.map((text) => ({ text })) };
+  });
+  return spots;
+}

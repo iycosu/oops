@@ -219,3 +219,10 @@
 #boards .sb-head .ci-seg {
   flex-wrap: wrap;
 }
+
+/* Current session: General value against the map's level */
+.cs-dots {
+  display: block;
+  width: 100%;
+  cursor: pointer;
+}
