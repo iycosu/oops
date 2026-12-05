@@ -11,6 +11,7 @@ import { bestBoards, boardCell, oopsShow, worth, worthCell, worthColumns, worthP
 import { css, fit } from "../draw";
 import { currentPlayer } from "./player";
 import { fittedTable } from "./fit-columns";
+import { toneClass } from "./grade-tone";
 import { allPlays } from "./sessions";
 import { ppTotal } from "../data/trainer";
 
@@ -198,8 +199,8 @@ function playsTable(list: Play[]): HTMLElement {
         ]),
       ]),
       el("td", {}, [modList(p).join(" ")]),
-      el("td", {}, [grade(p)]),
-      el("td", { class: "n" }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
+      el("td", { class: `sb-grade ${toneClass(p)}` }, [grade(p)]),
+      el("td", { class: `n ${toneClass(p)}` }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
       el("td", { class: "n" }, [el("span", { class: h.miss ? "sb-miss" : "" }, [String(h.miss)])]),
       ...worthColumns().map((c) => (c.board ? boardCell(p, c.board) : worthCell(p))),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),

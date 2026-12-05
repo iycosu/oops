@@ -159,7 +159,6 @@
   font-weight: 600;
 }
 
-.sb-grade.fail,
 .sb-miss {
   color: var(--band-red);
 }
