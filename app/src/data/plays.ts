@@ -49,6 +49,41 @@ export interface Play {
   pp: number | null;
   /** why the play has no pp: failed, mod, map, map_gone, score; null while not worked out or when it has a number */
   pp_why: string | null;
+  /**
+   * The level of the play's map under the play's mods on each board, as JSON text by board id, from the core
+   * that valued the play; null until the play is valued. Read it with `mapLevel`.
+   */
+  map_level: string | null;
+  /** the boards on which the core marks that level as less sure, as JSON text; null when it says nothing */
+  map_level_low_confidence: string | null;
+}
+
+const mapLevels = new Map<string, Record<string, unknown> | null>();
+
+function levelTable(text: string | null): Record<string, unknown> | null {
+  if (!text) return null;
+  let out = mapLevels.get(text);
+  if (out === undefined) {
+    try {
+      const got: unknown = JSON.parse(text);
+      out = got && typeof got === "object" ? (got as Record<string, unknown>) : null;
+    } catch {
+      out = null;
+    }
+    mapLevels.set(text, out);
+  }
+  return out;
+}
+
+/** The level of a play's map (under the play's mods) on a board, in points; null when the core gave none. */
+export function mapLevel(play: Play, board: string): number | null {
+  const v = levelTable(play.map_level)?.[board];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** Whether the core marks that level as less sure on this board. */
+export function mapLevelUnsure(play: Play, board: string): boolean {
+  return Boolean(levelTable(play.map_level_low_confidence)?.[board]);
 }
 
 /** A play's value on one board of the model. */
@@ -836,6 +871,9 @@ function demoPlays(): Play[] {
       map_hash: `map${m[1]}`, beatmap_id: 100 + maps.indexOf(m), artist: m[0], title: m[1], difficulty_name: m[2],
       bpm: m[3], length_ms: m[4], ar: 9.3, cs: 4, od: 8.5, map_archived: 1, map_status: i % 11 === 3 ? 4 : 1,
       scored: fail || i % 7 === 6 ? null : JSON.stringify({ map_key: [`map${m[1]}`, dt ? "DT" : "NM", ""], boards: { general: { value: Math.round(420 + m[3] * 0.6 - miss * 11 + (dt ? 90 : 0)), value_before_rule: 0, marks_lost: miss, claimed: 600, misses: miss, counts: i % 9 !== 2 } } }),
+      // the map's level: what a play with nothing lost is worth, so every value above sits at or under it
+      map_level: fail || i % 7 === 6 ? null : JSON.stringify({ general: 420 + m[3] * 0.6 + (dt ? 90 : 0) }),
+      map_level_low_confidence: fail || i % 7 === 6 ? null : JSON.stringify({ general: i % 10 === 8 }),
       pp: fail || i === 4 ? null : Math.round((120 + m[3] * 0.9 - miss * 9 - ok * 0.6 + (dt ? 80 : 0)) * 100) / 100,
       pp_why: fail ? "failed" : i === 4 ? "mod" : null,
       stats: i % 7 === 6 ? null : JSON.stringify({ judged: true, reasons: [], unstable_rate: 80 + Math.floor(rnd() * 900) / 10, offset_ms: Math.floor(rnd() * 120 - 60) / 10, share_early: 0.5, slider_breaks: miss % 3, tails_dropped: miss, ticks_missed: 0, wrong_note_misses: 0, extra_presses: 3, press_dist_mean_radii: 0.4 }),

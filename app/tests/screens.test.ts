@@ -57,3 +57,20 @@ describe("board names", () => {
     }
   });
 });
+
+describe("the map's level with each play", () => {
+  it("comes with the made-up plays, and a play's value never passes it", async () => {
+    const { listPlays, mapLevel, mapLevelUnsure, boardValue } = await import("../src/data/plays");
+    const plays = await listPlays({ user_id: 1234567, username: "x" } as never);
+    const with_level = plays.filter((p) => mapLevel(p, "general") !== null);
+    expect(with_level.length).toBeGreaterThan(10);
+    for (const p of plays) {
+      const level = mapLevel(p, "general");
+      if (!p.scored) expect(level).toBeNull();
+      const value = boardValue(p, "general");
+      if (level !== null && value !== null) expect(value).toBeLessThanOrEqual(level + 0.5);
+      expect(mapLevel(p, "no_such_board")).toBeNull();
+    }
+    expect(plays.some((p) => mapLevelUnsure(p, "general"))).toBe(true);
+  });
+});

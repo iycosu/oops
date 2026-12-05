@@ -2177,7 +2177,7 @@ export function inspectMap(map: { map_hash: string; beatmap_id: number | null; a
     replay_hash: "", user_id: 0, online_id: null, date: Date.now() / 1000, rank: null, accuracy: null, max_combo: null,
     mods: JSON.stringify((mods.match(/.{2}/g) ?? []).map((acronym) => ({ acronym }))), statistics: null, off_boards: null, in_lazer: true, archived: 0,
     map_hash: map.map_hash, beatmap_id: map.beatmap_id, artist: map.artist, title: map.title, difficulty_name: map.difficulty_name, bpm: map.bpm, length_ms: map.length_ms,
-    ar: null, cs: null, od: null, map_archived: null, map_status: map.status, stats: null, scored: null, pp: null, pp_why: null,
+    ar: null, cs: null, od: null, map_archived: null, map_status: map.status, stats: null, scored: null, pp: null, pp_why: null, map_level: null, map_level_low_confidence: null,
   };
   return inspect(alone, false, mods);
 }

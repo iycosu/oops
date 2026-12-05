@@ -888,6 +888,11 @@ pub struct PlayRow {
     pub pp: Option<f64>,
     /// why there is no pp: failed, mod, map, map_gone, score. None while not worked out yet, or when there is a number.
     pub pp_why: Option<String>,
+    /// the level of the play's map under the play's mods on each board (JSON, by board id), as the core
+    /// that valued the play worked it out; None until the play is valued
+    pub map_level: Option<String>,
+    /// the boards on which the core marks that level as less sure (JSON), when it says so
+    pub map_level_low_confidence: Option<String>,
 }
 
 /// Every play of the chosen player, newest first.
@@ -897,10 +902,13 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
             "SELECT p.replay_hash, p.user_id, p.online_id, p.date, p.rank, p.accuracy, p.max_combo, p.mods,
                     p.statistics, p.off_boards, p.in_lazer, p.archived, p.map_hash,
                     m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.ar, m.cs, m.od,
-                    m.archived, m.status, j.header, pp.pp, pp.why, j.scored
+                    m.archived, m.status, j.header, pp.pp, pp.why, j.scored,
+                    json_extract(s.summary, '$.map_level'), json_extract(s.summary, '$.map_level_low_confidence')
              FROM plays p LEFT JOIN maps m ON m.map_hash = p.map_hash
                           LEFT JOIN judged j ON j.replay_hash = p.replay_hash
                           LEFT JOIN pp ON pp.replay_hash = p.replay_hash
+                          LEFT JOIN map_summaries s ON j.scored IS NOT NULL
+                               AND s.key = json_extract(j.scored, '$.map_key') AND s.stamp = j.stamp
              WHERE p.owner_id = ?1
              ORDER BY p.date DESC, p.replay_hash",
         )
@@ -936,6 +944,8 @@ pub fn plays(conn: &Connection, owner_id: i64) -> Result<Vec<PlayRow>, String> {
                 pp: r.get(25)?,
                 pp_why: r.get(26)?,
                 scored: r.get(27)?,
+                map_level: r.get(28)?,
+                map_level_low_confidence: r.get(29)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1568,6 +1578,19 @@ mod tests {
         assert!(level_inputs(&conn, 5, "s2").unwrap().is_empty());
         // the list of plays carries the values too
         assert_eq!(plays(&conn, 5).unwrap().iter().filter(|p| p.scored.is_some()).count(), 2);
+        // and, once the map's summary is kept, the map's level under the play's mods: only from the core that valued the play
+        assert!(plays(&conn, 5).unwrap().iter().all(|p| p.map_level.is_none()));
+        save_map_summary(&conn, r#"["m1","HDDT",""]"#, "m1", "s1", r#"{"map_level":{"aim":900}}"#, 3).unwrap();
+        assert!(plays(&conn, 5).unwrap().iter().all(|p| p.map_level.is_none()));
+        save_map_summary(&conn, r#"["m1","NM",""]"#, "m1", "s1", r#"{"map_level":{"aim":700.5},"map_level_low_confidence":{"aim":true}}"#, 3).unwrap();
+        let listed = plays(&conn, 5).unwrap();
+        let of = |h: &str| listed.iter().find(|p| p.replay_hash == h).unwrap();
+        assert_eq!(of("aaaa").map_level.as_deref(), Some(r#"{"aim":700.5}"#));
+        assert_eq!(of("aaaa").map_level_low_confidence.as_deref(), Some(r#"{"aim":true}"#));
+        assert_eq!(of("cccc").map_level.as_deref(), Some(r#"{"aim":700.5}"#));
+        assert!(of("bbbb").map_level.is_none());
+        save_map_summary(&conn, r#"["m1","NM",""]"#, "m1", "s2", r#"{"map_level":{"aim":1.0}}"#, 4).unwrap();
+        assert!(plays(&conn, 5).unwrap().iter().all(|p| p.map_level.is_none()));
         // map summaries: kept per key, replaced by a newer one, found by map
         save_map_summary(&conn, r#"["m1","NM",""]"#, "m1", "s1", r#"{"map_level":{"aim":700}}"#, 3).unwrap();
         save_map_summary(&conn, r#"["m1","HDDT",""]"#, "m1", "s1", r#"{"map_level":{"aim":900}}"#, 3).unwrap();
