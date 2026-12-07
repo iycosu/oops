@@ -92,6 +92,37 @@ def load_entry(cache, key):
         return None
 
 
+def tables_file(cache):
+    """One file with every cached map's 'expected' table (what levels needs of a map), under the same stamp as the entries."""
+    return entry_file(cache, ["", "", ""]).parent.parent / "levels-tables.json.gz"
+
+
+def load_tables(cache):
+    import gzip
+
+    try:
+        with gzip.open(tables_file(cache), "rt", encoding="utf-8") as h:
+            got = json.load(h)
+        return got if isinstance(got, dict) else {}
+    except Exception:  # noqa: BLE001 - missing or damaged: it is made again from the map entries
+        return {}
+
+
+def save_tables(cache, tables):
+    import gzip
+    import os
+
+    f = tables_file(cache)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=1) as h:
+            json.dump(tables, h, separators=(",", ":"))
+        os.replace(tmp, f)  # whole or not at all
+    except OSError:
+        pass  # only a shortcut: the levels are right without it
+
+
 def save_entry(cache, entry):
     import gzip
     import os
@@ -323,14 +354,24 @@ def levels_now(data, cache):
     "facts": {replay sha256: {"map_status", "signed_in"}}, "as_of": seconds or null}."""
     import oops
 
+    # Each map's table is copied once into one file beside the map entries, so that working the levels out
+    # again (after every new play) does not open every map's own file: only maps not in it yet are opened.
+    kept = load_tables(cache)
+    known = len(kept)
     tables = {}
     for p in data["plays"]:
         key = p.get("map_key")
         if not key or tuple(key) in tables:
             continue
-        entry = load_entry(cache, key)
-        if entry is not None and entry.get("scored"):
-            tables[tuple(key)] = entry["expected"]
+        name = json.dumps(list(key), separators=(",", ":"))
+        if name not in kept:
+            entry = load_entry(cache, key)
+            if entry is None or not entry.get("scored"):
+                continue
+            kept[name] = entry["expected"]
+        tables[tuple(key)] = kept[name]
+    if len(kept) > known:
+        save_tables(cache, kept)
     out = oops.levels(data["plays"], tables, release(), facts=data.get("facts") or None, as_of=data.get("as_of"))
     rel = release()
     return {"stamp": stamp(), "board_list": [{"id": b["id"], "name": b["name"]} for b in rel["boards"]["boards"] if b.get("shown", True)],
