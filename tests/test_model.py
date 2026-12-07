@@ -98,6 +98,22 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     code, lv = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache))
     assert code == 0 and lv["ok"]
     assert [b["id"] for b in lv["board_list"]][0] == "general" and len(lv["board_list"]) == 9
+    # the maps' tables were copied into one file; with it the levels come out the same without any map entry
+    side = list(cache.rglob("levels-tables.json.gz"))
+    assert len(side) == 1 and side[0].parent == files[0].parent.parent
+    hidden = tmp_path / "hidden"
+    files[0].parent.parent.rename(hidden)
+    side[0].parent.mkdir(parents=True)
+    (hidden / side[0].name).rename(side[0])
+    code, again_lv = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache))
+    assert code == 0 and again_lv["boards"] == lv["boards"] and again_lv.get("left_out") == lv.get("left_out")
+    # a damaged copy is ignored: plays whose map entry is gone are then left out, and nothing breaks
+    side[0].write_bytes(b"not a file")
+    code, without = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache))
+    assert code == 0 and without["ok"] and without["boards"] != lv["boards"]
+    side[0].unlink()
+    side[0].parent.rmdir()
+    hidden.rename(files[0].parent.parent)
     assert "map_status" in lv["reasons"][good[0]["id"]]
     assert "map_status_unknown" in lv["reasons"][good[1]["id"]]
     general = lv["boards"]["general"]

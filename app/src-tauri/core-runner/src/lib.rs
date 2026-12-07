@@ -884,7 +884,9 @@ pub fn levels_update(
         serde_json::json!({ "plays": plays, "facts": facts, "as_of": null }).to_string(),
     )
     .map_err(|e| format!("can't write {}: {e}", file.display()))?;
-    let answer = core.in_background().run(&[
+    // not in the background: the screens wait for this, and at the lowest priority it can take many
+    // times longer while a game is running (it is a second or two of work)
+    let answer = core.run(&[
         "levels".into(),
         "--plays".into(),
         file.clone().into(),
@@ -941,9 +943,8 @@ pub fn skill_stats(
         serde_json::json!({ "blocks": blocks, "groups": groups, "levels": levels }).to_string(),
     )
     .map_err(|e| format!("can't write {}: {e}", file.display()))?;
-    let answer =
-        core.in_background()
-            .run(&["skill-stats".into(), "--input".into(), file.clone().into()]);
+    // not in the background either: the Skills page is open and waiting for these
+    let answer = core.run(&["skill-stats".into(), "--input".into(), file.clone().into()]);
     let _ = std::fs::remove_file(&file);
     answer
 }
