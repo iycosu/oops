@@ -305,10 +305,7 @@ function allView(): HTMLElement {
       })
     : plays;
   const list = sorted(found);
-  const out = el("div", {}, [
-    el("p", { class: "sb-meta" }, [words.length ? `${num(list.length)} of ${num(plays.length)} plays` : `${num(plays.length)} plays`]),
-    table(list.slice(0, shown), true),
-  ]);
+  const out = el("div", {}, [table(list.slice(0, shown), true)]);
   if (list.length > shown) {
     const more = el("button", { type: "button", class: "set-button", textContent: `Show ${Math.min(PAGE, list.length - shown)} more` });
     more.addEventListener("click", () => {
@@ -317,6 +314,8 @@ function allView(): HTMLElement {
     });
     out.append(more);
   }
+  // iyc 2026-12-08: the counts sit at the bottom of the page; this one only while searching (the totals are below)
+  if (words.length) out.append(el("p", { class: "sb-meta" }, [`${num(list.length)} of ${num(plays.length)} plays`]));
   return out;
 }
 
@@ -499,7 +498,8 @@ function summarise() {
   const gone = plays.filter((p) => !p.in_lazer).length;
   const parts = [`${num(plays.length)} plays in ${num(grouped.length)} sessions`];
   if (gone) parts.push(`${num(gone)} deleted from osu!lazer and kept here`);
-  status(parts.join(" · "));
+  q("#sb-count").textContent = parts.join(" · "); // at the bottom of the page (iyc 2026-12-08)
+  status("");
 }
 
 /** Changes when the list of plays, or what is known about them, changes. */
@@ -573,7 +573,7 @@ export async function refreshPlays() {
     // Redraw only if something changed, so a quiet check never moves the list under the player.
     if (fingerprint(plays) !== before || !q("#sb-body").hasChildNodes() || !plays.length) paint();
     summarise();
-    if (result.new) status(`${num(result.new)} new ${result.new === 1 ? "play" : "plays"} · ${q("#sb-status").textContent}`);
+    if (result.new) status(`${num(result.new)} new ${result.new === 1 ? "play" : "plays"}`);
   } catch (err) {
     // osu!lazer couldn't be read: still show what the app already has
     try {
@@ -665,6 +665,7 @@ export function initSessions(panel: HTMLElement) {
       "New plays appear here on their own within about 20 seconds of osu!lazer saving them. Click a column heading to sort, a play to open it in the Play inspector, or the pink O! beside a map's name to open the map in osu!. What the columns mean: ",
       termLink("pp", "pp"), ", ", termLink("oops-level", "oO!ps"), ", ", termLink("ur", "UR"), ", ", termLink("hits", "300 / 100 / 50 / miss"), ", ", termLink("grade", "grade"), ", ", termLink("bpm-length", "BPM and length"), ", ", termLink("session", "session"), ".",
     ]),
+    el("p", { class: "hint", id: "sb-count" }), // the totals, last on the page (iyc 2026-12-08)
   );
   sortDown = true; // the list of all plays starts newest first
   paint();
