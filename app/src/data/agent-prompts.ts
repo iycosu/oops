@@ -44,9 +44,14 @@ THE GAME, BRIEFLY
 You know osu!. These are the points that matter here:
 - Only the osu! standard mode (circles and sliders with a cursor). No taiko,
   catch or mania.
-- The player uses osu!lazer, not osu!stable. Lazer scores sliders differently
-  (slider ends and ticks count), so accuracy and miss counts are not comparable
-  with numbers from stable or from older guides.
+- Every play is judged by osu!lazer's rules, whichever game it was played in.
+  Lazer scores sliders differently (slider ends and ticks count), so accuracy
+  and miss counts are not comparable with numbers from stable or from older
+  guides.
+- The app normally reads osu!lazer. If settings.json has a file_source of kind
+  "stable", it reads an osu!stable installation instead: then only passed
+  plays have replays, the library table is not filled from stable, and the
+  player's id is a number below zero made by the app from the player's name.
 - A "map" here always means one difficulty, identified by its beatmap id. A
   beatmap set (a song with several difficulties) has a different id; never use
   that one.
@@ -81,7 +86,7 @@ WHAT oO!ps MEASURES
   and plays with mods the model does not read are kept off (the reason is stored).
 - pp and stars are also stored, worked out on this computer by osu!'s published
   formula. They are osu!'s measure, not the model's.
-- The app only sees plays that left a replay in osu!lazer. Quits, retries and
+- The app only sees plays that left a replay in the game it reads. Quits, retries and
   most failed attempts leave none. Real time played is higher than what you see.
 
 THE FILES
@@ -91,7 +96,7 @@ In %APPDATA%\app.oops.desktop:
 - settings.json  App settings, including which player is chosen.
 - archive\       The app's own copies of replays and beatmap files, stored by
                  hash under archive\files\<a>\<ab>\<hash>. You rarely need these.
-- model-cache\, work\, lazer\   The app's working files. Leave them alone.
+- model-cache\, work\, lazer\, stable\   The app's working files. Leave them alone.
 
 TABLES IN oops.db
 Times are seconds since 1970, UTC, unless said otherwise. Several columns hold

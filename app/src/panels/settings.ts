@@ -19,6 +19,7 @@ import { checkCore, loadLevels, exportPlays, guestPlaysOn, setGuestPlays, judgeW
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untrimAll } from "../data/storage";
 import { loadTrainerData } from "../data/trainer";
+import { sourceChooser } from "./source";
 
 export async function initSettings(panel: HTMLElement) {
   const status = document.createElement("p");
@@ -122,6 +123,17 @@ export async function initSettings(panel: HTMLElement) {
   guestNote.textContent =
     "Guest plays are the ones osu!lazer saved while nobody was signed in. Switch this on only if those were you: the app can't tell who was playing. They show in your lists marked \"Played on the guest account\" and are valued like any play, but, like every signed-out play, they never move your levels or boards. Plays the app has already brought in are kept if you switch this off again; it only stops bringing in new ones.";
   playerBox.append(playerHead, playerNow, playerNote, guestRow, guestNote);
+
+  // Where plays are read from: osu!lazer, or an osu!stable installation
+  const sourceBox = document.createElement("section");
+  sourceBox.className = "ci-sub";
+  const sourceHead = document.createElement("h2");
+  sourceHead.textContent = "Where plays are read from";
+  const sourceNote = document.createElement("p");
+  sourceNote.className = "hint";
+  sourceNote.textContent = "oO!ps reads osu!lazer's files unless you point it at an osu!stable installation here. After a change it asks which player you are again, because each game lists its own players.";
+  // a new source has its own players: the player must be chosen again, with no way round it
+  sourceBox.append(sourceHead, sourceNote, sourceChooser(() => void openPlayerPicker(false)));
 
   // Text size
   const sizeBox = document.createElement("section");
@@ -477,7 +489,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, sourceBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());

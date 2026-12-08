@@ -4,7 +4,7 @@ Read this before changing anything. It holds the project's standing rules, who o
 
 ## Rules that are never broken
 
-- **The osu! game folders are read-only.** Never write, move or delete anything in them. The app only reads osu!lazer's files; it never reads the game's memory and shows nothing during a map.
+- **The osu! game folders are read-only.** Never write, move or delete anything in them. The app only reads osu!'s files (osu!lazer's, or an osu!stable installation the player chose in Settings); it never reads the game's memory and shows nothing during a map.
 - **No osu! website or API use** without the owner deciding so for that case. No scraping. No re-hosting of beatmaps or raw replays. Nothing that makes the app look official.
 - **Never commit** replays, beatmaps, the lazer database, check-in data, API keys, the `lazer-sr` DLLs, or any player's plays. Test data lives in the private repository `iycosu/oops-test-data`.
 - **Never change the model.** Everything under `core/` except the app-owned files listed below is copied unchanged from the model's own home, by the session that handles the core. A change there is undone by the next copy and breaks the reference check.
@@ -47,7 +47,7 @@ From `app/`:
 From the repository root, with the private test data cloned and `OOPS_TEST_DATA` pointing at it:
 
 - `python3 -m pytest -q tests` (the core as the app calls it)
-- `cargo test` in `app/src-tauri/db`, `lazer-reader`, `core-runner`, `store-core`, `links`
+- `cargo test` in `app/src-tauri/db`, `lazer-reader`, `stable-reader`, `core-runner`, `store-core`, `links`
 
 `app/src-tauri/src/lib.rs` (the commands the screens call) compiles only on GitHub's Windows builder. A change there is unproven until a build.
 

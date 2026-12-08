@@ -1,0 +1,60 @@
+/* The choice of osu!lazer or osu!stable as the place plays are read from (Settings, and the player window). */
+
+.src-box {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+}
+
+.src-stable {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.src-stable[hidden] {
+  display: none;
+}
+
+.src-stable label {
+  font-size: 0.9rem;
+}
+
+.src-row {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.src-row input {
+  flex: 1 1 22rem;
+  min-width: 0;
+  padding: 0.4rem 0.55rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.src-status:empty {
+  display: none;
+}
+
+.src-notes {
+  margin: 0.2rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+  display: grid;
+  gap: 0.25rem;
+}
+
+.src-details summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.src-details[open] summary {
+  margin-bottom: 0.6rem;
+}

@@ -22,11 +22,12 @@ Only osu!standard is covered.
 |---|---|
 | `core/` | The scoring core: one replay and its map in, the play's values and per-note breakdown out, from a pinned model version. |
 | `lazer_reader/` | Reads a player's own scores and maps from their osu!lazer files. Read only. |
+| `app/src-tauri/stable-reader/` | Reads saved replays and the beatmap list from an osu!stable installation the player chose in Settings. Read only. Not actively maintained. |
 | `app/` | The desktop app's screens: dashboard and trainer. |
 
 ## Rules this project keeps
 
-- The app reads osu!lazer's files only. It never reads the game's memory and shows nothing during a map.
+- The app reads osu!'s files only: osu!lazer's, or an osu!stable installation the player chose in Settings. It never reads the game's memory and shows nothing during a map. Every replay is judged by lazer's rules, whichever game it came from.
 - It never writes to the osu! folders.
 - No osu! API use, no website scraping, no re-hosting of beatmaps or raw replays.
 - The app talks only to the oO!ps server, and uploads only when the player asks.
