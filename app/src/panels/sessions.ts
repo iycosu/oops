@@ -33,6 +33,8 @@ import { currentPlayer } from "./player";
 import { fittedTable } from "./fit-columns";
 import { toneClass } from "./grade-tone";
 import { hasLevelDots, levelDots, levelRange } from "./level-dots";
+import type { Attempt } from "../data/attempts";
+import { attemptButton, attemptName, attemptText, attemptToggle, attemptsBetween, attemptsNote, isAttempt, mapNumbers, mixIn, reloadAttempts, sessionWindow, shownAttempts, showingAttempts } from "./attempt-rows";
 
 type View = "sessions" | "all";
 // "b:<board id>" sorts by a play's value on one board (the nine columns of the oO!ps "All" choice)
@@ -223,6 +225,36 @@ function playRow(p: Play, withDay: boolean): HTMLTableRowElement {
   return row;
 }
 
+/** An attempt among the plays: when, the map and its O!, and how long it was played. Nothing opens on a click. */
+function attemptRow(a: Attempt, withDay: boolean, numbers: Map<string, number>): HTMLTableRowElement {
+  const line = el("div", { class: "sb-mapline" }, [el("span", { class: "sb-mapname" }, [attemptName(a)])]);
+  const inGame = attemptButton(a, numbers, status);
+  if (inGame) line.append(inGame);
+  line.append(el("span", { class: "sb-tag at-tag" }, [attemptText(a)]));
+  const row = el("tr", { class: "sb-row at-row" });
+  for (const c of columns()) {
+    const cell =
+      c.key === "date" ? el("td", { class: "n" }, [withDay ? `${shortDay(a.started_at)} ${clock(a.started_at)}` : clock(a.started_at)])
+      : c.key === "map" ? el("td", { class: "sb-map", title: attemptName(a) }, [line])
+      : el("td");
+    cell.dataset.col = c.key;
+    row.append(cell);
+  }
+  return row;
+}
+
+function attemptBox(a: Attempt, withDay: boolean, numbers: Map<string, number>): HTMLElement {
+  const line = el("div", { class: "sb-mapline pb-map" }, [el("span", { class: "sb-mapname" }, [attemptName(a)])]);
+  const inGame = attemptButton(a, numbers, status);
+  if (inGame) line.append(inGame);
+  const box = el("div", { class: "pb-box at-box" }, [
+    el("div", { class: "pb-when" }, [withDay ? shortDay(a.started_at) : "", el("strong", {}, [clock(a.started_at)])]),
+    el("div", { class: "pb-main" }, [line, el("div", { class: "pb-facts" }, [el("span", { class: "sb-tag at-tag" }, [attemptText(a)])])]),
+  ]);
+  box.title = attemptName(a);
+  return box;
+}
+
 // When the window is too narrow for every column, these step aside one by one, in this order (iyc's order).
 const DROP_ORDER = [
   { key: "miss", label: "300 / 100 / 50 / miss" },
@@ -310,7 +342,8 @@ function playBox(p: Play, withDay: boolean): HTMLElement {
 }
 
 /** The plays as boxes, with a "Sort by" in place of the table's column headings. */
-function boxes(list: Play[], withDay: boolean): HTMLElement {
+function boxes(list: (Play | Attempt)[], withDay: boolean): HTMLElement {
+  const numbers = mapNumbers(plays);
   const pick = el("select", { class: "pb-sortby" });
   pick.setAttribute("aria-label", "Sort by");
   for (const c of columns()) pick.append(el("option", { value: c.key, textContent: c.label, selected: c.key === sortKey }));
@@ -328,11 +361,11 @@ function boxes(list: Play[], withDay: boolean): HTMLElement {
   });
   return el("div", {}, [
     el("div", { class: "pb-sort" }, [el("span", { class: "hint" }, ["Sort by"]), pick, dir]),
-    el("div", { class: "pb-list" }, list.map((p) => playBox(p, withDay))),
+    el("div", { class: "pb-list" }, list.map((p) => (isAttempt(p) ? attemptBox(p, withDay, numbers) : playBox(p, withDay)))),
   ]);
 }
 
-function table(list: Play[], withDay: boolean): HTMLElement {
+function table(list: (Play | Attempt)[], withDay: boolean): HTMLElement {
   if (layout === "boxes") return boxes(list, withDay);
   const head = el("tr");
   for (const c of columns()) {
@@ -351,7 +384,8 @@ function table(list: Play[], withDay: boolean): HTMLElement {
     th.dataset.col = c.key;
     head.append(th);
   }
-  const tableEl = el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => playRow(p, withDay)))]);
+  const numbers = mapNumbers(plays);
+  const tableEl = el("table", { class: "sb-table" }, [el("thead", {}, [head]), el("tbody", {}, list.map((p) => (isAttempt(p) ? attemptRow(p, withDay, numbers) : playRow(p, withDay))))]);
   return fittedTable(tableEl, DROP_ORDER);
 }
 
@@ -387,11 +421,15 @@ function sessionsView(): HTMLElement {
     list.append(item);
   });
   const s = grouped[picked];
+  const [from, to] = sessionWindow(grouped, s);
+  const tries = attemptsBetween(from, to);
+  const triesText = tries.length ? ` · ${num(tries.length)} ${tries.length === 1 ? "attempt" : "attempts"} not saved` : "";
   const detail = el("div", { class: "sb-detail" }, [
-    el("p", { class: "sb-meta" }, [`${day(s.start)}, ${clock(s.start)} to ${clock(s.end)} · ${sessionSummary(s)}`]),
+    el("p", { class: "sb-meta" }, [`${day(s.start)}, ${clock(s.start)} to ${clock(s.end)} · ${sessionSummary(s)}${triesText}`]),
     // one scale for every session (iyc: "make sure the scale doesn't change when you change session")
     ...(hasLevelDots(s.plays) ? [levelDots(s.plays, levelRange(plays))] : []),
-    table(sorted(s.plays), false),
+    table(mixIn(sorted(s.plays), tries, sortKey === "date", sortDown, (p) => p.date), false),
+    ...[attemptsNote()].filter((n): n is HTMLElement => !!n),
   ]);
   return el("div", { class: "sb-wrap" }, [list, detail]);
 }
@@ -404,7 +442,8 @@ function allView(): HTMLElement {
         return words.every((w) => text.includes(w));
       })
     : plays;
-  const list = sorted(found);
+  const tries = shownAttempts().filter((a) => words.every((w) => attemptName(a).toLowerCase().includes(w)));
+  const list = mixIn(sorted(found), tries, sortKey === "date", sortDown, (p) => p.date);
   const out = el("div", {}, [table(list.slice(0, shown), true)]);
   if (list.length > shown) {
     const more = el("button", { type: "button", class: "set-button", textContent: `Show ${Math.min(PAGE, list.length - shown)} more` });
@@ -415,7 +454,9 @@ function allView(): HTMLElement {
     out.append(more);
   }
   // iyc 2026-12-08: the counts sit at the bottom of the page; this one only while searching (the totals are below)
-  if (words.length) out.append(el("p", { class: "sb-meta" }, [`${num(list.length)} of ${num(plays.length)} plays`]));
+  if (words.length) out.append(el("p", { class: "sb-meta" }, [`${num(found.length)} of ${num(plays.length)} plays${tries.length ? `, ${num(tries.length)} ${tries.length === 1 ? "attempt" : "attempts"}` : ""}`]));
+  const note = attemptsNote();
+  if (note) out.append(note);
   return out;
 }
 
@@ -625,6 +666,7 @@ function watchLazer() {
   watching = true;
   setInterval(async () => {
     if (syncing || !currentPlayer()) return;
+    if (showingAttempts()) reloadAttempts(); // retries leave no save, so osu!lazer's database doesn't change for them
     try {
       const stamp = await lazerStamp();
       if (stamp !== null && stamp !== seenStamp) await refreshPlays();
@@ -674,6 +716,7 @@ export async function refreshPlays() {
     if (fingerprint(plays) !== before || !q("#sb-body").hasChildNodes() || !plays.length) paint();
     summarise();
     if (result.new) status(`${num(result.new)} new ${result.new === 1 ? "play" : "plays"}`);
+    reloadAttempts(); // a saved play turns its attempt into a play
   } catch (err) {
     // osu!lazer couldn't be read: still show what the app already has
     try {
@@ -774,7 +817,7 @@ export function initSessions(panel: HTMLElement) {
   const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
   ppLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, look, worthPicker(), searchBox, refresh, osuLegend()]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, look, worthPicker(), attemptToggle(), searchBox, refresh, osuLegend()]),
     statusLine,
     judgeLine,
     ppLine,
@@ -797,5 +840,7 @@ export function initSessions(panel: HTMLElement) {
   });
   document.addEventListener("oops:guests-changed", () => refreshPlays()); // guest plays were switched on or off: read osu!lazer again
   document.addEventListener("oops:worth-changed", paint); // the choice may be made on another screen
+  document.addEventListener("oops:attempts-loaded", paint); // ticked or unticked, or new attempts read
+  reloadAttempts();
   watchLazer();
 }

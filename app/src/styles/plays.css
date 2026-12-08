@@ -390,3 +390,17 @@
 .sb-table .sb-row.chosen td {
   background: color-mix(in srgb, var(--text) 10%, transparent);
 }
+
+/* Attempts among the plays (iyc 2026-12-08): greyed, and nothing opens on a click (only the O!). Also in Current session. */
+.at-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.at-toggle[hidden] { display: none; }
+.at-toggle input { margin: 0; accent-color: var(--accent); }
+.sb-table .at-row { cursor: default; }
+.sb-table .at-row td { color: var(--muted); }
+.sb-table .at-row:hover td { background: transparent; }
+.sb-table :where(tbody tr.at-row:nth-child(even)) td { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.at-row .sb-mapname { font-style: italic; }
+.at-tag { color: var(--muted); }
+.pb-box.at-box { cursor: default; opacity: 0.7; grid-template-columns: 92px minmax(0, 1fr); }
+.pb-box.at-box:hover { background: var(--panel); }
+.at-box .sb-mapname { font-style: italic; }
