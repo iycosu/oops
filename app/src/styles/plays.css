@@ -230,3 +230,134 @@
 .sb-detail .cs-dots {
   margin: 4px 0 16px;
 }
+
+/* ---- Plays as boxes: one box per play ---- */
+.pb-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+
+.pb-sortby {
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.pb-list {
+  display: grid;
+  gap: 6px;
+}
+
+.pb-box {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.pb-box:hover {
+  background: var(--hover);
+}
+
+.pb-box.chosen {
+  border-color: var(--accent);
+}
+
+.pb-when {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-when strong {
+  font-size: 15px;
+  color: var(--text);
+}
+
+.pb-main {
+  min-width: 0;
+}
+
+.pb-map {
+  max-width: none; /* the table's limit on map names; a box gives the name its whole line */
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pb-facts .sb-tag {
+  margin-left: 0;
+}
+
+.pb-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-mods {
+  font-weight: 600;
+}
+
+.pb-grade {
+  display: inline-block;
+  width: 34px;
+  font-weight: 700;
+  text-align: center;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+
+.pb-acc {
+  font-weight: 600;
+}
+
+.pb-label {
+  margin-right: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pb-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-value .pb-label {
+  margin: 0;
+  font-weight: 400;
+}
+
+.pb-value .sb-top3 {
+  font-size: 13px;
+}
+
+/* oO!ps "All": nine small labelled numbers, three a row */
+.pb-boards {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 2px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

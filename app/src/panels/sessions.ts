@@ -233,7 +233,107 @@ const DROP_ORDER = [
   { key: "grade", label: "Grade" },
 ];
 
+// ---- the plays as boxes (iyc 2026-12-08: "i meant a more each play being a box") ----
+
+/** Table or boxes, chosen on the page and remembered. */
+let layout: "table" | "boxes" = (() => {
+  try {
+    return localStorage.getItem("oops.playsLayout") === "boxes" ? "boxes" : "table";
+  } catch {
+    return "table";
+  }
+})();
+
+/** A table cell's contents, moved into a span that keeps its classes (its colours). */
+function inside(cell: HTMLElement): HTMLElement {
+  const span = el("span", { class: cell.className.replace(/\bn\b/, "").trim() });
+  if (cell.title) span.title = cell.title;
+  span.append(...cell.childNodes);
+  return span;
+}
+
+/** One labelled number in a box's lower line, e.g. "UR 102.4". Empty when there is nothing to show. */
+function fact(label: string, value: HTMLElement | string): HTMLElement[] {
+  const text = typeof value === "string" ? value : value.textContent ?? "";
+  if (!text.trim()) return [];
+  return [el("span", { class: "pb-fact" }, [el("span", { class: "pb-label" }, [label]), typeof value === "string" ? value : value])];
+}
+
+function playBox(p: Play, withDay: boolean): HTMLElement {
+  const h = hits(p);
+  const st = storedStats(p);
+  const b = bpm(p);
+  // the name, the O! and the tags, as in the table
+  const line = el("div", { class: "sb-mapline pb-map" }, [el("span", { class: "sb-mapname" }, [mapName(p)])]);
+  const inGame = osuButton(p.title ? p.beatmap_id : null, status);
+  if (inGame) line.append(inGame);
+  // the tags go on the line of facts, so the map's name keeps the top line to itself (and its O!)
+  const tags: HTMLElement[] = [];
+  const statusTag = mapStatusTag(p);
+  if (statusTag) tags.push(el("span", { class: "sb-tag" }, [`${statusTag} map`]));
+  if (p.off_boards) tags.push(el("span", { class: "sb-tag" }, [OFF_BOARDS_REASONS[p.off_boards] ?? "Not counted"]));
+  if (!p.in_lazer) tags.push(el("span", { class: "sb-tag" }, ["Deleted from osu!lazer"]));
+  const mods = modList(p).join(" ");
+  const facts = el("div", { class: "pb-facts" }, [
+    ...(mods ? [el("span", { class: "pb-mods" }, [mods])] : []),
+    el("span", { class: `pb-grade ${toneClass(p)}` }, [grade(p) || "–"]),
+    el("span", { class: `pb-acc ${toneClass(p)}` }, [p.accuracy === null ? "" : `${(p.accuracy * 100).toFixed(2)}%`]),
+    el("span", { class: "pb-hits" }, [hit(h.great, "h300"), " / ", hit(h.ok, "h100"), " / ", hit(h.meh, "h50"), " / ", hit(h.miss, "sb-miss")]),
+    ...fact("combo", p.max_combo === null ? "" : `${num(p.max_combo)}x`),
+    ...fact("UR", typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""),
+    ...fact("BPM", b === null ? "" : String(Math.round(b))),
+    ...fact("length", lengthText(p)),
+    ...tags,
+  ]);
+  // the right-hand side: pp, General, the top 3 boards, or all nine boards
+  const value =
+    worth === "oops" && oopsShow === "all"
+      ? el("div", { class: "pb-boards" }, BOARDS.map((bd) => el("span", { class: "pb-board" }, [el("span", { class: "pb-label" }, [bd.short]), inside(boardCell(p, bd.id))])))
+      : el("div", { class: "pb-value" }, [inside(worthCell(p)), el("span", { class: "pb-label" }, [worth === "pp" ? "pp" : oopsShow === "top3" ? "top 3 boards" : "General"])]);
+  const box = el("div", { class: p.replay_hash === chosen ? "pb-box chosen" : "pb-box", tabIndex: 0 }, [
+    el("div", { class: "pb-when" }, [withDay ? shortDay(p.date) : "", el("strong", {}, [clock(p.date)])]),
+    el("div", { class: "pb-main" }, [line, facts]),
+    value,
+  ]);
+  box.title = mapName(p);
+  const choose = () => {
+    chosen = p.replay_hash;
+    root.querySelectorAll(".pb-box.chosen").forEach((r) => r.classList.remove("chosen"));
+    box.classList.add("chosen");
+    root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: p }));
+  };
+  box.addEventListener("click", choose);
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target === box) choose();
+  });
+  return box;
+}
+
+/** The plays as boxes, with a "Sort by" in place of the table's column headings. */
+function boxes(list: Play[], withDay: boolean): HTMLElement {
+  const pick = el("select", { class: "pb-sortby" });
+  pick.setAttribute("aria-label", "Sort by");
+  for (const c of columns()) pick.append(el("option", { value: c.key, textContent: c.label, selected: c.key === sortKey }));
+  pick.addEventListener("change", () => {
+    sortKey = pick.value as SortKey;
+    sortDown = sortKey !== "map" && sortKey !== "mods";
+    paint();
+  });
+  const dir = el("button", { type: "button", class: "set-button", textContent: sortDown ? "Highest first" : "Lowest first", title: "Turn the order around" });
+  if (sortKey === "date") dir.textContent = sortDown ? "Newest first" : "Oldest first";
+  if (sortKey === "map" || sortKey === "mods") dir.textContent = sortDown ? "Z to A" : "A to Z";
+  dir.addEventListener("click", () => {
+    sortDown = !sortDown;
+    paint();
+  });
+  return el("div", {}, [
+    el("div", { class: "pb-sort" }, [el("span", { class: "hint" }, ["Sort by"]), pick, dir]),
+    el("div", { class: "pb-list" }, list.map((p) => playBox(p, withDay))),
+  ]);
+}
+
 function table(list: Play[], withDay: boolean): HTMLElement {
+  if (layout === "boxes") return boxes(list, withDay);
   const head = el("tr");
   for (const c of columns()) {
     const th = el("th", { class: c.numeric ? "n" : "" });
@@ -640,6 +740,24 @@ export function initSessions(panel: HTMLElement) {
       paint();
     });
   });
+  const look = el("div", { class: "ci-seg" }, (["table", "boxes"] as const).map((v) => {
+    const b = el("button", { type: "button", textContent: v === "table" ? "Table" : "Boxes" });
+    b.dataset.layout = v;
+    b.setAttribute("aria-pressed", String(layout === v));
+    b.addEventListener("click", () => {
+      layout = v;
+      try {
+        localStorage.setItem("oops.playsLayout", v);
+      } catch {
+        // not kept
+      }
+      look.querySelectorAll<HTMLButtonElement>("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.layout === layout)));
+      paint();
+    });
+    return b;
+  }));
+  look.setAttribute("role", "group");
+  look.setAttribute("aria-label", "Table or boxes");
   const searchBox = el("input", { type: "search", id: "sb-search", placeholder: "Search artist, title, difficulty or mod", hidden: true });
   searchBox.setAttribute("aria-label", "Search plays");
   searchBox.addEventListener("input", () => {
@@ -656,7 +774,7 @@ export function initSessions(panel: HTMLElement) {
   const ppLine = el("p", { class: "hint", id: "sb-pp", hidden: true });
   ppLine.setAttribute("role", "status");
   root.replaceChildren(
-    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, worthPicker(), searchBox, refresh, osuLegend()]),
+    el("div", { class: "sb-head" }, [el("h1", {}, ["Plays"]), seg, look, worthPicker(), searchBox, refresh, osuLegend()]),
     statusLine,
     judgeLine,
     ppLine,
