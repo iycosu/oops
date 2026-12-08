@@ -100,6 +100,13 @@ async fn stable_check(app: tauri::AppHandle, folder: Option<String>) -> Result<V
     serde_json::to_value(oops_stable_reader::check(&folder)).map_err(|e| e.to_string())
 }
 
+/// The plays started in osu!lazer from `from` up to `to` (unix seconds), with or without a saved replay.
+#[tauri::command]
+async fn attempts_list(app: tauri::AppHandle, from: i64, to: i64) -> Result<Value, String> {
+    let conn = open_db(&app)?;
+    serde_json::to_value(oops_db::attempts_between(&conn, from, to)?).map_err(|e| e.to_string())
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -166,6 +173,10 @@ async fn plays_sync(
             new += oops_db::sync_plays(&mut conn, user_id, SIGNED_OUT_ID, &guest, Some(oops_db::GUEST), at)?;
         }
     }
+    // Every play started, from lazer's own logs, whether or not it left a replay. Lazer deletes its logs after
+    // about a week, so they are read on every look. It never stops the plays being read: a log that can't be
+    // read now is read next time.
+    let _ = oops_db::sync_attempts(&mut conn, &osu);
     serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string())
 }
 
@@ -551,6 +562,7 @@ pub fn run() {
             lazer_players,
             lazer_stamp,
             stable_check,
+            attempts_list,
             open_link,
             core_check,
             play_judge,
