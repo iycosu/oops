@@ -23,6 +23,8 @@ export interface Attempt {
   map_text: string | null;
   /** the beatmap, when the app could tell which one it is */
   map_hash: string | null;
+  /** the beatmap's number on the osu! website (as `Play.beatmap_id`); null when the map is not known or has none */
+  beatmap_id: number | null;
   /** the saved play this attempt became; null when no replay was saved */
   replay_hash: string | null;
 }
@@ -89,6 +91,7 @@ function demoAttempts(): Attempt[] {
         closed: true,
         map_text: maps[map],
         map_hash: map === 2 ? null : `demo-map-${map}`,
+        beatmap_id: map === 2 ? null : 4100001 + map,
         replay_hash: whole ? `demo-replay-${d}-${i}` : null,
       });
       at += length + 6 + (i % 3) * 20;

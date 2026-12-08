@@ -123,7 +123,8 @@ export function mapNumbers(plays: Play[]): Map<string, number> {
 
 /** The O! for an attempt's map, when its number is known. */
 export function attemptButton(a: Attempt, numbers: Map<string, number>, onError?: (message: string) => void): HTMLButtonElement | null {
-  const id = a.map_hash ? numbers.get(a.map_hash) ?? null : null;
+  // the number that came with the attempt; failing that, the one borrowed from a saved play on the same map
+  const id = a.beatmap_id ?? (a.map_hash ? numbers.get(a.map_hash) ?? null : null);
   return osuButton(id, onError);
 }
 
