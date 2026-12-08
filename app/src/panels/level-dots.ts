@@ -1,11 +1,12 @@
 // General value against the map's level, one dot per play (iyc 2026-12-05).
 // Used by Current session (session.ts) and the session browser in Plays (sessions.ts).
 //
-// Across: the map's General level. Up: the play's General value. Both numbers are the
-// core's (boardValue, mapLevel). The core gives a clean play (nothing lost) the map's
-// level, so the dashed line where value = level is the most a map gives. The closer a
-// play came to it, the bigger its dot: the size only ranks the plays shown by how far
-// each sat below its map's level.
+// Across: the map's General level. Up: the play's General value as a share of that
+// level. Both numbers are the core's (boardValue, mapLevel); the screen only divides
+// one by the other (iyc 2026-12-08, picked over value against level, where half the
+// graph could never hold a dot). The core gives a clean play (nothing lost) the map's
+// level, so 100% is the most a map gives: a dashed line along the top. The closer a
+// play came to it, the bigger its dot, on the same scale as up the side.
 
 import { drawDots, type DotSpot } from "../charts";
 import { type Play, boardValue, hits, mapLevel, mapLevelUnsure, mapName, modList } from "../data/plays";
@@ -16,6 +17,8 @@ interface Plotted {
   play: Play;
   value: number;
   level: number;
+  /** value as a share of level, 0 to 1 (a value over its level counts as 1) */
+  share: number;
 }
 
 /** The plays that have both numbers. */
@@ -23,7 +26,7 @@ function plotted(plays: Play[]): Plotted[] {
   return plays.flatMap((play) => {
     const value = boardValue(play, "general");
     const level = mapLevel(play, "general");
-    return value === null || level === null ? [] : [{ play, value, level }];
+    return value === null || level === null || level <= 0 ? [] : [{ play, value, level, share: Math.max(0, Math.min(1, value / level)) }];
   });
 }
 
@@ -32,13 +35,23 @@ export function hasLevelDots(plays: Play[]): boolean {
   return plotted(plays).length > 0;
 }
 
+/** The scale of the graph: lowest and highest map level, and the lowest share shown. */
+export interface LevelRange {
+  level: [number, number];
+  /** the bottom of the share scale, a whole 10% below the lowest play (the top is always 100%) */
+  floor: number;
+}
+
 /**
- * The lowest and highest number (value or level) over these plays: a scale that
- * stays put while different groups of them are shown. Null when none has both.
+ * The scale over these plays: one that stays put while different groups of them
+ * are shown. Null when none has both numbers.
  */
-export function levelRange(plays: Play[]): [number, number] | null {
-  const all = plotted(plays).flatMap((p) => [p.value, p.level]);
-  return all.length ? [Math.min(...all), Math.max(...all)] : null;
+export function levelRange(plays: Play[]): LevelRange | null {
+  const list = plotted(plays);
+  if (!list.length) return null;
+  const levels = list.map((p) => p.level);
+  const lowest = Math.min(...list.map((p) => p.share));
+  return { level: [Math.min(...levels), Math.max(...levels)], floor: Math.max(0, Math.floor(lowest * 10 - 1e-9) / 10) };
 }
 
 const clock = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -48,38 +61,45 @@ const clock = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString("
  * changes. `range` fixes the scale (see levelRange); without it the scale fits
  * the plays shown. Clicking a dot opens the play in the Play inspector.
  */
-export function levelDots(plays: Play[], range?: [number, number] | null): HTMLCanvasElement {
+export function levelDots(plays: Play[], range?: LevelRange | null): HTMLCanvasElement {
   const list = plotted(plays);
   const canvas = document.createElement("canvas");
   canvas.className = "cs-dots";
   let spots: DotSpot[] = [];
   let width = -1;
   const draw = () => {
-    const below = list.map((p) => Math.max(0, p.level - p.value)); // a value over its level counts as on the line
-    const [least, most] = [Math.min(...below), Math.max(...below)];
+    const scale = range ?? levelRange(plays)!;
+    const span = 1 - scale.floor || 1;
     spots = drawDots(
       canvas,
       HEIGHT,
-      list.map((p, i) => {
+      list.map((p) => {
         const unsure = mapLevelUnsure(p.play, "general");
         const mods = modList(p.play);
         return {
           x: p.level,
-          y: p.value,
-          size: most === least ? 1 : 1 - (below[i] - least) / (most - least),
+          y: p.share,
+          size: (p.share - scale.floor) / span,
           hollow: unsure,
           title: mapName(p.play),
           rows: [
             `${clock(p.play.date)}${mods.length ? " · " + mods.join(" ") : ""}`,
+            `${Math.round(p.share * 100)}% of the map's level`,
             `General value ${Math.round(p.value)}`,
             `Map level ${Math.round(p.level)}${unsure ? " (less sure)" : ""}`,
             `${p.play.accuracy === null ? "" : (p.play.accuracy * 100).toFixed(2) + "% · "}${hits(p.play).miss} misses`,
           ],
         };
       }),
-      { across: "map's General level", up: "General value", equal: "dashed: a clean play (value = map level)" },
-      (v) => String(Math.round(v)),
-      range ?? undefined,
+      {
+        x: scale.level,
+        y: [scale.floor, 1],
+        across: "map's General level",
+        up: "General value, share of the map's level",
+        ceiling: { v: 1, name: "100%: a clean play" },
+        fmtX: (v) => String(Math.round(v)),
+        fmtY: (v) => `${Math.round(v * 100)}%`,
+      },
     );
   };
   // drawn when it gets a width (shown, window resized, text size changed); stops once replaced

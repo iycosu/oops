@@ -574,47 +574,62 @@ export interface DotSpot {
   index: number;
 }
 
+/** The scales and names of a dots graph. */
+export interface DotScale {
+  /** lowest and highest across, and up */
+  x: [number, number];
+  y: [number, number];
+  across: string;
+  up: string;
+  /** a dashed line across at this height (e.g. the most a play can reach), with its name */
+  ceiling?: { v: number; name: string };
+  fmtX?: (v: number) => string;
+  fmtY?: (v: number) => string;
+}
+
 /**
- * Dots on one shared scale across and up, with the line where the two are
- * equal drawn dashed. `range` fixes the scale (lowest, highest) so several
- * graphs can be compared; without it the scale fits the dots. Gives back where
- * each dot was drawn.
+ * Dots with their own scale across and up. Gives back where each dot was drawn,
+ * so a click can find it.
  */
-export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[], names: { across: string; up: string; equal: string }, fmt: (v: number) => string = short, range?: [number, number]): DotSpot[] {
+export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[], scale: DotScale): DotSpot[] {
   if (!dots.length) {
     nothing(canvas, height, "Nothing to show");
     return [];
   }
   const { g, W, H, box } = frame(canvas, height);
-  // one scale for both directions, so the equal line runs corner to corner; fixed when `range` is given
-  const all = dots.flatMap((d) => [d.x, d.y]);
-  let [lo, hi] = range ?? [Math.min(...all), Math.max(...all)];
-  if (hi === lo) [lo, hi] = [lo - 10, hi + 10];
-  const pad = (hi - lo) * 0.08;
-  [lo, hi] = [lo - pad, hi + pad];
-  const X = (v: number) => box.left + ((v - lo) / (hi - lo)) * (W - box.left - box.right);
-  const Y = (v: number) => H - box.bottom - ((v - lo) / (hi - lo)) * (H - box.top - box.bottom);
-  g.save();
-  g.strokeStyle = css("--muted");
-  g.setLineDash([4, 4]);
-  g.beginPath();
-  g.moveTo(X(lo), Y(lo));
-  g.lineTo(X(hi), Y(hi));
-  g.stroke();
-  g.restore();
-  // names: the dashed line's in the top left (above the line, where dots are rare), the axes' along them
+  const fx = scale.fmtX ?? short;
+  const fy = scale.fmtY ?? short;
+  let [xlo, xhi] = scale.x;
+  if (xhi === xlo) [xlo, xhi] = [xlo - 10, xhi + 10];
+  const xpad = (xhi - xlo) * 0.05;
+  const [ylo, yhi] = scale.y[1] === scale.y[0] ? [scale.y[0] - 1, scale.y[1] + 1] : scale.y;
+  const ypad = (yhi - ylo) * 0.04;
+  const X = (v: number) => box.left + ((v - (xlo - xpad)) / (xhi - xlo + 2 * xpad)) * (W - box.left - box.right);
+  const Y = (v: number) => H - box.bottom - ((v - (ylo - ypad)) / (yhi - ylo + 2 * ypad)) * (H - box.top - box.bottom);
   g.fillStyle = css("--muted");
   g.font = "11px sans-serif";
-  g.textAlign = "left";
-  g.textBaseline = "top";
-  g.fillText(names.equal, box.left + 6, box.top + 6);
+  if (scale.ceiling) {
+    const y = Y(scale.ceiling.v);
+    g.save();
+    g.strokeStyle = css("--muted");
+    g.setLineDash([4, 4]);
+    g.beginPath();
+    g.moveTo(box.left, y);
+    g.lineTo(W - box.right, y);
+    g.stroke();
+    g.restore();
+    g.textAlign = "right";
+    g.textBaseline = "bottom";
+    g.fillText(scale.ceiling.name, W - box.right - 6, y - 3);
+  }
   g.textAlign = "center";
-  g.fillText(names.across, (box.left + W - box.right) / 2, H - box.bottom + 5);
+  g.textBaseline = "top";
+  g.fillText(scale.across, (box.left + W - box.right) / 2, H - box.bottom + 5);
   g.save();
   g.translate(12, (box.top + H - box.bottom) / 2);
   g.rotate(-Math.PI / 2);
   g.textBaseline = "middle";
-  g.fillText(names.up, 0, 0);
+  g.fillText(scale.up, 0, 0);
   g.restore();
   // largest first, so a small dot is never hidden under a large one
   const order = dots.map((d, index) => ({ d, index })).sort((a, b) => b.d.size - a.d.size);
@@ -637,7 +652,7 @@ export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[],
     }
     spots.push({ x, y, r, index });
   }
-  axis(g, W, H, box, fmt(hi - pad), fmt(lo + pad), fmt(lo + pad), fmt(hi - pad));
+  axis(g, W, H, box, fy(yhi), fy(ylo), fx(xlo), fx(xhi));
   // with the pointer: the nearest dot across, if there is one close by
   setProbe(canvas, (px) => {
     let best: DotSpot | null = null;
