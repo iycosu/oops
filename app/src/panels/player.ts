@@ -1,6 +1,7 @@
 // The "Which player are you?" window. Shown on first run, and again from Settings.
 
 import { FoundPlayer, Player, SIGNED_OUT_ID, findPlayers, loadPlayer, playerLabel, savePlayer } from "../data/player";
+import { sourceChooser } from "./source";
 
 let overlay: HTMLElement | null = null;
 let current: Player | null = null;
@@ -49,7 +50,7 @@ function playerButton(p: FoundPlayer, status: HTMLElement): HTMLElement {
   const signedOut = p.user_id === SIGNED_OUT_ID;
   const b = el("button", { type: "button", class: "pl-choice" }, [
     el("span", { class: "pl-name" }, [p.username || "(no name saved)"]),
-    el("span", { class: "pl-id" }, [signedOut ? "Plays made while signed out" : `ID ${p.user_id}`]),
+    el("span", { class: "pl-id" }, [signedOut ? "Plays made while signed out" : p.user_id < 0 ? "osu!stable player" : `ID ${p.user_id}`]),
     el("span", { class: "pl-count" }, [count(p.with_replay, "replay", "replays")]),
   ]);
   if (current?.user_id === p.user_id) b.classList.add("current");
@@ -62,7 +63,7 @@ export async function openPlayerPicker(canCancel: boolean) {
   close();
   const status = el("p", { class: "hint pl-status" });
   status.setAttribute("role", "status");
-  const list = el("div", { class: "pl-list" }, [el("p", { class: "hint" }, ["Looking through your osu!lazer data…"])]);
+  const list = el("div", { class: "pl-list" }, [el("p", { class: "hint" }, ["Looking through your osu! data…"])]);
   const idInput = el("input", { type: "text", id: "pl-id", inputMode: "numeric", placeholder: "e.g. 1234567", autocomplete: "off" });
   const useId = el("button", { type: "button", class: "pl-use", textContent: "Use this ID" });
   let found: FoundPlayer[] = [];
@@ -82,11 +83,15 @@ export async function openPlayerPicker(canCancel: boolean) {
     if (e.key === "Enter") submitId();
   });
 
+  const intro = el("p", {}, ["These are the players with replays saved in your osu!lazer data, most replays first. Pick yourself."]);
+  // the other game: a player who only has osu!stable can't get past this window without it
+  const other = el("details", { class: "src-details" }, [
+    el("summary", {}, ["Playing on osu!stable? Read from it instead of osu!lazer"]),
+    sourceChooser(() => void openPlayerPicker(canCancel)),
+  ]);
   const box = el("div", { class: "pl-box" }, [
     el("h1", { id: "pl-title" }, ["Which player are you?"]),
-    el("p", {}, [
-      "These are the players with replays saved in your osu!lazer data, most replays first. Pick yourself.",
-    ]),
+    intro,
     el("p", { class: "pl-only" }, [
       "All data in oO!ps will come only from this player: everything it shows and tracks.",
     ]),
@@ -96,6 +101,7 @@ export async function openPlayerPicker(canCancel: boolean) {
       el("div", { class: "pl-manualrow" }, [idInput, useId]),
       el("p", { class: "hint" }, ["Your ID is the number at the end of your profile's address on the osu! website."]),
     ]),
+    other,
     status,
   ]);
   if (canCancel) {
@@ -116,6 +122,10 @@ export async function openPlayerPicker(canCancel: boolean) {
 
   try {
     const result = await findPlayers();
+    if (result.source === "stable") {
+      intro.textContent = "These are the players with replays saved by osu!stable, most replays first. Pick yourself.";
+      other.querySelector("summary")!.textContent = "Reading from osu!stable. Change where plays are read from";
+    }
     found = result.players.filter((p) => p.with_replay > 0);
     if (found.length) {
       list.replaceChildren(...found.map((p) => playerButton(p, status)));
@@ -130,7 +140,7 @@ export async function openPlayerPicker(canCancel: boolean) {
     const retry = el("button", { type: "button", class: "pl-use", textContent: "Try again" });
     retry.addEventListener("click", () => openPlayerPicker(canCancel));
     list.replaceChildren(
-      el("p", { class: "pl-error" }, [`Your osu!lazer data could not be read: ${err}`]),
+      el("p", { class: "pl-error" }, [`Your osu! data could not be read: ${err}`]),
       el("p", { class: "hint" }, ["You can still enter your player ID below, or try again."]),
       retry,
     );

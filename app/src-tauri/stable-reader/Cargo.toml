@@ -1,0 +1,12 @@
+[package]
+name = "oops-stable-reader"
+version = "0.1.0"
+description = "Reads a player's saved replays and beatmap list from an osu!stable installation. Read only. Kept separate from the window so it can be tested on its own."
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+oops-lazer-reader = { path = "../lazer-reader" }
+sha2 = "0.10"
+md-5 = "0.10"

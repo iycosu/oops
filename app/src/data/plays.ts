@@ -489,7 +489,7 @@ export function hits(play: Play): HitCounts {
 }
 
 export function mapName(play: Play): string {
-  if (!play.title) return "Map no longer in osu!lazer";
+  if (!play.title) return "Map no longer in osu!";
   return `${play.artist ?? "?"} - ${play.title} [${play.difficulty_name ?? "?"}]`;
 }
 

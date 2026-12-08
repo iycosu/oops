@@ -45,8 +45,15 @@ fn settings_save(app: tauri::AppHandle, setting: Value) -> Result<(), String> {
 ///
 /// Reads only: it copies lazer's database file into the app's own data
 /// folder and reads the copy. Nothing in the osu! folder is changed.
+/// (Off the window's own thread, like `plays_sync`: the first look at an
+/// osu!stable installation reads every saved replay once.)
 #[tauri::command]
-fn lazer_players(app: tauri::AppHandle) -> Result<Value, String> {
+async fn lazer_players(app: tauri::AppHandle) -> Result<Value, String> {
+    if let Some(folder) = stable_folder(&app)? {
+        // osu!stable was chosen in Settings: the players are the names in its saved replays
+        let players = oops_stable_reader::users(&folder, &store::data_dir(&app)?.join("stable"))?;
+        return Ok(serde_json::json!({ "osu_folder": folder.to_string_lossy(), "players": players, "source": "stable" }));
+    }
     let osu = lazer::osu_folder(&app)?;
     let copy = oops_lazer_reader::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
     let players = oops_lazer_reader::users(&copy)?;
@@ -60,6 +67,9 @@ fn lazer_players(app: tauri::AppHandle) -> Result<Value, String> {
 /// whether anything changed since the last look. Reads a few bytes only.
 #[tauri::command]
 fn lazer_stamp(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    if let Some(folder) = stable_folder(&app)? {
+        return Ok(oops_stable_reader::stamp(&folder));
+    }
     Ok(oops_lazer_reader::stamp(&lazer::osu_folder(&app)?))
 }
 
@@ -68,6 +78,26 @@ fn lazer_stamp(app: tauri::AppHandle) -> Result<Option<String>, String> {
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     oops_links::open(&url)
+}
+
+/// The osu!stable folder chosen in Settings as the place to read from, if
+/// one was. None: the app reads osu!lazer, as it does unless told otherwise.
+fn stable_folder(app: &tauri::AppHandle) -> Result<Option<std::path::PathBuf>, String> {
+    let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
+    Ok(oops_stable_reader::chosen_folder(&settings))
+}
+
+/// Look at a folder (or, with none given, the usual place) and say whether
+/// it is an osu!stable installation the app can read. Reads only.
+#[tauri::command]
+async fn stable_check(app: tauri::AppHandle, folder: Option<String>) -> Result<Value, String> {
+    let folder = match folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => std::path::PathBuf::from(f),
+        None => oops_stable_reader::default_folder(
+            &app.path().local_data_dir().map_err(|e| format!("can't find this PC's app data folder: {e}"))?,
+        ),
+    };
+    serde_json::to_value(oops_stable_reader::check(&folder)).map_err(|e| e.to_string())
 }
 
 fn now() -> i64 {
@@ -87,7 +117,7 @@ fn open_db(app: &tauri::AppHandle) -> Result<oops_db::Connection, String> {
 /// Plays lazer saved while signed out (under its own ID, with the same name)
 /// are brought in too, marked as not counting toward boards and levels.
 #[tauri::command]
-fn plays_sync(
+async fn plays_sync(
     app: tauri::AppHandle,
     user_id: i64,
     username: Option<String>,
@@ -95,6 +125,16 @@ fn plays_sync(
 ) -> Result<Value, String> {
     use oops_lazer_reader as lazer_data;
     const SIGNED_OUT_ID: i64 = 1;
+    if let Some(folder) = stable_folder(&app)? {
+        // osu!stable: its saved replays under this player's name. Each play's replay and beatmap file is
+        // copied into the app's own store as it is listed, where the rest of the app finds it.
+        let data = store::data_dir(&app)?;
+        let scores = oops_stable_reader::scores(&folder, &data.join("stable"), &data.join("archive"), user_id)?;
+        let mut conn = open_db(&app)?;
+        // a player kept from osu!lazer (a real account number) has no plays here: their record is left as it is
+        let new = if user_id < 0 { oops_db::sync_plays(&mut conn, user_id, user_id, &scores, None, now())? } else { 0 };
+        return serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string());
+    }
     let osu = lazer::osu_folder(&app)?;
     let copy = lazer_data::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
     let mut conn = open_db(&app)?;
@@ -307,9 +347,12 @@ async fn skill_stats(app: tauri::AppHandle, user_id: i64, groups: Value, levels:
 async fn library_sync(app: tauri::AppHandle, mods: Vec<String>) -> Result<Value, String> {
     use oops_lazer_reader as lazer_data;
     let osu = lazer::osu_folder(&app)?;
-    let copy = lazer_data::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
     let mut conn = open_db(&app)?;
-    oops_db::sync_library(&mut conn, &lazer_data::beatmaps(&copy)?)?;
+    // with osu!stable as the source the library is not read (only plays are): what is already listed stays
+    if stable_folder(&app)?.is_none() {
+        let copy = lazer_data::snapshot(&osu, &store::data_dir(&app)?.join("lazer"))?;
+        oops_db::sync_library(&mut conn, &lazer_data::beatmaps(&copy)?)?;
+    }
     // the tempo range of the maps not read yet: a few thousand files per visit, so a large library fills in over a few
     oops_core_runner::library_tempo(&mut conn, &[&osu, &store::data_dir(&app)?.join("archive")], 5000)?;
     serde_json::to_value(oops_core_runner::library_waiting(&scoring_core(&app)?, &conn, &mods)?).map_err(|e| e.to_string())
@@ -507,6 +550,7 @@ pub fn run() {
             settings_save,
             lazer_players,
             lazer_stamp,
+            stable_check,
             open_link,
             core_check,
             play_judge,

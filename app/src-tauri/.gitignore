@@ -17,6 +17,8 @@
 /links/Cargo.lock
 /core-runner/target/
 /core-runner/Cargo.lock
+/stable-reader/target/
+/stable-reader/Cargo.lock
 
 # The scoring core packed into a program; made by the build, not kept
 /core-dist/

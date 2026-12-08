@@ -25,7 +25,7 @@ export interface Player {
 export const SIGNED_OUT_ID = 1;
 
 /** The players in this PC's osu!lazer data, most saved replays first. */
-export async function findPlayers(): Promise<{ osu_folder: string; players: FoundPlayer[] }> {
+export async function findPlayers(): Promise<{ osu_folder: string; players: FoundPlayer[]; source?: "stable" }> {
   if (isTauri()) return invoke("lazer_players");
   // Outside the desktop app (developing the screens in a browser): made-up players.
   return {
@@ -49,5 +49,7 @@ export async function savePlayer(player: Player): Promise<void> {
 }
 
 export function playerLabel(player: Player): string {
+  // osu!stable's replays carry a name and no account number: the app's own id for such a player is below zero and means nothing to show
+  if (player.user_id < 0) return `${player.username ?? "A player"} (osu!stable)`;
   return player.username ? `${player.username} (ID ${player.user_id})` : `ID ${player.user_id}`;
 }
