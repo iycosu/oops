@@ -276,6 +276,16 @@ export const TERMS: Term[] = [
     ],
   },
   {
+    id: "attempt",
+    name: "Attempt",
+    group: "Sessions and check-ins",
+    text: [
+      "A play you started in osu!lazer that left no saved replay, usually because you restarted or quit it. oO!ps reads them from osu!lazer's own log files, so it knows when each one started, how long it stayed on the play screen (pauses and the lead-in included), and which map it was on when it can tell. It knows nothing about how the attempt went: no accuracy, no misses, no how far it got.",
+      "Ticking Display attempts in Plays or Current session puts them in the list at the time they were played. Click the O! to open the map in osu!.",
+      "They are only recorded from the day oO!ps first read the logs (osu!lazer keeps about a week of them), and only with osu!lazer, not osu!stable. osu!lazer's logs don't say who was playing, so on a shared PC they include everyone's.",
+    ],
+  },
+  {
     id: "check-in",
     name: "Check-in",
     group: "Sessions and check-ins",

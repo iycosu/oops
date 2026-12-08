@@ -14,6 +14,8 @@ import { fittedTable } from "./fit-columns";
 import { toneClass } from "./grade-tone";
 import { allPlays } from "./sessions";
 import { ppTotal } from "../data/trainer";
+import type { Attempt } from "../data/attempts";
+import { attemptButton, attemptName, attemptText, attemptToggle, attemptsBetween, attemptsNote, isAttempt, mapNumbers, mixIn, sessionWindow } from "./attempt-rows";
 
 let root: HTMLElement;
 let checkins: Checkin[] = [];
@@ -149,6 +151,7 @@ function checkinBox(): HTMLElement {
   return el("section", { class: "ci-sub" }, children);
 }
 
+let toggle: HTMLElement | null = null; // "Display attempts", kept the same way
 let picker: HTMLElement | null = null; // the pp / oO!ps choice: made once and kept, so repainting doesn't pile up listeners
 
 // How the session's plays are ordered: by time (newest first) until a column heading is clicked.
@@ -168,7 +171,7 @@ function sortValue(p: Play, key: string): number | string | null {
   return boardValue(p, key.slice(2)); // "b:<board>"
 }
 
-function playsTable(list: Play[]): HTMLElement {
+function playsTable(list: Play[], tries: Attempt[]): HTMLElement {
   const columns: { key: string; label: string; numeric: boolean; title?: string }[] = [
     { key: "time", label: "Time", numeric: true },
     { key: "map", label: "Map", numeric: false },
@@ -186,7 +189,25 @@ function playsTable(list: Play[]): HTMLElement {
     const d = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
     return d ? (sortDown ? -d : d) : y.date - x.date;
   });
-  const rows = ordered.map((p) => {
+  const numbers = mapNumbers(allPlays());
+  // attempts (when ticked) go in at the time they were played; nothing opens on a click
+  const attemptRow = (a: Attempt) => {
+    const cells = columns.map((c) =>
+      c.key === "time" ? el("td", { class: "n" }, [clock(a.started_at)])
+      : c.key === "map" ? el("td", { class: "sb-map", title: attemptName(a) }, [
+          el("div", { class: "sb-mapline" }, [
+            el("span", { class: "sb-mapname" }, [attemptName(a)]),
+            ...[attemptButton(a, numbers)].filter((b): b is HTMLButtonElement => !!b),
+            el("span", { class: "sb-tag at-tag" }, [attemptText(a)]),
+          ]),
+        ])
+      : el("td"),
+    );
+    cells.forEach((cell, i) => (cell.dataset.col = columns[i].key));
+    return el("tr", { class: "sb-row at-row" }, cells);
+  };
+  const rows = mixIn(ordered, tries, sortKey === "time", sortDown, (p) => p.date).map((p) => {
+    if (isAttempt(p)) return attemptRow(p);
     const h = hits(p);
     const st = storedStats(p);
     const cells = [
@@ -277,6 +298,9 @@ function paint() {
   const live = sessionInProgress(latest, now);
   shown = latest;
   const s = summarise(latest.plays);
+  // a session in progress takes attempts up to now; one that is over, up to two hours after its last play
+  const [from, to] = sessionWindow(grouped, latest);
+  const tries = attemptsBetween(from, live ? now + 60 : to);
   const day = new Date(latest.start * 1000).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
   const sinceLast = Math.max(0, now - latest.end);
   const title = live
@@ -303,7 +327,7 @@ function paint() {
     cards,
     ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
     ...levelDotsBox(latest),
-    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (picker ??= worthPicker())]), playsTable(latest.plays), el("p", { class: "hint" }, ["Newest first until you click a column heading to sort by it; click the heading again to turn the order round. Click a play to open it in the Play inspector."])]),
+    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (toggle ??= attemptToggle()), (picker ??= worthPicker())]), playsTable(latest.plays, tries), el("p", { class: "hint" }, ["Newest first until you click a column heading to sort by it; click the heading again to turn the order round. Click a play to open it in the Play inspector."]), ...[attemptsNote()].filter((n): n is HTMLElement => !!n)]),
   );
   drawCharts();
 }
@@ -323,6 +347,7 @@ export function initSession(panel: HTMLElement) {
   refreshCheckins();
   document.addEventListener("oops:plays-updated", paint);
   document.addEventListener("oops:worth-changed", paint);
+  document.addEventListener("oops:attempts-loaded", paint);
   document.addEventListener("oops:player-changed", paint);
   document.addEventListener("oops:checkin-saved", refreshCheckins);
   document.addEventListener("oops:text-size", drawCharts);
