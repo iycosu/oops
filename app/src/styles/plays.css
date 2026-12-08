@@ -361,3 +361,32 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+
+/* ---- every table of plays as a grid (iyc 2026-12-08: "lets update the table to this"):
+   a line around every cell, the heading row on the panel colour, faint stripes on every
+   other row. Plays, Current session, the pp trainer and Strain's sessions use .sb-table. ---- */
+.sb-table {
+  border: 1px solid var(--line);
+}
+
+.sb-table th,
+.sb-table td {
+  padding-left: 10px;
+  padding-right: 10px;
+  border: 1px solid var(--line);
+}
+
+.sb-table thead th {
+  background: var(--panel);
+}
+
+/* :where keeps the stripes weaker than the hover and chosen-row colours */
+.sb-table :where(tbody tr:nth-child(even)) td {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+/* with stripes on, the pointer's row needs a stronger shade to stand out */
+.sb-table .sb-row:hover td,
+.sb-table .sb-row.chosen td {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
