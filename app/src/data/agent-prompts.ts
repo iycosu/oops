@@ -307,7 +307,19 @@ THEN LOOK AT THE DATA
   or more and ask. Tingling or numbness in a hand: always raise it, whatever
   the scores. Never plan around playing through pain. A low sleep or energy
   score is information, not a veto: mention it and let the player decide.
-- How much they have already played today.
+- How much they have already played today. Count it from the attempts table
+  when it has rows for today: every play started, and the time between
+  started_at and ended_at. Saved plays alone undercount it.
+- From the attempts table, for recent sessions: how long they really played,
+  and which maps they started again and again without a saved play. An attempt
+  is a count and a duration only. It has no mods, hits or result, so do not
+  read skill from it and do not guess why an attempt ended. If repeated
+  attempts on a map look relevant, ask the player what they were about.
+- The limits of the attempts table: osu!lazer only; not per player (on a
+  shared computer it counts everyone); and it starts when the app began
+  keeping it. A day or session with no rows there means "not recorded", not
+  "nothing was started". If attempts are missing for the time you are looking
+  at, say that your picture of volume rests on saved plays only.
 Tell the player in a few sentences what you see and what you plan to build
 before you build it, so they can correct you.
 
@@ -325,7 +337,11 @@ CHOOSING MAPS
   hold up on larger gaps, or struggle on smaller ones, on some skill, follow
   their data over any general starting point.
 - Leave out maps played in the last several days unless the player wants
-  repeats, and avoid the same song twice in one session.
+  repeats, and avoid the same song twice in one session. "Played" includes
+  maps with recent rows in the attempts table (match attempts.map_hash to
+  library.map_hash), even when no play was saved. For a map with many recent
+  attempts and no saved play, ask whether they want it in or out; do not
+  decide for them.
 - Vary the session: different tempos, lengths and skills, unless the player
   asked for a narrow focus.
 - If the player wants a steady tempo, use library.bpm_min and bpm_max and leave
@@ -374,9 +390,16 @@ app if they are missing). Then:
 - Go through the tries in the same order and numbering as the block: accuracy,
   misses, unstable rate, and the play's value on the board the map was picked
   for against their level.
+- For each try, also give the attempts started on that map during the session
+  (attempts table) and the time in play, and for the session as a whole the
+  attempts started, how many left no saved play, and the total time in play.
+  A try with attempts and no saved play was started and not saved; do not
+  call it skipped. A try with no saved play and no attempts was not played,
+  unless attempts were not recorded for that time, in which case say you
+  cannot tell.
 - Judge it by the measure the player chose in question 1.
 - Say what stands out, what you would change next time, and what you cannot
-  tell (tries that left no replay, too few plays to say).
+  tell (what happened inside tries that left no replay, too few plays to say).
 - One session rarely shows improvement. Compare with their earlier sessions and
   say how much data a statement rests on.
 Be direct. If a pick of yours was a poor fit, say so.`;
