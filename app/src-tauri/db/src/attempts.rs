@@ -23,6 +23,8 @@ pub struct AttemptRow {
     pub closed: bool,
     pub map_text: Option<String>,
     pub map_hash: Option<String>,
+    /// the beatmap's number on the osu! website, when the beatmap is known and has one
+    pub beatmap_id: Option<i64>,
     /// the saved play this attempt became; None for an attempt that left no replay
     pub replay_hash: Option<String>,
 }
@@ -160,7 +162,14 @@ fn tie(conn: &Connection) -> rusqlite::Result<()> {
 /// The plays started from `from` up to (not including) `to`, oldest first.
 pub fn attempts_between(conn: &Connection, from: i64, to: i64) -> Result<Vec<AttemptRow>, String> {
     let e = |err: rusqlite::Error| format!("can't read the plays started: {err}");
-    conn.prepare("SELECT started_at, ended_at, finished, closed, map_text, map_hash, replay_hash FROM attempts WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at")
+    // the beatmap's number: from the beatmaps of saved plays, else from the library (an attempt is most often on a
+    // map the player has no saved play on)
+    conn.prepare(
+        "SELECT a.started_at, a.ended_at, a.finished, a.closed, a.map_text, a.map_hash, a.replay_hash,
+                COALESCE((SELECT m.beatmap_id FROM maps m WHERE m.map_hash = a.map_hash AND m.beatmap_id > 0),
+                         (SELECT l.beatmap_id FROM library l WHERE l.map_hash = a.map_hash AND l.beatmap_id > 0))
+         FROM attempts a WHERE a.started_at >= ?1 AND a.started_at < ?2 ORDER BY a.started_at",
+    )
         .map_err(e)?
         .query_map([from, to], |r| {
             Ok(AttemptRow {
@@ -171,6 +180,7 @@ pub fn attempts_between(conn: &Connection, from: i64, to: i64) -> Result<Vec<Att
                 map_text: r.get(4)?,
                 map_hash: r.get(5)?,
                 replay_hash: r.get(6)?,
+                beatmap_id: r.get(7)?,
             })
         })
         .map_err(e)?
@@ -253,7 +263,7 @@ mod tests {
             title: Some(title.into()),
             difficulty_name: Some(difficulty.into()),
             map_md5: None,
-            beatmap_id: None,
+            beatmap_id: Some(if hash == "other" { 4242 } else { 0 }),
             bpm: None,
             length_ms: None,
             status: Some(1),
@@ -288,6 +298,8 @@ mod tests {
                 (at(10, 8, 0), 5, false, None, None),                // two maps fit the name: not guessed
             ]
         );
+        // the map's number on the website: from the saved play's map (7), from the library (4242), none when the map is not known
+        assert_eq!(got.iter().map(|a| a.beatmap_id).collect::<Vec<_>>(), [Some(7), Some(7), Some(4242), None, None]);
         // read again with nothing new: nothing added, nothing changed
         assert_eq!(sync_attempts(&mut conn, &osu).unwrap(), 0);
         assert_eq!(attempts_between(&conn, 0, i64::MAX).unwrap(), got);

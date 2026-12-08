@@ -8,6 +8,7 @@ const a = (started_at: number, seconds: number, more: Partial<Attempt> = {}): At
   closed: true,
   map_text: "A - B (c) [d]",
   map_hash: null,
+  beatmap_id: null,
   replay_hash: null,
   ...more,
 });
@@ -27,6 +28,8 @@ describe("plays started (attempts)", () => {
     expect(all.length).toBeGreaterThan(20);
     expect(all.every((x, i) => i === 0 || all[i - 1].ended_at <= x.started_at)).toBe(true);
     expect(all.some((x) => x.replay_hash) && all.some((x) => !x.replay_hash) && all.some((x) => !x.map_hash)).toBe(true);
+    // a known map carries its number on the website, an unknown one does not
+    expect(all.every((x) => (x.map_hash === null) === (x.beatmap_id === null))).toBe(true);
     expect(await attemptsSince()).toBe(all[0].started_at);
     const first = all[0].started_at;
     expect((await loadAttempts(first, first + 1)).length).toBe(1);
