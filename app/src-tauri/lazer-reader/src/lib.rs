@@ -9,6 +9,7 @@
 //! The Python package `lazer_reader/` does the same job and is the reference:
 //! both are tested against the same private database copy.
 
+pub mod attempts;
 mod realm;
 
 use std::collections::HashMap;

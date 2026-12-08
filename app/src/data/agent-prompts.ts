@@ -12,7 +12,7 @@ import { PLAN_FORMAT } from "./plan";
 /** What the prompts were last checked against. Change these only after reading the prompts again. */
 export const DESCRIBES = {
   /** the database's format number (PRAGMA user_version in src-tauri/db) */
-  data_format: 14,
+  data_format: 15,
   /** the pasted-session format number */
   session_format: 1,
   /** the core's own version (core/oops.py) */
@@ -86,8 +86,11 @@ WHAT oO!ps MEASURES
   and plays with mods the model does not read are kept off (the reason is stored).
 - pp and stars are also stored, worked out on this computer by osu!'s published
   formula. They are osu!'s measure, not the model's.
-- The app only sees plays that left a replay in the game it reads. Quits, retries and
-  most failed attempts leave none. Real time played is higher than what you see.
+- The plays table only has plays that left a replay in the game the app reads.
+  Quits, retries and most failed attempts leave none. With osu!lazer the
+  attempts table (below) also counts every play that was started, replay or
+  not, from the day the app began keeping them; before that, and with
+  osu!stable, real time played is higher than what you see.
 
 THE FILES
 In %APPDATA%\app.oops.desktop:
@@ -154,6 +157,19 @@ trainer_maps: the model's rating of library maps, per mod combination.
 
 pp: per play. replay_hash (key), pp (NULL when there is none, with why), stars
   (the map's star rating with the play's mods).
+
+attempts: every time a play was started in osu!lazer, with or without a saved
+  replay, taken from lazer's own logs. started_at and ended_at (unix seconds;
+  the time on the play screen, results not included), finished (1 = it went on
+  to the results screen), closed (0 = still going when last read),
+  map_text (the beatmap's name as lazer's log wrote it), map_hash (the beatmap,
+  when the app could tell which; NULL when not), replay_hash (the play in the
+  plays table this attempt became; NULL = no replay was saved). Not per player:
+  the logs do not say who was playing. A count and a duration only: no mods,
+  hits or how far the attempt got. Lazer deletes its logs after about a week,
+  so days the app was not opened for longer than that are missing; a day with
+  no rows may mean "not recorded", not "no play".
+attempt_logs: the app's own note of which log files it has read. Ignore it.
 
 suggested: maps the app's own trainer has shown. owner_id, map_hash, mods, at.
 

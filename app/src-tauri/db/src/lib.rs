@@ -17,12 +17,15 @@ use std::path::Path;
 
 use oops_lazer_reader::{Score, store_path};
 pub use rusqlite::Connection;
+
+mod attempts;
+pub use attempts::{AttemptRow, attempts_between, sync_attempts};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -343,6 +346,29 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "BEGIN;
              ALTER TABLE library ADD COLUMN trimmed INTEGER NOT NULL DEFAULT 0;
              PRAGMA user_version = 14;
+             COMMIT;",
+        )?;
+    }
+    if version < 15 {
+        // Every play started in lazer, from lazer's own logs, whether or not a replay was saved
+        // (see `attempts.rs`). Not per player: the logs do not say who was playing.
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE attempts (
+               started_at  INTEGER PRIMARY KEY,   -- unix seconds, when the play screen was entered
+               ended_at    INTEGER NOT NULL,      -- when the play stopped (results came up, or the screen was left)
+               finished    INTEGER NOT NULL,      -- 1 when it went on to the results screen
+               closed      INTEGER NOT NULL,      -- 0 while the log had not shown its end yet
+               map_text    TEXT,                  -- the beatmap as lazer's log names it
+               map_hash    TEXT,                  -- the beatmap, when the app could tell which it is
+               replay_hash TEXT                   -- the saved play this attempt became, when there is one
+             );
+             CREATE TABLE attempt_logs (
+               name    TEXT PRIMARY KEY,          -- the log file's name
+               size    INTEGER NOT NULL,
+               changed INTEGER NOT NULL
+             );
+             PRAGMA user_version = 15;
              COMMIT;",
         )?;
     }
