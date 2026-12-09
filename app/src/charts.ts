@@ -581,8 +581,6 @@ export interface DotScale {
   y: [number, number];
   across: string;
   up: string;
-  /** a dashed line across at this height (e.g. the most a play can reach), with its name */
-  ceiling?: { v: number; name: string };
   fmtX?: (v: number) => string;
   fmtY?: (v: number) => string;
 }
@@ -608,20 +606,6 @@ export function drawDots(canvas: HTMLCanvasElement, height: number, dots: Dot[],
   const Y = (v: number) => H - box.bottom - ((v - (ylo - ypad)) / (yhi - ylo + 2 * ypad)) * (H - box.top - box.bottom);
   g.fillStyle = css("--muted");
   g.font = "11px sans-serif";
-  if (scale.ceiling) {
-    const y = Y(scale.ceiling.v);
-    g.save();
-    g.strokeStyle = css("--muted");
-    g.setLineDash([4, 4]);
-    g.beginPath();
-    g.moveTo(box.left, y);
-    g.lineTo(W - box.right, y);
-    g.stroke();
-    g.restore();
-    g.textAlign = "right";
-    g.textBaseline = "bottom";
-    g.fillText(scale.ceiling.name, W - box.right - 6, y - 3);
-  }
   g.textAlign = "center";
   g.textBaseline = "top";
   g.fillText(scale.across, (box.left + W - box.right) / 2, H - box.bottom + 5);
