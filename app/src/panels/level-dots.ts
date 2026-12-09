@@ -5,7 +5,8 @@
 // level. Both numbers are the core's (boardValue, mapLevel); the screen only divides
 // one by the other (iyc 2026-12-08, picked over value against level, where half the
 // graph could never hold a dot). The core gives a clean play (nothing lost) the map's
-// level, so 100% is the most a map gives: a dashed line along the top. The closer a
+// level, so 100% (the top of the scale) is the most a map gives; no line marks it
+// (iyc 2026-12-08: not needed). The closer a
 // play came to it, the bigger its dot, on the same scale as up the side.
 
 import { drawDots, type DotSpot } from "../charts";
@@ -96,7 +97,6 @@ export function levelDots(plays: Play[], range?: LevelRange | null): HTMLCanvasE
         y: [scale.floor, 1],
         across: "map's General level",
         up: "General value, share of the map's level",
-        ceiling: { v: 1, name: "100%: a clean play" },
         fmtX: (v) => String(Math.round(v)),
         fmtY: (v) => `${Math.round(v * 100)}%`,
       },
