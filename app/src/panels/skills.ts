@@ -279,7 +279,8 @@ function limitsOverTime(which: "timing" | "miss"): Graph {
 
 // ---- the graphs of each skill -------------------------------------------------------
 
-const usual = "One point per session, with a line through them; click a point to open that session.";
+// said once at the bottom of a skill's page, not under every graph (iyc 2026-12-08)
+const usual = "Graphs with dates show one point per session, with a line through them; click a point to open that session.";
 const pooled = "From every play in the time range, added together.";
 
 function graphsOf(board: string, name: string): Graph[] {
@@ -289,18 +290,18 @@ function graphsOf(board: string, name: string): Graph[] {
     case "aim":
       return [
         ...first,
-        overTime("offset", "Aim offset", `How far from the centre your presses land on hit notes, as a percentage of the circle's radius (100% is the edge). Lower is more centred. ${usual}`, [{ name: "offset", path: "aim.offset_pct_of_radius" }], (v) => `${v.toFixed(0)}%`),
-        overTime("near", "Near misses", `Aim misses where the press landed just off the note, per 1,000 notes. ${usual}`, [{ name: "per 1,000 notes", path: "aim.near_misses_per_1000_notes" }], (v) => v.toFixed(1)),
-        overTime("near-share", "Share of aim misses that were near misses", `Of your aim misses, how many were only just off the note. ${usual}`, [{ name: "share", path: "aim.near_miss_share_of_aim_misses" }], pct),
-        overTime("along", "Along the jump", `On hits after a move of at least one radius: where the press landed along the move, as a percentage of its length. Above zero is past the note, below is short of it. ${usual}`, [{ name: "along", path: "aim.along_pct_of_jump" }], (v) => `${v.toFixed(1)}%`),
-        overTime("on-circle", "Time on the circle before the hit", `On hits: how long the cursor had been on the circle when the key went down, in milliseconds. ${usual}`, [{ name: "ms", path: "aim.on_circle_ms" }], (v) => `${v.toFixed(0)} ms`),
+        overTime("offset", "Aim offset", `How far from the centre your presses land on hit notes, as a percentage of the circle's radius (100% is the edge). Lower is more centred.`, [{ name: "offset", path: "aim.offset_pct_of_radius" }], (v) => `${v.toFixed(0)}%`),
+        overTime("near", "Near misses", `Aim misses where the press landed just off the note, per 1,000 notes.`, [{ name: "per 1,000 notes", path: "aim.near_misses_per_1000_notes" }], (v) => v.toFixed(1)),
+        overTime("near-share", "Share of aim misses that were near misses", `Of your aim misses, how many were only just off the note.`, [{ name: "share", path: "aim.near_miss_share_of_aim_misses" }], pct),
+        overTime("along", "Along the jump", `On hits after a move of at least one radius: where the press landed along the move, as a percentage of its length. Above zero is past the note, below is short of it.`, [{ name: "along", path: "aim.along_pct_of_jump" }], (v) => `${v.toFixed(1)}%`),
+        overTime("on-circle", "Time on the circle before the hit", `On hits: how long the cursor had been on the circle when the key went down, in milliseconds.`, [{ name: "ms", path: "aim.on_circle_ms" }], (v) => `${v.toFixed(0)} ms`),
       ];
     case "aim_control":
       return [
         ...first,
-        overTime("press-share", "Speed left at the press", `How much of the cursor's top speed on the move into a note is still there when the key goes down. Lower means the braking was done before the press. ${usual}`, [{ name: "share of top speed", path: "aim_control.cursor.press_share_of_top" }], pct),
-        overTime("speeds", "Cursor speed into a note", `The cursor's top speed on the move into a note and its speed when the key goes down, in osu! pixels per second (the playfield is 512 by 384). ${usual}`, [{ name: "top speed", path: "aim_control.cursor.top_speed_px" }, { name: "speed at the press", path: "aim_control.cursor.press_speed_px" }], (v) => v.toFixed(0)),
-        overTime("braking", "Hardest braking", `The hardest braking on the move into a note, in osu! pixels per second squared. ${usual}`, [{ name: "braking", path: "aim_control.cursor.hardest_braking_px" }], (v) => v.toFixed(0)),
+        overTime("press-share", "Speed left at the press", `How much of the cursor's top speed on the move into a note is still there when the key goes down. Lower means the braking was done before the press.`, [{ name: "share of top speed", path: "aim_control.cursor.press_share_of_top" }], pct),
+        overTime("speeds", "Cursor speed into a note", `The cursor's top speed on the move into a note and its speed when the key goes down, in osu! pixels per second (the playfield is 512 by 384).`, [{ name: "top speed", path: "aim_control.cursor.top_speed_px" }, { name: "speed at the press", path: "aim_control.cursor.press_speed_px" }], (v) => v.toFixed(0)),
+        overTime("braking", "Hardest braking", `The hardest braking on the move into a note, in osu! pixels per second squared.`, [{ name: "braking", path: "aim_control.cursor.hardest_braking_px" }], (v) => v.toFixed(0)),
         bySteps("speed-change", "Aim misses after a change of speed", `Notes grouped by how the speed of the move into them compares with the move before: slower on the left, faster on the right. The dashed line is no change: the same speed as the move before, which at a steady rhythm is even spacing. ${pooled}`,
           "aim_control.by_speed_change", (r) => { const x = n(r.speed_ratio) ?? 1; return x >= 1 ? `×${x >= 10 ? x.toFixed(0) : x.toFixed(1)}` : `÷${(1 / x).toFixed(1)}`; },
           [{ name: "aim miss rate", value: (r) => n(r.aim_miss_rate) }], pct, 20, evenSpacing),
@@ -312,8 +313,8 @@ function graphsOf(board: string, name: string): Graph[] {
         ...first,
         bySteps("miss-bpm", "Misses by BPM", `Every note in a run of fast notes, grouped by the run's BPM as played (Double Time counted). ${pooled}`, "speed.by_bpm", (r) => String(n(r.low) ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
         bySteps("timing-bpm", "Timing by BPM", `Unstable rate on the same notes, by the run's BPM. Lower is steadier. ${pooled}`, "speed.by_bpm", (r) => String(n(r.low) ?? ""), [{ name: "unstable rate", value: (r) => n(r.unstable_rate) }], ur),
-        overTime("comfort", "Comfort BPM, short bursts", `The highest BPM at which your runs of 5 to 8 notes kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes: the bar is meant to be high. ${usual}`, [{ name: "BPM", path: "speed.comfort_bpm_bursts" }], (v) => v.toFixed(0)),
-        overTime("peak", "Peak tap rate", `Your fastest five hits in a row, as a BPM, by when the keys went down. ${usual}`, [{ name: "BPM", path: "speed.peak_bpm_five_hits" }], (v) => v.toFixed(0)),
+        overTime("comfort", "Comfort BPM, short bursts", `The highest BPM at which your runs of 5 to 8 notes kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes: the bar is meant to be high.`, [{ name: "BPM", path: "speed.comfort_bpm_bursts" }], (v) => v.toFixed(0)),
+        overTime("peak", "Peak tap rate", `Your fastest five hits in a row, as a BPM, by when the keys went down.`, [{ name: "BPM", path: "speed.peak_bpm_five_hits" }], (v) => v.toFixed(0)),
         limitGraph("bursts", "Limit: bursts", "Runs of 5 to 8 notes.", true),
         limitGraph("streams", "Limit: streams", "Runs of 9 to 20 notes.", true),
         limitGraph("long_streams", "Limit: long streams", "Runs of 21 notes and more.", true),
@@ -324,17 +325,17 @@ function graphsOf(board: string, name: string): Graph[] {
     case "streams":
       return [
         ...first,
-        overTime("comfort", "Comfort BPM, streams", `The highest BPM at which your runs of 9 notes and more kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes. ${usual}`, [{ name: "BPM", path: "streams.comfort_bpm" }], (v) => v.toFixed(0)),
+        overTime("comfort", "Comfort BPM, streams", `The highest BPM at which your runs of 9 notes and more kept 85% accuracy (100s count against it). Nothing is shown where no BPM passes.`, [{ name: "BPM", path: "streams.comfort_bpm" }], (v) => v.toFixed(0)),
         bySteps("length", "Timing by stream length", `Unstable rate by the length of the run a note is in (3 notes on the left, the longest on the right). ${pooled}`, "streams.by_length", (r) => String(n(r.low) ?? ""), [{ name: "unstable rate", value: (r) => n(r.unstable_rate) }], ur),
-        overTime("short", "Timing in streams of up to 20 notes", `Unstable rate on notes in runs of up to 20 notes. ${usual}`, [{ name: "unstable rate", path: "streams.up_to_20.unstable_rate" }], ur),
-        overTime("mid", "Timing in streams of 21 to 60 notes", `Unstable rate on notes in runs of 21 to 60 notes. ${usual}`, [{ name: "unstable rate", path: "streams.from_21_to_60.unstable_rate" }], ur),
-        overTime("long", "Timing in streams of 61 notes and more", `Unstable rate on notes in runs of 61 notes and more. ${usual}`, [{ name: "unstable rate", path: "streams.from_61.unstable_rate" }], ur),
+        overTime("short", "Timing in streams of up to 20 notes", `Unstable rate on notes in runs of up to 20 notes.`, [{ name: "unstable rate", path: "streams.up_to_20.unstable_rate" }], ur),
+        overTime("mid", "Timing in streams of 21 to 60 notes", `Unstable rate on notes in runs of 21 to 60 notes.`, [{ name: "unstable rate", path: "streams.from_21_to_60.unstable_rate" }], ur),
+        overTime("long", "Timing in streams of 61 notes and more", `Unstable rate on notes in runs of 61 notes and more.`, [{ name: "unstable rate", path: "streams.from_61.unstable_rate" }], ur),
       ];
     case "spaced_streams":
       return [
         ...first,
-        overTime("comfort", "Comfort BPM, spaced streams", `The highest BPM at which spaced stream notes (1.5 radii or more from the note before, in runs of 5 and more) kept 85% accuracy. Nothing is shown where no BPM passes. ${usual}`, [{ name: "BPM", path: "spaced_streams.comfort_bpm" }], (v) => v.toFixed(0)),
-        overTime("spacing", "Largest comfortable spacing", `Going up from the tightest spacing, the widest one at which stream notes still kept 85% accuracy, in circle radii. Nothing is shown where none passes. ${usual}`, [{ name: "radii", path: "spaced_streams.comfort_spacing_radii" }], (v) => v.toFixed(1)),
+        overTime("comfort", "Comfort BPM, spaced streams", `The highest BPM at which spaced stream notes (1.5 radii or more from the note before, in runs of 5 and more) kept 85% accuracy. Nothing is shown where no BPM passes.`, [{ name: "BPM", path: "spaced_streams.comfort_bpm" }], (v) => v.toFixed(0)),
+        overTime("spacing", "Largest comfortable spacing", `Going up from the tightest spacing, the widest one at which stream notes still kept 85% accuracy, in circle radii. Nothing is shown where none passes.`, [{ name: "radii", path: "spaced_streams.comfort_spacing_radii" }], (v) => v.toFixed(1)),
         bySteps("spacing-miss", "Stream aim misses by spacing", `Notes in runs, grouped by the distance from the note before in radii. The rows above about 3 radii are wide fast patterns, not streams. ${pooled}`, "spaced_streams.by_spacing", (r) => String(n(r.low) ?? ""), [{ name: "stream aim miss rate", value: (r) => n(r.stream_aim_miss_rate) }], pct),
         {
           id: "miss-zone", title: "Where stream misses went",
@@ -359,7 +360,7 @@ function graphsOf(board: string, name: string): Graph[] {
             ]);
           },
         },
-        overTime("miss-time", "Under-aimed, over-aimed and sideways misses over time", `Each kind's share of missed notes in runs. ${usual}`,
+        overTime("miss-time", "Under-aimed, over-aimed and sideways misses over time", `Each kind's share of missed notes in runs.`,
           [{ name: "under-aimed", path: "spaced_streams.miss_zone.behind" }, { name: "over-aimed", path: "spaced_streams.miss_zone.ahead" }, { name: "sideways", path: "spaced_streams.miss_zone.side" }], pct),
         {
           id: "landing", title: "Where stream hits land",
@@ -374,17 +375,17 @@ function graphsOf(board: string, name: string): Graph[] {
             drawLanding(canvas, height, cells, { behind: z("behind"), ahead: z("ahead"), side: z("side"), centre: z("centre") }, 1.5);
           },
         },
-        overTime("landing-time", "Under-aimed, over-aimed and sideways hits over time", `Each kind's share of hits in runs; the rest landed in the centre. ${usual}`,
+        overTime("landing-time", "Under-aimed, over-aimed and sideways hits over time", `Each kind's share of hits in runs; the rest landed in the centre.`,
           [{ name: "under-aimed", path: "spaced_streams.hit_landing.behind" }, { name: "over-aimed", path: "spaced_streams.hit_landing.ahead" }, { name: "sideways", path: "spaced_streams.hit_landing.side" }], pct),
       ];
     case "finger_control":
       return [
         ...first,
-        overTime("funky-miss", "Misses on funky rhythms", `A funky rhythm note is one whose gap is not the same as, half of, or double the gap before it (a switch between thirds and quarters, say). Plain notes are shown beside them. ${usual}`,
+        overTime("funky-miss", "Misses on funky rhythms", `A funky rhythm note is one whose gap is not the same as, half of, or double the gap before it (a switch between thirds and quarters, say). Plain notes are shown beside them.`,
           [{ name: "funky", path: "finger_control.funky.miss_rate" }, { name: "plain", path: "finger_control.plain.miss_rate" }], pct),
         {
           id: "funky-timing", title: "Timing marks lost on funky rhythms",
-          note: `Marks lost to 100s and 50s per note, on funky rhythm notes and on plain ones. ${usual}`,
+          note: `Marks lost to 100s and 50s per note, on funky rhythm notes and on plain ones.`,
           draw: (canvas, height, ctx) => {
             const colours = COLOURS();
             const line = (name: string, key: string, i: number): TimeSeries => ({
@@ -407,16 +408,16 @@ function graphsOf(board: string, name: string): Graph[] {
         bySteps("difficulty", "Misses by reading difficulty", `Notes grouped by how hard the model rates them to read (in points, easier on the left). Thin over short time ranges, like the graph before. ${pooled}`, "reading.by_difficulty", (r) => String(Math.round(((n(r.low_points) ?? 0) + (n(r.high_points) ?? 0)) / 2)),
           [{ name: "miss rate", value: (r) => n(r.miss_rate) }, { name: "reading miss rate", value: (r) => n(r.reading_miss_rate) }], pct),
         bySteps("overlap", "Misses by overlap", `Clear notes, notes more than a fifth covered by the note before, and stacked notes. ${pooled}`, "reading.by_overlap", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
-        overTime("wrong-note", "Wrong-note misses", `Misses where the press landed on another note that was on screen, per 1,000 notes. ${usual}`, [{ name: "per 1,000 notes", path: "reading.wrong_note_misses_per_1000_notes" }], (v) => v.toFixed(1)),
+        overTime("wrong-note", "Wrong-note misses", `Misses where the press landed on another note that was on screen, per 1,000 notes.`, [{ name: "per 1,000 notes", path: "reading.wrong_note_misses_per_1000_notes" }], (v) => v.toFixed(1)),
         bySteps("hidden", "Misses without and with Hidden", pooled, "reading.hidden", (r) => (String(r.key) === "1" ? "with Hidden" : "without"), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct),
       ];
     case "slider_tech":
       return [
         ...first,
-        overTime("tails", "Slider ends dropped and ticks missed", `The share of slider ends you were not holding at the last moment, and of slider ticks and repeats missed. ${usual}`,
+        overTime("tails", "Slider ends dropped and ticks missed", `The share of slider ends you were not holding at the last moment, and of slider ticks and repeats missed.`,
           [{ name: "ends dropped", path: "slider_tech.tails_dropped_share" }, { name: "ticks missed", path: "slider_tech.ticks_missed_share" }], pct),
-        overTime("head-ur", "Slider head timing against circles", `Unstable rate on slider heads minus unstable rate on ordinary circles. Below zero: your slider heads are steadier than your circles. ${usual}`, [{ name: "difference", path: "slider_tech.head_minus_circle_unstable_rate" }], (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`),
-        overTime("head-offset", "Slider head offset against circles", `Average early or late on slider heads minus the same on circles, in milliseconds. Above zero: later on slider heads. ${usual}`, [{ name: "ms", path: "slider_tech.head_minus_circle_offset_ms" }], (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} ms`),
+        overTime("head-ur", "Slider head timing against circles", `Unstable rate on slider heads minus unstable rate on ordinary circles. Below zero: your slider heads are steadier than your circles.`, [{ name: "difference", path: "slider_tech.head_minus_circle_unstable_rate" }], (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`),
+        overTime("head-offset", "Slider head offset against circles", `Average early or late on slider heads minus the same on circles, in milliseconds. Above zero: later on slider heads.`, [{ name: "ms", path: "slider_tech.head_minus_circle_offset_ms" }], (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)} ms`),
       ];
     default:
       return first;
@@ -565,7 +566,7 @@ function paint() {
         ? "Your level on every skill over the time range, in "
         : "Graphs about this skill over the time range. Levels are in ",
       termLink("oops-level", "oO!ps points"),
-      page === "general" ? ". Click a skill's graph, or its name on the left, for that skill's own page." : ". Graphs with dates show one point per session; the others use every play in the range added together. Every complete play counts here, whether or not it moves your levels; failed plays and No Fail plays are left out.",
+      page === "general" ? ". Click a skill's graph, or its name on the left, for that skill's own page." : ". Graphs without dates use every play in the range added together. Every complete play counts here, whether or not it moves your levels; failed plays and No Fail plays are left out.",
     ]),
   );
   if (page !== "general") {
@@ -592,6 +593,7 @@ function paint() {
     }
     main.append(bar);
   }
+  if (page !== "general") main.append(el("p", { class: "hint sk-usual" }, [usual]));
   if (page === "general") {
     const out = leftOut(l);
     if (out) main.append(out);
