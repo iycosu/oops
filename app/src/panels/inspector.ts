@@ -419,7 +419,8 @@ function drawPlayfield(id: string, withCursor: boolean) {
 
   const lo = Math.max(0, sel - span);
   const hi = Math.min(targets.length - 1, sel + span);
-  const colourOf = (d: number) => (d === 0 ? css("--accent") : d < 0 ? css("--muted") : css("--hit-300"));
+  // the selected note in yellow (iyc 2026-12-08), so it stands apart from the orange key-2 presses
+  const colourOf = (d: number) => (d === 0 ? css("--pi-selected") : d < 0 ? css("--muted") : css("--hit-300"));
   const fade = (d: number) => (d === 0 ? 1 : Math.max(0.3, 1 - Math.abs(d) / (span + 1)));
 
   // slider bodies first, so circles sit on top
@@ -495,7 +496,7 @@ function drawPlayfield(id: string, withCursor: boolean) {
       g.globalAlpha = fade(d);
     }
     g.lineWidth = d === 0 ? 3 : 2;
-    g.strokeStyle = d === 0 ? css("--accent") : cn && cn.reached ? judgeColour(cn.judgement) : css("--muted");
+    g.strokeStyle = d === 0 ? css("--pi-selected") : cn && cn.reached ? judgeColour(cn.judgement) : css("--muted");
     g.stroke();
     g.fillStyle = css("--text");
     g.font = `600 ${Math.max(10, R * 0.55)}px sans-serif`;
@@ -1546,7 +1547,7 @@ function playView(): Node[] {
             sample("k2", "key 2 press"),
           ]),
           el("p", { class: "hint" }, [
-            "The orange-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The larger press dot joined to the note is the press that was judged for it.",
+            "The yellow-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The larger press dot joined to the note is the press that was judged for it.",
           ]),
           el("p", { class: "hint" }, [
             "Play runs the play from the selected note at the speed it was made (DT and HT included), or slower or faster. Approach circles close on each note, unless the play used Hidden, where notes fade out as they did in game. Each note flashes the colour of its result, the cursor fills while a key is down, and the key rows below fill in as it goes. There is no sound.",
@@ -2093,7 +2094,7 @@ function mapView(): Node[] {
             el("label", { class: "hint" }, ["Speed ", speedPicker()]),
           ]),
           el("p", { class: "hint" }, [
-            `The map ${mapOnly ? "with these mods" : "as played with this play's mods"} (${modList(p).join(" ") || "none"}), without your cursor. The orange-ringed note is the selected one. Play runs the map at the speed ${mapOnly ? "these mods give" : "of the play"}; each note leaves in the colour of its miss chance, with the chance written on it from 2% up.`,
+            `The map ${mapOnly ? "with these mods" : "as played with this play's mods"} (${modList(p).join(" ") || "none"}), without your cursor. The yellow-ringed note is the selected one. Play runs the map at the speed ${mapOnly ? "these mods give" : "of the play"}; each note leaves in the colour of its miss chance, with the chance written on it from 2% up.`,
           ]),
           el("h2", {}, ["This note, as the model sees it"]),
           el("div", { id: "pi-model-note" }),

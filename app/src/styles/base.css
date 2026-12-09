@@ -20,7 +20,7 @@
   --band-red: #ff5c5c;
   --hit-300: #6cb8ff;
   --cursor-past: #ffffff;
-  --cursor-now: #ffe066;
+  --cursor-now: #a6f53b; /* lime green (iyc 2026-12-08), apart from the mint green of 100s */
   --cursor-next: #c79bff;
   --hit-100: #5fce8a;
   --hit-50: #ff9a3d;
@@ -46,7 +46,7 @@
   --band-red: #ff5c5c;
   --hit-300: #6cb8ff;
   --cursor-past: #ffffff;
-  --cursor-now: #ffe066;
+  --cursor-now: #a6f53b;
   --cursor-next: #c79bff;
   --hit-100: #5fce8a;
   --hit-50: #ff9a3d;
@@ -72,7 +72,7 @@
   --band-red: #cc2f2f;
   --hit-300: #1f6fd1;
   --cursor-past: #1b1b1b;
-  --cursor-now: #b8860b;
+  --cursor-now: #4f8a00;
   --cursor-next: #7a3fd1;
   --hit-100: #1f8f4e;
   --hit-50: #cf5f0e;
