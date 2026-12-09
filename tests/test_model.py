@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "core" / "cli.py"
 DATA = os.environ.get("OOPS_TEST_DATA")
-REFERENCE = Path(DATA) / "reference" / "fit-v14" if DATA else None
+REFERENCE = Path(DATA) / "reference" / "fit-v15" if DATA else None
 HAVE_REFERENCE = bool(REFERENCE) and (REFERENCE / "reference.json").is_file()
 
 
@@ -22,14 +22,14 @@ def call(*args):
 
 
 def test_the_release_is_plain_data_and_the_core_names_it():
-    folder = ROOT / "core" / "release" / "fit-v14"
+    folder = ROOT / "core" / "release" / "fit-v15"
     assert sorted(f.name for f in folder.iterdir()) == ["boards.json", "mods.json", "rulers.json", "skills.json"]
     for f in folder.iterdir():
         json.loads(f.read_text(encoding="utf-8"))
     code, out = call("version")
-    assert code == 0 and out["stamp"]["model"] == "fit v14"
+    assert code == 0 and out["stamp"]["model"] == "fit v15"
     assert out["stamp"]["core_version"].count(".") == 2
-    assert "fit v14" in out["stamp_text"] and "numpy" in out["stamp_text"]
+    assert "fit v15" in out["stamp_text"] and "numpy" in out["stamp_text"]
 
 
 def test_no_replay_or_beatmap_is_in_the_repository():
@@ -37,14 +37,14 @@ def test_no_replay_or_beatmap_is_in_the_repository():
     assert not [f for f in tracked if f.lower().endswith((".osr", ".osu", ".realm"))]
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v14 is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15 is not set")
 def test_the_reference_check_passes():
     code, out = call("reference-check", "--reference", str(REFERENCE), "--maps", str(REFERENCE / "maps"))
     assert code == 0 and out["passed"] is True, out
     assert out["log"][-1] == "REFERENCE CHECK PASSED"
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v14 is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15 is not set")
 def test_the_reference_check_fails_when_a_number_is_changed(tmp_path):
     import shutil
 
@@ -98,6 +98,25 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     code, lv = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache))
     assert code == 0 and lv["ok"]
     assert [b["id"] for b in lv["board_list"]][0] == "general" and len(lv["board_list"]) == 9
+    assert [b["name"] for b in lv["board_list"]][2] == "Cursor control"  # the release's own name for aim_control
+    # nothing asked for beyond ranked and approved: the answer says so, and lists what the release lets a player add
+    assert lv["also_statuses"] == [] and "loved" in lv["addable_map_statuses"] and "graveyard" in lv["addable_map_statuses"]
+    assert "counted_map_statuses" not in lv and "map_status" in lv["reasons"].get(good[0]["id"], [])
+    # each play's timing against what the model expected of it on that map (core 1.0.17): one record per play with a table
+    assert {t["replay_sha256"] for t in lv["timing"]} == {r["id"] for r in good}
+    assert all({"unstable_rate", "expected_unstable_rate", "ratio", "few_plays_before", "not_compared"} <= set(t) for t in lv["timing"])
+    assert any(t["ratio"] is not None and 0.2 < t["ratio"] < 5 for t in lv["timing"])
+    # the Settings switch (iyc 2026-12-07): Loved maps count as well, in levels and lists alike; a name the
+    # release does not allow is dropped here and never reaches the core
+    (tmp_path / "plays-also.json").write_text(json.dumps({"plays": good, "facts": facts, "as_of": None, "also_statuses": ["loved", "ranked", "made up"]}), encoding="utf-8")
+    code, also = call("levels", "--plays", str(tmp_path / "plays-also.json"), "--cache", str(cache))
+    assert code == 0 and also["ok"] and also["also_statuses"] == ["loved"]
+    assert set(also["counted_map_statuses"]) == {"ranked", "approved", "loved"}
+    assert "map_status" not in also["reasons"].get(good[0]["id"], [])
+    assert "map_status_unknown" in also["reasons"].get(good[1]["id"], [])  # an unknown status still waits
+    marked = [e for b in also["boards"].values() for e in (b.get("series") or []) if e["replay_sha256"] == good[0]["id"]]
+    assert marked and all(e["outside_ranked"] and e["map_status"] == "loved" for e in marked)
+    assert all(not e["outside_ranked"] for b in also["boards"].values() for e in (b.get("series") or []) if e["replay_sha256"] != good[0]["id"])
     # the maps' tables were copied into one file; with it the levels come out the same without any map entry
     side = list(cache.rglob("levels-tables.json.gz"))
     assert len(side) == 1 and side[0].parent == files[0].parent.parent
@@ -122,7 +141,7 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert general["enough"] is False and lv["min_plays"] == 20
     # the leaderboard number (the decaying sum) is the core's own, with its settings from the release
     board = general["leaderboard"]
-    rule = json.loads((ROOT / "core" / "release" / "fit-v14" / "boards.json").read_text())["leaderboard"]
+    rule = json.loads((ROOT / "core" / "release" / "fit-v15" / "boards.json").read_text())["leaderboard"]
     assert (board["decay"], board["best_play_per"], board["value_field"]) == (rule["decay"], rule["best_play_per"], rule["value_field"])
     assert board["entries"] == len(board["ranked"]) >= 1
     assert abs(board["total"] - sum(e["adds"] for e in board["ranked"])) < 1e-6
@@ -207,3 +226,24 @@ def test_the_timing_the_model_expects_comes_with_a_level():
     assert mine["map"]["notes"] == low["map"]["notes"] and 0 < mine["map"]["expected_accuracy"] <= 1
     code, bad = call("map", "--map", str(data / pick["map_file"]), "--mods", "", "--cache", "unused", "--levels", '"high"')
     assert code != 0 or not bad.get("ok")
+
+
+def test_trend_figures_come_from_the_core(tmp_path):
+    """The Timing page's trend figures (core 1.0.17): the app sends points over time and draws what comes back."""
+    day = 86400
+    falling = [[1_700_000_000 + i * 2 * day, 200 - i * 2 + (3 if i % 2 else -3)] for i in range(20)]
+    few = falling[:5]
+    (tmp_path / "trend.json").write_text(json.dumps({"series": {
+        "falling": {"points": falling, "reference_time": falling[0][0], "lower_is_better": True},
+        "few": {"points": few},
+        "none": {"points": []},
+    }}), encoding="utf-8")
+    code, out = call("trend", "--input", str(tmp_path / "trend.json"))
+    assert code == 0 and out["ok"]
+    f = out["series"]["falling"]
+    assert f["enough"] and f["points"] == 20 and -40 < f["per_month"] < -20
+    assert f["best"] <= f["latest"] <= f["at_reference"]
+    # too few points for a figure: the core says so and gives none; the screen draws the points alone
+    for name in ("few", "none"):
+        t = out["series"][name]
+        assert t["enough"] is False and t["per_month"] is None and t["latest"] is None and t["best"] is None

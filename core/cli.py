@@ -9,6 +9,7 @@
     oops-core levels --plays <file> --cache <folder>
     oops-core map --map <file> --mods <lazer's mods as JSON> --cache <folder>
     oops-core skill-stats --input <file>
+    oops-core trend --input <file>
     oops-core reference-check --reference <folder> --maps <folder>
 
 It prints one line of JSON and exits. `{"ok": true, ...}` on success;
@@ -32,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `judge` is found when run as a plain script
 
 CLI_VERSION = 2
-PINNED_RELEASE = "fit-v14"  # the model release this build of the app uses: a folder name under release/
+PINNED_RELEASE = "fit-v15"  # the model release this build of the app uses: a folder name under release/
 
 
 def release_folder():
@@ -356,9 +357,11 @@ def levels_now(data, cache):
 
     # Each map's table is copied once into one file beside the map entries, so that working the levels out
     # again (after every new play) does not open every map's own file: only maps not in it yet are opened.
+    # Two tables per map: "e", what levels needs of it, and "t", its expected unstable rate by level (core 1.0.17),
+    # from which levels says how each play's timing compared with what the model expected of it.
     kept = load_tables(cache)
     known = len(kept)
-    tables = {}
+    tables, timing = {}, {}
     for p in data["plays"]:
         key = p.get("map_key")
         if not key or tuple(key) in tables:
@@ -368,14 +371,35 @@ def levels_now(data, cache):
             entry = load_entry(cache, key)
             if entry is None or not entry.get("scored"):
                 continue
-            kept[name] = entry["expected"]
-        tables[tuple(key)] = kept[name]
+            kept[name] = {"e": entry["expected"], "t": entry.get("expected_unstable_rate")}
+        tables[tuple(key)] = kept[name]["e"]
+        if kept[name].get("t") is not None:
+            timing[tuple(key)] = kept[name]["t"]
     if len(kept) > known:
         save_tables(cache, kept)
-    out = oops.levels(data["plays"], tables, release(), facts=data.get("facts") or None, as_of=data.get("as_of"))
     rel = release()
+    # Maps that are not ranked or approved (Settings; iyc 2026-12-07): the statuses the player asked to count as
+    # well. Only names the release allows are passed on; which plays then count is the core's doing.
+    allowed = list(rel["boards"].get("addable_map_statuses") or [])
+    also = [s for s in allowed if s in set(data.get("also_statuses") or [])]
+    more = {"also_statuses": also} if also else {}
+    out = oops.levels(data["plays"], tables, rel, facts=data.get("facts") or None, as_of=data.get("as_of"), timing_tables=timing, **more)
     return {"stamp": stamp(), "board_list": [{"id": b["id"], "name": b["name"]} for b in rel["boards"]["boards"] if b.get("shown", True)],
-            "min_plays": rel["boards"].get("display_level_min_plays", 20), **out}
+            "min_plays": rel["boards"].get("display_level_min_plays", 20), "also_statuses": also, "addable_map_statuses": allowed, **out}
+
+
+def trends(data):
+    """Trend figures for series of points over time (the Timing page's tiles). data: {"series": {id: {"points":
+    [[unix seconds, value], ...], "reference_time": seconds or null, "lower_is_better": true | false}}}.
+    Every figure and every rule (how many points a figure needs, what "best" is) is the core's (oops.trend)."""
+    import oops
+
+    rel = release()
+    out = {}
+    for name, s in (data.get("series") or {}).items():
+        points = [(float(t), float(v)) for t, v in (s.get("points") or []) if t is not None and v is not None]
+        out[name] = oops.trend(points, rel, reference_time=s.get("reference_time"), lower_is_better=bool(s.get("lower_is_better", True)))
+    return {"series": out}
 
 
 def skill_stats(data):
@@ -520,6 +544,8 @@ def run(argv):
     mp.add_argument("--replay", help="take the mods from this replay instead of --mods")
     mp.add_argument("--cache", required=True)
     mp.add_argument("--levels", help='answer with the timing the model expects at these levels instead of the entry: a number of points, or {"<board id>": points}')
+    tr = sub.add_parser("trend", help="trend figures for series of points over time")
+    tr.add_argument("--input", required=True, help="a JSON file: {series: {id: {points, reference_time, lower_is_better}}}")
     ss = sub.add_parser("skill-stats", help="the numbers for the skill pages' graphs, from stored stats blocks")
     ss.add_argument("--input", required=True, help='a JSON file: {"blocks": {...}, "groups": [...], "levels": {...}}')
     sm = sub.add_parser("score-maps", help="the trainer: each map's level on the boards, for maps not played")
@@ -599,6 +625,8 @@ def run(argv):
                 "kinds_of_board": {b["id"]: boards["kinds_of_board"].get(b["name"], []) for b in boards["boards"]},
                 "board_list": [{"id": b["id"], "name": b["name"]} for b in boards["boards"] if b.get("shown", True)]}
 
+    if args.command == "trend":
+        return {"ok": True, **trends(json.loads(Path(args.input).read_text(encoding="utf-8")))}
     if args.command == "skill-stats":
         return {"ok": True, **skill_stats(json.loads(Path(args.input).read_text(encoding="utf-8")))}
 

@@ -3,9 +3,9 @@ play_stats: one small block per complete play, made of counts and sums only, so 
 skill_stats: adds the blocks of each group of plays together and turns them into the numbers of each graph. Every definition lives here; the app only draws.
 A record R = [notes, misses, accuracy points (300 = 1, 100 = 1/3, 50 = 1/6), timed hits, sum of timing error ms, sum of its square, misses of the board's own kinds]."""
 import math
-V = 9; ACC = {300: 1.0, 100: 1.0 / 3, 50: 1.0 / 6, 0: 0.0}; LEN_CLASS = (5, 9, 21, 61); LEN_BINS = (3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+V = 10; V_ACCEPTED = (9, 10); ACC = {300: 1.0, 100: 1.0 / 3, 50: 1.0 / 6, 0: 0.0}; LEN_CLASS = (5, 9, 21, 61); LEN_BINS = (3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 DEFAULTS = dict(run_min=3, run_gap_tol=0.15, run_gap_max_ms=115.0, run_gap_max_beats=0.345, spaced_radii=1.5, land=1.0 / 3, zone_factor=1.1, zone_floor_radii=1.5, funky_grid_tol=0.12, funky_gap_max_ms=600.0, overlap_min=0.2, comfort=0.85, spacing_classes=(0, 1, 2, 3, 4), spacing_rule='all_smaller_pass', spacing_from_radii=0.5, comfort_need=dict(bursts=100, streams=200, spaced=100, spacing=100), comfort_reach=dict(bpm=15, spacing=0.5), burst_classes=(1,), stream_classes=(2, 3, 4),
-                jump_gap_min_ms=60.0, jump_gap_max_ms=260.0, jump_gap_tol=0.2, limit_step_bpm=10, limit_from_bpm=140, limit_min_notes=150, limit_min_steps=4, limit_timing_drop=0.10, limit_miss_factor=2.0, alternating_share=0.8)   # the last two lines: the single-tapped jumps and the limit numbers (core 1.0.13, iyc 2026-11-30)
+                jump_gap_min_ms=60.0, jump_gap_max_ms=260.0, jump_gap_tol=0.2, limit_step_bpm=10, limit_from_bpm=140, limit_min_notes=150, limit_min_steps=4, limit_timing_drop=0.10, limit_miss_factor=2.0, alternating_share=0.8, timing_jump_radii=4.0)   # the last two lines: the single-tapped jumps and the limit numbers (core 1.0.13, iyc 2026-11-30)
 def _add(d, k, r):
     o = d.get(k)
     if o is None: d[k] = list(r)
@@ -37,6 +37,7 @@ def play_stats(N, J, kind, order, header, mapf, S=DEFAULTS):
             prev = 0
             for q, k in enumerate(ks): prev = k if k in (1, 2) else (3 - prev if prev else 0); rk[j + q] = prev
         j += L
+    TM = out.setdefault('timing', {})   # timing by note type (core 1.0.17, the app's round 10): every reached note is one of slider_heads, streams, jumps, other
     A = out['aim']; hd = '1' if 'HD' in (header.get('key_mods') or '') else '0'; ar = '%.1f' % float(mapf.get('ar_eff') or 0); pg = None; hits = []
     for j, r in enumerate(N):
         x = J.get(r['note_idx'])
@@ -75,6 +76,7 @@ def play_stats(N, J, kind, order, header, mapf, S=DEFAULTS):
         Sl = out['slider']
         if r.get('obj_type') == 1: _add(Sl, 'heads', _rec(x)); Sl['sliders'] += 1; Sl['tails_dropped'] += int(bool(x.get('tail_dropped'))); Sl['ticks'] += int(x.get('ticks') or 0); Sl['ticks_missed'] += int(x.get('ticks_missed') or 0)
         else: _add(Sl, 'circles', _rec(x))
+        _add(TM, 'slider_heads' if r.get('obj_type') == 1 else 'streams' if ln[j] else 'jumps' if jr >= S['timing_jump_radii'] else 'other', _rec(x))   # a slider head is a slider head even inside a stream; a stream note is in a run by the tempo rule; a jump is any other note at least two circle widths from the note before
         hits.append(None if miss or x.get('hit_err_ms') is None else r['t_real_ms'] + x['hit_err_ms'])
     for j in range(1, len(N)):   # jumps outside runs, in a steady rhythm, both notes hit: by the jump's BPM (30000 / gap) and whether the key was the same as on the note before (s1, s2) or the other one (a). Hits only (a miss has no key). Core 1.0.13
         if ln[j]: continue
@@ -178,10 +180,10 @@ def skill_stats(groups, release, levels=None):
     Returns per group the numbers of every graph, by board. A number is None (or a list empty) when the group has nothing for it."""
     B = release['boards']; S = dict(DEFAULTS, **(B.get('skill_stats') or {})); PTS = B['points']['per_level']; REF = B['points']['reference_level']; out = []
     for g in groups:
-        P = {}; n = 0
+        P = {}; n = 0; nt = 0
         for b in g.get('plays') or []:
-            if b and b.get('v') == V: _pool(P, b); n += 1
-        if not n: out.append(dict(id=g.get('id'), plays=0, boards={})); continue
+            if b and b.get('v') in V_ACCEPTED: _pool(P, b); n += 1; nt += 'timing' in b
+        if not n: out.append(dict(id=g.get('id'), plays=0, boards={}, timing=None)); continue
         A = P['aim']
         aim = dict(offset_pct_of_radius=100 * A['off'][1] / A['off'][0] if A['off'][0] else None, along_pct_of_jump=100 * A['along'][1] / A['along'][0] if A['along'][0] else None, near_miss_share_of_aim_misses=A['near'][2] / A['near'][1] if A['near'][1] else None, near_misses_per_1000_notes=1000 * A['near'][2] / A['near'][0] if A['near'][0] else None, on_circle_ms=A['on_circle'][1] / A['on_circle'][0] if A.get('on_circle') and A['on_circle'][0] else None)
         AC = P['aim_control']; CU = AC.get('cursor') or [0] * 10; CU = list(CU) + [0] * (10 - len(CU)); ac = dict(cursor=None if not CU[0] else dict(top_speed=CU[1] / CU[0], press_speed=CU[2] / CU[0], press_share_of_top=CU[3] / CU[0], hardest_braking=CU[4] / CU[0], jerk_rms=CU[5] / CU[0], top_speed_px=CU[6] / CU[0], press_speed_px=CU[7] / CU[0], hardest_braking_px=CU[8] / CU[0], jerk_rms_px=CU[9] / CU[0]), by_speed_change=[dict(doublings=float(k), speed_ratio=2 ** float(k), **_show(AC['by_change'][k], 'aim_miss_rate')) for k in sorted(AC['by_change'], key=float)], by_angle=[dict(low_deg=int(k), high_deg=int(k) + 15, notes=AC['by_angle'][k][0], aim_miss_rate=AC['by_angle'][k][1] / AC['by_angle'][k][0]) for k in sorted(AC['by_angle'], key=int)])
@@ -196,7 +198,9 @@ def skill_stats(groups, release, levels=None):
         reading = dict(by_approach_rate=rl(R['by_ar'], float), by_clutter=rl(R['by_clutter'], int), by_difficulty=[dict(low_points=PTS * (float(k) - REF), high_points=PTS * (float(k) + 0.5 - REF), notes=R['by_hard'][k][0], miss_rate=R['by_hard'][k][1] / R['by_hard'][k][0], reading_miss_rate=R['by_hard'][k][2] / R['by_hard'][k][0]) for k in sorted(R['by_hard'], key=float)], by_overlap=rl(R['by_overlap'], str), hidden=rl(R['hd'], str), wrong_note_misses_per_1000_notes=1000 * R['wrong_note'] / R['notes'] if R['notes'] else None)
         Sl = P['slider']; hs = _show(Sl['heads']); cs = _show(Sl['circles']); d = lambda k: None if hs.get(k) is None or cs.get(k) is None else hs[k] - cs[k]
         slider = dict(tails_dropped_share=Sl['tails_dropped'] / Sl['sliders'] if Sl['sliders'] else None, ticks_missed_share=Sl['ticks_missed'] / Sl['ticks'] if Sl['ticks'] else None, heads=hs, circles=cs, head_minus_circle_unstable_rate=d('unstable_rate'), head_minus_circle_offset_ms=d('offset_ms'))
-        out.append(dict(id=g.get('id'), plays=n, boards=dict(aim=aim, aim_control=ac, speed=speed, streams=streams, spaced_streams=spaced, finger_control=finger, reading=reading, slider_tech=slider)))
+        TMG = P.get('timing') or {}; tsh = lambda R: {k_: v_ for k_, v_ in _show(R).items() if k_ != 'miss_rate_own'}; TK = ('streams', 'jumps', 'slider_heads', 'other')
+        timing = None if not nt else dict(plays=nt, **{k_: tsh(TMG.get(k_) or [0] * 7) for k_ in TK}, all=tsh(_sum([TMG[k_] for k_ in TK if k_ in TMG]) if TMG else [0] * 7))   # plays: how many of the group's plays carry the timing block (stats v 10); older stored plays have none until they are judged again
+        out.append(dict(id=g.get('id'), plays=n, boards=dict(aim=aim, aim_control=ac, speed=speed, streams=streams, spaced_streams=spaced, finger_control=finger, reading=reading, slider_tech=slider), timing=timing))
     return out
 def _spacing(d, least, classes=(0, 1, 2, 3, 4)):
     """notes in runs by spacing: only runs of the length classes given, and only moves at least this stream-like"""

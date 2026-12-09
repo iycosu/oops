@@ -4,7 +4,7 @@
     play_values(judged, skills_result, read, sliders, table, rulers_release, boards_release, play_form=False) -> per board: marks lost, claims, misses, value, counts or not
 
 judged = judge.judge_play(...), the rest is the map side (skills.skill_scores, rulers.read_map, rulers.read_sliders, expect.expected_marks). Needs numpy. The rules are
-b13_values.py's (marks lost, claims, miss counts), the adopted Speed claim curve, the evidence fraction per board and the 1% per miss rule."""
+b13_values.py's (marks lost, claims, miss counts), the adopted Speed claim curve and the evidence fraction per board. The 1% per miss rule is not in a play's value (core 1.0.16); it is worked out beside it for the leaderboard list."""
 import numpy as np
 import expect as E
 PLAY_FORMAT_VERSION = 1
@@ -26,14 +26,15 @@ def play_values(judged, skills_result, read, sliders, table, rel, B, kind=None):
     by = {x['note_idx']: x for x in judged['notes']}; srow = [by[i] for i in sliders['note_idx']]; tail = np.array([float(x['tail_dropped'] or 0) for x in srow]); tmiss = np.array([float(x['ticks_missed'] or 0) for x in srow]); ticks = np.asarray(sliders['ticks'], float)
     sl_lost = float((MK['tail'] * tail + MK['tick'] * tmiss).sum()); sl_marks = float((MK['tail'] + MK['tick'] * ticks).sum())
     def finish(b, lost, claimed, misses, min_claims):
-        v = E.value_from_table(table['boards'][b], lost, EF[b], B); v = v if B.get('value_floor_points') is None else max(float(B['value_floor_points']), v); rule = v * 0.99 ** max(misses - B['one_percent_per_miss_past'], 0); out[b] = dict(marks_lost=lost, claimed=claimed, misses=misses, value_before_rule=v, value=rule, counts=bool(claimed >= min_claims))   # a value is never below the floor (iyc 2026-11-29: 0, as for map levels)
+        v = E.value_from_table(table['boards'][b], lost, EF[b], B); v = v if B.get('value_floor_points') is None else max(float(B['value_floor_points']), v); rule = v * 0.99 ** max(misses - B['one_percent_per_miss_past'], 0); out[b] = dict(marks_lost=lost, claimed=claimed, misses=misses, value_before_rule=v, value=v, value_with_miss_rule=rule, counts=bool(claimed >= min_claims))   # iyc 2026-12-04: the 1% per miss rule is out of a play's value; it is applied only where the leaderboard list is made (value_with_miss_rule is what the play enters that list with). value_before_rule stays, equal to value, for records and readers from before core 1.0.16   # a value is never below the floor (iyc 2026-11-29: 0, as for map levels)
     for name, others in (B.get('claims_added') or {}).items():   # as in expect.expected_marks
         j = SK.index(name); CM = CM.copy(); CT = CT.copy(); CM[:, j] = CM[:, j] + sum(read['claim_miss'].astype(float)[:, SK.index(o)] for o in others); CT[:, j] = CT[:, j] + sum(read['claim_timing'].astype(float)[:, SK.index(o)] for o in others)
     MKH = float(MK.get('head') or 0.0); hd = np.isin(np.asarray(read['note_idx']), np.asarray(sliders['note_idx'])) if len(srow) else np.zeros(n, bool); hlost = float(np.where(y, 1.0, 1 - q)[hd].sum())
+    # miss_timing_floor (fit v15, iyc 2026-12-07 08:35 "set the cost as the cost of a 50"): the share of a miss that is not of the board's kinds still loses that share of the note's timing claim x the floor (5/6, what a 50 loses), so a hit turned into a miss never loses less than the hit did. Absent (fit v14 and before): that share loses nothing. expect.expected_marks counts the same way.
     for j, name in enumerate(SK):
         ks = [KINDS.index(k) for k in KSET[name]]; mk = kind[:, ks].sum(1); wm = CM[:, j] * (fac if name == 'Speed' else 1.0); wt = CT[:, j] * (fac if name == 'Speed' else 1.0); use = (wm > floor) | (wt > floor); u = np.where(y, mk, 1.0) * use
         if int((u > 0).sum()) < 3: continue
-        on = u > 0; finish(name, float((u * np.where(y, wm + wt, wt * (1 - q)))[on].sum()), float(wm[on].sum()), float((u * y * ((wm + wt) > 0))[on].sum()), B['min_claims']['default'])
+        on = u > 0; mfl = float(B.get('miss_timing_floor') or 0.0); other = mfl * float(((use - u) * wt)[y].sum()) if mfl else 0.0; finish(name, other + float((u * np.where(y, wm + wt, wt * (1 - q)))[on].sum()), float(wm[on].sum()), float((u * y * ((wm + wt) > 0))[on].sum()), B['min_claims']['default'])
         if name == 'Speed': out[name]['bpm_of_claims'] = float((wm[on] * b3[on]).sum() / max(wm[on].sum(), 1e-9))
     if n >= 3: finish('General', float(np.where(y, 1.0, 1 - q).sum()) + sl_lost, float(n), float(y.sum()), B['min_claims']['default']); out['General']['slider_marks'] = sl_marks
     if len(srow) >= 20: finish('Slider tech', sl_lost + MKH * hlost, sl_marks + MKH * float(hd.sum()), float(tail.sum() + tmiss.sum() + (y[hd].sum() if MKH else 0.0)), B['min_claims']['slider_tech'])

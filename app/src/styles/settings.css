@@ -111,3 +111,22 @@
   #settings > h1 { column-span: all; }
   #settings > section { break-inside: avoid; display: inline-block; width: 100%; margin-top: 0; margin-bottom: 16px; }
 }
+
+/* Which maps count beyond ranked and approved */
+.set-also {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.set-also-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.2rem;
+}
+
+.set-also-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}

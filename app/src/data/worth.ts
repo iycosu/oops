@@ -10,7 +10,7 @@ export type OopsShow = "general" | "top3" | "all";
 export const BOARDS: { id: string; name: string; short: string }[] = [
   { id: "general", name: "General", short: "Gen" },
   { id: "aim", name: "Aim", short: "Aim" },
-  { id: "aim_control", name: "Cursor control", short: "CurC" }, // the core's id and its name for it is "Aim control"; see SHOWN_AS in plays.ts
+  { id: "aim_control", name: "Cursor control", short: "CurC" }, // the release kept the id from when the board was called "Aim control"
   { id: "speed", name: "Speed", short: "Spd" },
   { id: "streams", name: "Streams", short: "Str" },
   { id: "spaced_streams", name: "Spaced streams", short: "SpStr" },

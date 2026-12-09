@@ -142,7 +142,36 @@ export interface Leaderboard {
   best_play_per: string;
   value_field: string;
   /** every entry, best first, with what it adds to the total */
-  ranked: { rank: number; replay_sha256: string; value: number; weight: number; adds: number }[];
+  ranked: {
+    rank: number;
+    replay_sha256: string;
+    /** the play's value with the 1% per miss rule of the lists (core 1.0.16); the play's own value is `value_before_rule` */
+    value: number;
+    weight: number;
+    adds: number;
+    value_before_rule?: number;
+    misses?: number;
+    /** only when maps that are not ranked count as well (Settings): the map's status in the core's words */
+    map_status?: string | null;
+    /** true when the play is here only because such maps were asked to count */
+    outside_ranked?: boolean;
+  }[];
+}
+
+/**
+ * A play's timing against what the model expected of this player on that map at the time (core 1.0.17).
+ * `ratio` is the number to draw: the play's unstable rate over the expected one (0.92 = 8% tighter than expected).
+ */
+export interface LevelTiming {
+  replay_sha256: string;
+  played_at_unix: number;
+  unstable_rate: number | null;
+  expected_unstable_rate: number | null;
+  ratio: number | null;
+  /** the expectation rests on an early level: a screen may dim the dot, not hide it */
+  few_plays_before: boolean;
+  /** why there is no expected rate (the play failed or stopped early, or nothing counted before it); null when there is one */
+  not_compared: string | null;
 }
 
 export interface Levels {
@@ -152,22 +181,56 @@ export interface Levels {
   boards: Record<string, BoardLevel>;
   /** per replay, why it was left out */
   reasons: Record<string, string[]>;
+  /** each play's timing against what was expected of it, oldest first (absent from levels stored by an older core) */
+  timing?: LevelTiming[];
+  /** the map statuses beyond ranked and approved that counted in these levels (Settings); empty when none */
+  also_statuses?: string[];
+  /** the statuses the model's release lets a player add */
+  addable_map_statuses?: string[];
+  /** every status that counted, only when some were added */
+  counted_map_statuses?: string[];
+}
+
+/** What the core's trend call gives for one series of points over time (core 1.0.17). All figures are null when `enough` is false. */
+export interface Trend {
+  enough: boolean;
+  points: number;
+  days: number;
+  per_month: number | null;
+  at_reference: number | null;
+  latest: number | null;
+  best: number | null;
+  best_time: number | null;
+}
+
+export interface TrendSeries {
+  /** [unix seconds, value], any order */
+  points: [number, number][];
+  /** the time the "then" figure is read at: the start of the time range chosen on the page */
+  reference_time?: number | null;
+  /** false for a series where higher is better */
+  lower_is_better?: boolean;
 }
 
 /**
- * Names the app shows in place of the core's own, by board id. Only names: every number stays the core's.
- * iyc 2026-12-03: "Aim control" has its own meaning among players that is not quite what this board measures.
+ * Trend figures for several series at once (one start of the core for a whole page). Every figure, and whether
+ * there are enough points for one, is the core's: a screen draws what comes back and nothing else.
  */
-export const SHOWN_AS: Record<string, string> = { aim_control: "Cursor control" };
+export async function loadTrends(series: Record<string, TrendSeries>): Promise<Record<string, Trend>> {
+  if (isTauri()) return invoke("trend", { series });
+  // outside the desktop app there is no core: say "not enough" for every series, so nothing made up is drawn as a figure
+  return Object.fromEntries(Object.entries(series).map(([id, s]) => [id, { enough: false, points: s.points.length, days: 0, per_month: null, at_reference: null, latest: null, best: null, best_time: null }]));
+}
 
-function shownNames<T extends { board_list: { id: string; name: string }[] }>(x: T): T {
-  return { ...x, board_list: (x.board_list ?? []).map((b) => ({ ...b, name: SHOWN_AS[b.id] ?? b.name })) };
+/** The core's id for a board of the made-up data: its name in small letters, except the board the release renamed and kept the id of. */
+function demoBoardId(name: string): string {
+  return name === "Cursor control" ? "aim_control" : name.toLowerCase().replace(/ /g, "_");
 }
 
 /** The player's level on each board, from every valued play. */
 export async function loadLevels(player: Player): Promise<Levels> {
-  if (isTauri()) return shownNames(await invoke<Levels>("levels", { userId: player.user_id }));
-  const names = ["General", "Aim", "Aim control", "Speed", "Streams", "Spaced streams", "Finger control", "Reading", "Slider tech"];
+  if (isTauri()) return invoke<Levels>("levels", { userId: player.user_id });
+  const names = ["General", "Aim", "Cursor control", "Speed", "Streams", "Spaced streams", "Finger control", "Reading", "Slider tech"];
   const boards: Record<string, BoardLevel> = {};
   names.forEach((n, i) => {
     const count = i === 5 ? 7 : 40 + i * 9;
@@ -179,12 +242,12 @@ export async function loadLevels(player: Player): Promise<Levels> {
     const ranked = best.map((e, k) => ({ rank: k + 1, ...e, weight: 0.95 ** k, adds: e.value * 0.95 ** k }));
     const total = ranked.reduce((a, e) => a + e.adds, 0);
     const withTotal = series.map((p, k) => ({ ...p, leaderboard: (total * (k + 1)) / series.length }));
-    boards[n.toLowerCase().replace(/ /g, "_")] = {
+    boards[demoBoardId(n)] = {
       level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series: withTotal,
       leaderboard: { total, entries: ranked.length, decay: 0.95, best_play_per: "map_and_mods", value_field: "value", ranked },
     };
   });
-  return shownNames({ stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } });
+  return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: demoBoardId(n), name: n })), min_plays: 20, also_statuses: [], addable_map_statuses: ["edited_locally", "not_submitted", "graveyard", "wip", "pending", "qualified", "loved"], boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
 }
 
 /** One map under one mod combination as the model sees it, with what is needed to read its numbers. */
@@ -293,10 +356,10 @@ export async function inspectMapAlone(mapHash: string, mods: string): Promise<In
 
 /** The same map as the model sees it. */
 export function loadMapModelAlone(mapHash: string, mods: string): Promise<MapModel> {
-  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true }).then(shownNames);
+  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true });
   return fetch("/demo-map-model.json").then((r) => {
     if (!r.ok) throw new Error("Map analysis needs the desktop app.");
-    return (r.json() as Promise<MapModel>).then(shownNames);
+    return r.json() as Promise<MapModel>;
   });
 }
 
@@ -305,10 +368,10 @@ export function loadMapModel(replayHash: string): Promise<MapModel> {
   let got = mapModels.get(replayHash);
   if (!got) {
     got = isTauri()
-      ? invoke<MapModel>("play_map_model", { replayHash }).then(shownNames)
+      ? invoke<MapModel>("play_map_model", { replayHash })
       : fetch("/demo-map-model.json").then((r) => {
           if (!r.ok) throw new Error("Map analysis needs the desktop app.");
-          return (r.json() as Promise<MapModel>).then(shownNames);
+          return r.json() as Promise<MapModel>;
         });
     got.catch(() => mapModels.delete(replayHash)); // a failure can be tried again
     mapModels.set(replayHash, got);

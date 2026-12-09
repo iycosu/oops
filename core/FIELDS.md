@@ -119,8 +119,9 @@ Empty when the play is incomplete or could not be judged. A board is missing whe
 | `marks_lost` | marks | what the play lost on the board |
 | `claimed` | | how much of the map the board claims (General: the notes) |
 | `misses` | | misses counted for the 1% rule (Slider tech: dropped tails and ticks) |
-| `value_before_rule` | points | the play's value before the 1% rule; never below 0 |
-| `value` | points | the play's value: 1% off per miss past three. Never below 0 |
+| `value` | points | the play's value. Never below 0. **From core 1.0.16 (iyc 2026-12-04) the 1% per miss rule is not in it**: show this wherever a play's value is shown |
+| `value_before_rule` | points | the same number as `value` from core 1.0.16; kept because records scored by core 1.0.15 and before hold the value before the rule here and the value after it in `value`. A reader that must work on old and new records alike reads this field |
+| `value_with_miss_rule` | points | from core 1.0.16: the value less 1% per miss past three. Only what the play enters the leaderboard list with; `levels` works it out again itself, so old records need not be scored again |
 | `counts` | | the board has enough of the map to count the play (20 claimed notes; Slider tech 10 slider marks) |
 | `bpm_of_claims` | BPM | Speed only: the rate its claims sit at |
 | `slider_marks` | marks | General only: slider marks in the map |
@@ -168,10 +169,10 @@ These are estimates from the map alone. A play's real value comes from `score_pl
 | `boards.<board>.enough` | | 20 or more plays counted |
 | `boards.<board>.sureness` | | larger = the level moves less per play |
 | `boards.<board>.series` | | one record per counted play in play order: `replay_sha256`, `played_at_unix`, `level` after it, `leaderboard` (the leaderboard total after it; absent when the release has no leaderboard block) |
-| `boards.<board>.leaderboard.total` | points, summed | the leaderboard number now **(iyc 2026-11-29: a sum like pp)**: the best play per map and mod combination among the counted plays, ranked by `value`, each times decay^(rank - 1), added up. null with no counted play; the whole `leaderboard` is null when the release has no `leaderboard` block. Not on the level scale: at decay 0.95 it is at most 20 times the best play's value |
+| `boards.<board>.leaderboard.total` | points, summed | the leaderboard number now **(iyc 2026-11-29: a sum like pp)**: the best play per map and mod combination among the counted plays, ranked by the value with the miss rule (the play's value less 1% per miss past three: from core 1.0.16 the rule lives only in this list), each times decay^(rank - 1), added up. null with no counted play; the whole `leaderboard` is null when the release has no `leaderboard` block. Not on the level scale: at decay 0.95 it is at most 20 times the best play's value |
 | `boards.<board>.leaderboard.entries` | | how many maps (map and mod combinations) are in the sum |
-| `boards.<board>.leaderboard.decay`, `.best_play_per`, `.value_field` | | the settings used, from the release (`boards.json` `leaderboard`): 0.95, `map_and_mods` (or `map`, `play`), `value` (or `value_before_rule`) |
-| `boards.<board>.leaderboard.ranked` | | every entry, best first: `rank`, `replay_sha256`, `value`, `weight` (decay^(rank - 1)), `adds` (value x weight). Two plays of one map: the higher value is in, a tie keeps the earlier play |
+| `boards.<board>.leaderboard.decay`, `.best_play_per`, `.value_field` | | the settings used, from the release (`boards.json` `leaderboard`): 0.95, `map_and_mods` (or `map`, `play`), `value_with_miss_rule` (the miss rule applied here, from the play's `value_before_rule` and `misses`; or `value_before_rule` for no rule) |
+| `boards.<board>.leaderboard.ranked` | | every entry, best first: `rank`, `replay_sha256`, `value` (with the miss rule: what the list ranks by), `value_before_rule` and `misses` (from core 1.0.16: the play's own value and the misses the rule counted), `weight` (decay^(rank - 1)), `adds` (value x weight). Two plays of one map: the higher value is in, a tie keeps the earlier play |
 | `reasons` | | per replay hash, the reasons it was left out (the play's own and those from the facts passed in) |
 
 ## stats (in score_play's result) and skill_stats (core 1.0.7)
@@ -266,3 +267,27 @@ Every map entry and play made with fit v13 or core 1.0.14 has to be made again (
 - `map`: `notes`, `expected_misses`, `expected_100s`, `expected_50s`, `expected_accuracy` (note results only: 300 = 1, 100 = 1/3, 50 = 1/6, miss = 0; slider ticks and tails are not in it), `expected_unstable_rate` (a player's steady early or late offset is not in it).
 - Which level sets a note: with one number, that level. With a level per board, the average of the player's levels on the boards that claim the note's timing, weighed by their timing claims (Speed's with `speed_claim_factor`); a note no board claims takes General's. The miss chance uses the same rule with the miss claims.
 - An entry that is not scored answers `scored: False` with the entry's reasons. A few thousandths of a second per call.
+
+## Core 1.0.17 (2026-12-05, the app session's round 10: the Timing page)
+
+Nothing a board, a level or a leaderboard shows changes. Three additions. Decided by iyc 2026-12-05 where marked.
+
+**A. Timing by note type.** A play's `stats` block is now `v` 10 and holds `timing`: four records (`streams`, `jumps`, `slider_heads`, `other`), each the usual `[notes, misses, accuracy points, timed hits, sum of timing error, sum of its square, 0]`. Every reached circle and slider is in exactly one:
+- `slider_heads`: a slider's head, also inside a stream;
+- `streams`: any other note in a run of 3 or more by the skill pages' tempo rule (`stats._runs`);
+- `jumps`: any other note at least `timing_jump_radii` (4 radii = two circle widths) from the note before;
+- `other`: the rest.
+
+`skill_stats` returns, per group, `timing` beside `boards`: `plays` (how many of the group's plays carry the timing block) and `streams`, `jumps`, `slider_heads`, `other`, `all`, each with `notes`, `miss_rate`, `accuracy`, `timing_marks_lost`, `unstable_rate`, `offset_ms` (minus = early; "average hit in streams" is `timing.streams.offset_ms`). `timing` is `None` when no play of the group has the block. Stored blocks of `v` 9 still count on every skill page (`stats.V_ACCEPTED`); they only lack `timing`, so a play judged before 1.0.17 is missing from the Timing page's note-type tiles until it is judged again.
+
+**B. A play's unstable rate against expected.** `score_map`'s entry holds `expected_unstable_rate`, a small table: `levels` (points) and `by_level` (the expected unstable rate with every board at that level), `board_weights` (how much each board's level counts for this map's timing; `general` = notes no board claims), `weight_order`, `weight_spread`, `kappa_per_point` (the second-order part for uneven levels), `at_points`. Store it with the map summary (about 1.5 KB).
+
+`levels(plays, tables, release, facts=None, as_of=None, timing_tables=None)`: with `timing_tables` (`{(map sha256, mods, settings): the entry's expected_unstable_rate}`) the result has `timing`, one record per play whose table was passed, in time order, counted or not (iyc: "give one anyway"): `replay_sha256`, `played_at_unix`, `unstable_rate` (the header's), `expected_unstable_rate`, `ratio` (rate / expected; 0.92 = 8% tighter than expected; iyc: "ratio"), `level_read_at` (points), `few_plays_before` (fewer counted General plays before this one than a display level needs), `not_compared`.
+- The levels used are the display levels as they stood before the play (iyc: "before"); a board with no counted play yet falls back to General's; nothing counted before the play at all: `expected_unstable_rate` and `ratio` are `None`.
+- `not_compared` is `failed` or `incomplete` for a play that did not go through the whole map; the expectation is for the whole map, so there is none (the model session's choice).
+- The table against the exact `expected_timing` call: the same at equal levels (within 0.1%); with levels 80 points apart, typically 0.04% off, nine in ten within 0.4%.
+- A player's own steady early or late offset is in neither number.
+
+**C. Trend figures.** `trend(points, release, reference_time=None, lower_is_better=True)`: `points` is `[(unix seconds, value)]` in any order. Returns `points`, `days`, `enough`, `per_month` (the line's change over 30 days), `at_reference` (the line's value at `reference_time`; iyc: the start of the time range chosen on the page; left out: the first point's time), `latest` (the median of the last five points), `best` (the best median of five points in a row; iyc: "median of 5"), `best_time`, `settings`. `enough` needs at least 8 points over at least 14 days (iyc: "ok"); without it every figure is `None`. The line is the median of the slopes between all pairs of points, so one odd session does not tilt it. Settings can be overridden by a `trend` block in `boards.json`. For unstable rate lower is better; pass `lower_is_better=False` for a series where higher is better.
+
+Tests: `test_round10.py <release folder> <maps folder>`. `check_reference.py` now passes the timing tables to `levels`; the reference files of fit v14 are rewritten (only the additions and `core_version` differ).

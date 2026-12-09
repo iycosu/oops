@@ -20,6 +20,7 @@ import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untrimAll } from "../data/storage";
 import { loadTrainerData } from "../data/trainer";
 import { sourceChooser } from "./source";
+import { statusChooser } from "./statuses";
 
 export async function initSettings(panel: HTMLElement) {
   const status = document.createElement("p");
@@ -134,6 +135,29 @@ export async function initSettings(panel: HTMLElement) {
   sourceNote.textContent = "After a change, oO!ps asks which player you are again.";
   // a new source has its own players: the player must be chosen again, with no way round it
   sourceBox.append(sourceHead, sourceNote, sourceChooser(() => void openPlayerPicker(false)));
+
+  // Which maps count beyond ranked and approved: off unless ticked, with the disclaimer always in view
+  const alsoBox = document.createElement("section");
+  alsoBox.className = "ci-sub";
+  const alsoHead = document.createElement("h2");
+  alsoHead.textContent = "Maps that are not ranked";
+  const alsoNote = document.createElement("p");
+  alsoNote.className = "hint";
+  alsoNote.textContent = "Only plays on ranked and approved maps count for your levels and top plays. Tick a kind of map to count plays on it as well.";
+  const alsoSlot = document.createElement("div");
+  alsoSlot.append(statusChooser(null));
+  alsoBox.append(alsoHead, alsoNote, alsoSlot);
+  // the statuses on offer come with the player's levels (they are the model release's list)
+  const fillAlso = async () => {
+    try {
+      const who = currentPlayer();
+      if (who) alsoSlot.replaceChildren(statusChooser(await loadLevels(who)));
+    } catch {
+      // the box keeps saying it is not available yet
+    }
+  };
+  void fillAlso();
+  document.addEventListener("oops:player-changed", () => void fillAlso());
 
   // Text size
   const sizeBox = document.createElement("section");
@@ -489,7 +513,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, sourceBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());
