@@ -145,7 +145,7 @@ export interface Leaderboard {
   ranked: {
     rank: number;
     replay_sha256: string;
-    /** the play's value with the 1% per miss rule of the lists (core 1.0.16); the play's own value is `value_before_rule` */
+    /** the play's value: the same number the play has everywhere else (since core 1.0.20 no miss rule is applied in the lists) */
     value: number;
     weight: number;
     adds: number;

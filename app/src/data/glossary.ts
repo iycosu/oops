@@ -26,11 +26,11 @@ export const GROUPS = ["oO!ps numbers", "Skills", "Your plays", "Maps and mods",
  */
 export const SKILLS_APPROVED = {
   /** the core's own version (CORE_VERSION in core/oops.py) */
-  core_version: "1.0.19",
+  core_version: "1.0.20",
   /** the model release folder (core/release/<name>) */
   release: "fit-v15",
   /** who approved, and when */
-  by: "iyc 2026-12-09 (entries unchanged from 1.0.18: 1.0.19 only adds the approach-rate comfort curve)",
+  by: "iyc 2026-12-09 (entries unchanged from 1.0.18: 1.0.19 only adds the approach-rate comfort curve, 1.0.20 only cuts the 1% per miss rule from the lists)",
 };
 
 /** The Glossary entry for a board's skill, by the board's id ("aim_control" -> "skill-aim-control"). */
