@@ -72,6 +72,7 @@ let ppAccuracy = 0;
 let ppNote = "";
 let stretch = TRAINER.pp_stretch_points; // the pp trainer: how much more than a top pp map a map may ask on any skill
 const SAVED = "oops.trainer";
+let savedModel: string | null = null; // the model release the remembered points (target, stretch) were set under
 try {
   const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { mode?: Mode; chosen?: string[]; mods?: string[]; count?: number; target?: number; view?: string };
   if (typeof v.target === "number" && v.target >= -500 && v.target <= 1500 && (v as { targetSet?: boolean }).targetSet) target = v.target;
@@ -82,12 +83,13 @@ try {
   if (Array.isArray(v.chosen)) chosen = v.chosen;
   if (Array.isArray(v.mods) && v.mods.some((m) => TRAINER.mods.includes(m))) mods = v.mods.filter((m) => TRAINER.mods.includes(m));
   if (TRAINER.set_sizes.includes(v.count as number)) count = v.count as number;
+  if (typeof (v as { model?: string }).model === "string") savedModel = (v as { model: string }).model;
 } catch {
   // nothing remembered
 }
 const remember = () => {
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, targetSet: target !== null, view, stretch, ppTarget }));
+    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, targetSet: target !== null, view, stretch, ppTarget, model: savedModel }));
   } catch {
     // it holds while the app is open
   }
@@ -100,6 +102,21 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   Object.assign(node, rest);
   node.append(...children);
   return node;
+}
+
+/**
+ * A new model release has its own point scale: a gap or a stretch the player set in points under another
+ * release no longer means what it did, so those two go back to the release's own (the model session,
+ * 2026-12-09: "anything stored in points from before ... is on the old scale"). Everything else is kept.
+ */
+function pointsAreFor(model: string | null | undefined) {
+  if (!model || model === "demo" || model === savedModel) return;
+  if (savedModel !== null || target !== null || stretch !== TRAINER.pp_stretch_points) {
+    target = null;
+    stretch = TRAINER.pp_stretch_points;
+  }
+  savedModel = model;
+  remember();
 }
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -823,6 +840,7 @@ async function refresh() {
     checkins = await loadCheckins().catch(() => []);
     if (!scoring) progress = await librarySync(allowed());
     [levels] = await Promise.all([loadLevels(player), reloadData(), checkCore().then((v) => useReleaseZone(v.trainer)).catch(() => {})]);
+    pointsAreFor(levels?.stamp?.model);
     problem = "";
   } catch (err) {
     problem = String(err);

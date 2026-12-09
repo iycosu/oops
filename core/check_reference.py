@@ -29,14 +29,14 @@ def run(release_dir, maps_dir):
                         h = hashlib.md5(open(p, 'rb').read()).hexdigest()
                         if h in want: found[h] = p
                 except OSError: pass
-    plays = []; tables = {}; bad = 0; rj = lambda x: json.loads(json.dumps(x))
+    plays = []; tables = {}; ttab = {}; bad = 0; rj = lambda x: json.loads(json.dumps(x))
     for p in idx['plays']:
         if p['map_md5'] not in found: print('%s: the map is not here (%s - %s [%s], md5 %s)' % (p['name'], p['artist'], p['title'], p['difficulty'], p['map_md5'])); bad += 1; continue
         osu = open(found[p['map_md5']], 'rb').read(); osr = open(os.path.join(R, p['replay']), 'rb').read(); P = oops.score_play(osr, osu, REL, notes=True); M = oops.score_map(osu, P['header']['key_mods'], P['header']['key_settings'], REL); out = []
         diff(rj(M), json.load(open(os.path.join(R, p['expected_map']))), 'map', out); diff(rj(P), json.load(open(os.path.join(R, p['expected_play']))), 'play', out); print('%s (%s [%s] %s): %s' % (p['name'], p['title'], p['difficulty'], p['mods'], 'same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
-        q = dict(P); q['notes'] = {}; plays.append(q); tables[tuple(P['map_key'])] = M['expected']
+        q = dict(P); q['notes'] = {}; plays.append(q); tables[tuple(P['map_key'])] = M['expected']; ttab[tuple(P['map_key'])] = M.get('expected_unstable_rate')
     if len(plays) == len(idx['plays']):
-        out = []; diff(rj(oops.levels(plays, tables, REL)), json.load(open(os.path.join(R, idx['expected_levels']))), 'levels', out); print('levels: %s' % ('same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
+        out = []; diff(rj(oops.levels(plays, tables, REL, timing_tables=ttab)), json.load(open(os.path.join(R, idx['expected_levels']))), 'levels', out); print('levels: %s' % ('same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
     if len(plays) == len(idx['plays']) and idx.get('expected_stats'):
         out = []; diff(rj(stats_of(plays, REL)), json.load(open(os.path.join(R, idx['expected_stats']))), 'stats', out); print('skill stats: %s' % ('same' if not out else '%d differences, first: %s' % (len(out), out[:3]))); bad += bool(out)
     if idx.get('expected_trace') and idx['plays'][0]['map_md5'] in found:

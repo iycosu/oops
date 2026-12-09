@@ -427,10 +427,20 @@ async fn levels(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
     let data = store::data_dir(&app)?;
     let core = scoring_core(&app)?;
     let conn = open_db(&app)?;
-    if let Some(stored) = oops_core_runner::levels_stored(&core, &conn, user_id)? {
+    // maps that are not ranked or approved count as well when the player says so in Settings
+    let settings = store::load_list(&store::data_file(&app, store::SETTINGS_FILE)?, "settings")?;
+    let also = oops_core_runner::also_statuses(&settings);
+    if let Some(stored) = oops_core_runner::levels_stored(&core, &conn, user_id, &also)? {
         return Ok(stored);
     }
-    oops_core_runner::levels_update(&core, &conn, user_id, &data.join("work"), &data.join("model-cache"), now())
+    oops_core_runner::levels_update(&core, &conn, user_id, &data.join("work"), &data.join("model-cache"), now(), &also)
+}
+
+/// Trend figures for series of points over time, worked out by the model's
+/// core (the Timing page: change per month, then, latest, best).
+#[tauri::command]
+async fn trend(app: tauri::AppHandle, series: Value) -> Result<Value, String> {
+    oops_core_runner::trend(&scoring_core(&app)?, &series, &store::data_dir(&app)?.join("work"))
 }
 
 /// Export: bundle the plays the model's fit wants, and that were not sent
@@ -573,6 +583,7 @@ pub fn run() {
             judge_step,
             levels,
             skill_stats,
+            trend,
             library_sync,
             library_step,
             trainer_data,

@@ -851,6 +851,10 @@ pub fn export_plays(
 /// lazer doesn't know is passed without one, and the core then leaves the
 /// play out until the status is known (iyc, 2026-11-29).
 /// Returns the core's levels output.
+///
+/// `also`: the map statuses beyond ranked and approved that the player asked
+/// to count as well (Settings; see `also_statuses`). The core decides what
+/// that does; only names its release allows have any effect.
 pub fn levels_update(
     core: &Core,
     conn: &oops_db::Connection,
@@ -858,6 +862,7 @@ pub fn levels_update(
     work_folder: &Path,
     cache_folder: &Path,
     now: i64,
+    also: &[String],
 ) -> Result<Value, String> {
     let stamp = core_stamp(core)?;
     let inputs = oops_db::level_inputs(conn, owner_id, &stamp)?;
@@ -881,7 +886,7 @@ pub fn levels_update(
     let file = work_folder.join("levels-plays.json");
     std::fs::write(
         &file,
-        serde_json::json!({ "plays": plays, "facts": facts, "as_of": null }).to_string(),
+        serde_json::json!({ "plays": plays, "facts": facts, "as_of": null, "also_statuses": also }).to_string(),
     )
     .map_err(|e| format!("can't write {}: {e}", file.display()))?;
     // not in the background: the screens wait for this, and at the lowest priority it can take many
@@ -952,10 +957,15 @@ pub fn skill_stats(
 /// The player's stored levels, if they were made by the core in this
 /// install and nothing has been valued since: `{"levels": ..., "plays": n}`.
 /// `None` means they must be worked out (again).
+///
+/// They also have to have been made with the same choice of further map
+/// statuses (`also`) as is asked for now: the stored answer says which it
+/// counted, so flipping the switch in Settings works them out again.
 pub fn levels_stored(
     core: &Core,
     conn: &oops_db::Connection,
     owner_id: i64,
+    also: &[String],
 ) -> Result<Option<Value>, String> {
     let stamp = core_stamp(core)?;
     let Some((stored_stamp, plays, result, _)) = oops_db::levels(conn, owner_id)? else {
@@ -965,7 +975,63 @@ pub fn levels_stored(
     {
         return Ok(None);
     }
-    Ok(serde_json::from_str(&result).ok())
+    let Ok(stored) = serde_json::from_str::<Value>(&result) else {
+        return Ok(None);
+    };
+    // the core answers with the statuses it really added (names its release does not allow are dropped), so a
+    // choice is the same when every name the stored answer added is asked for and nothing asked for could add more
+    let counted: Vec<&str> = stored["also_statuses"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let addable: Vec<&str> = stored["addable_map_statuses"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut asked: Vec<&str> = also.iter().map(String::as_str).filter(|s| addable.contains(s)).collect();
+    let mut counted_sorted = counted.clone();
+    asked.sort_unstable();
+    asked.dedup();
+    counted_sorted.sort_unstable();
+    if stored.get("addable_map_statuses").is_none() || asked != counted_sorted {
+        return Ok(None);
+    }
+    Ok(Some(stored))
+}
+
+/// The setting that says which map statuses beyond ranked and approved count: its id in the app's settings.
+pub const ALSO_STATUSES_SETTING: &str = "also_map_statuses";
+
+/// The map statuses the player asked to count as well, from the app's saved
+/// settings (`[{"id": ..., "value": ...}]`): a list of the core's status
+/// names (`"loved"`, `"graveyard"`, ...). Nothing saved means none.
+pub fn also_statuses(settings: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = settings
+        .iter()
+        .find(|s| s["id"] == ALSO_STATUSES_SETTING)
+        .and_then(|s| s["value"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Trend figures for series of points over time (the Timing page): the
+/// screens send `{id: {points: [[unix seconds, value], ...], reference_time,
+/// lower_is_better}}` and draw what the core answers for each id. Every
+/// figure, and whether there are enough points for one, is the core's.
+pub fn trend(core: &Core, series: &Value, work_folder: &Path) -> Result<Value, String> {
+    std::fs::create_dir_all(work_folder)
+        .map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    // several screens can ask at once: each call has its own file
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = work_folder.join(format!("trend-{}-{n}.json", std::process::id()));
+    std::fs::write(&file, serde_json::json!({ "series": series }).to_string())
+        .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let answer = core.run_within(&["trend".into(), "--input".into(), file.clone().into()], SINGLE_LIMIT);
+    let _ = std::fs::remove_file(&file);
+    let answer = answer?;
+    Ok(answer["series"].clone())
 }
 
 #[cfg(test)]
@@ -1164,7 +1230,7 @@ mod tests {
         );
         // the maps' summaries are kept, and their full entries are in the core's cache
         let stamp = core_stamp(&core).unwrap();
-        assert!(stamp.contains("fit v14"), "{stamp}");
+        assert!(stamp.contains("fit v15"), "{stamp}");
         let key0 = valued[0]["map_key"][0].as_str().unwrap();
         let sums = oops_db::map_summaries(&conn, key0, &stamp).unwrap();
         assert!(!sums.is_empty() && sums[0].1.contains("map_level"));
@@ -1189,8 +1255,8 @@ mod tests {
             }
         );
         // levels: worked out from the valued plays, stored, and found again until something changes
-        assert!(levels_stored(&core, &conn, 4049894).unwrap().is_none());
-        let levels = levels_update(&core, &conn, 4049894, &dir, &dir.join("cache"), 5).unwrap();
+        assert!(levels_stored(&core, &conn, 4049894, &[]).unwrap().is_none());
+        let levels = levels_update(&core, &conn, 4049894, &dir, &dir.join("cache"), 5, &[]).unwrap();
         assert!(
             levels["boards"]["general"]["plays_counted"]
                 .as_i64()
@@ -1201,10 +1267,37 @@ mod tests {
         );
         assert!(levels["boards"]["general"]["level"].as_f64().unwrap() > 100.0);
         assert_eq!(
-            levels_stored(&core, &conn, 4049894).unwrap().unwrap()["boards"]["general"]["level"],
+            levels_stored(&core, &conn, 4049894, &[]).unwrap().unwrap()["boards"]["general"]["level"],
             levels["boards"]["general"]["level"]
         );
         assert!(!dir.join("levels-plays.json").exists());
+        // every play's timing against what the model expected of it comes with the levels (core 1.0.17)
+        assert!(levels["timing"].as_array().is_some_and(|t| !t.is_empty() && t.iter().all(|r| r.get("ratio").is_some())));
+        // the Settings switch for maps that are not ranked: the stored levels only stand for the choice they were made with
+        let loved = vec!["loved".to_string()];
+        assert_eq!(levels["also_statuses"], serde_json::json!([]));
+        assert!(levels_stored(&core, &conn, 4049894, &loved).unwrap().is_none());
+        // a name the release does not let a player add changes nothing, so the stored levels still stand
+        assert!(levels_stored(&core, &conn, 4049894, &["made up".to_string()]).unwrap().is_some());
+        let with_loved = levels_update(&core, &conn, 4049894, &dir, &dir.join("cache"), 6, &loved).unwrap();
+        assert_eq!(with_loved["also_statuses"], serde_json::json!(["loved"]));
+        assert!(with_loved["counted_map_statuses"].as_array().unwrap().contains(&serde_json::json!("loved")));
+        assert!(levels_stored(&core, &conn, 4049894, &loved).unwrap().is_some());
+        assert!(levels_stored(&core, &conn, 4049894, &[]).unwrap().is_none());
+        levels_update(&core, &conn, 4049894, &dir, &dir.join("cache"), 7, &[]).unwrap();
+        assert!(levels_stored(&core, &conn, 4049894, &[]).unwrap().is_some());
+        // the setting as the screens save it
+        let saved = |v: Value| vec![serde_json::json!({ "id": "text_size", "value": 1 }), serde_json::json!({ "id": ALSO_STATUSES_SETTING, "value": v })];
+        assert_eq!(also_statuses(&saved(serde_json::json!(["loved", " graveyard ", "loved", "", 3]))), ["graveyard", "loved"]);
+        assert!(also_statuses(&saved(serde_json::json!("loved"))).is_empty() && also_statuses(&[]).is_empty());
+        // trend figures: the core's, for each series sent; too few points gives no figure
+        let day = 86_400;
+        let points: Vec<Value> = (0..20).map(|i| serde_json::json!([1_700_000_000 + i * 2 * day, 200 - i * 2])).collect();
+        let trends = trend(&core, &serde_json::json!({ "falling": { "points": points, "lower_is_better": true }, "few": { "points": [[1_700_000_000, 5]] } }), &dir).unwrap();
+        assert_eq!(trends["falling"]["enough"], true);
+        assert!((trends["falling"]["per_month"].as_f64().unwrap() + 30.0).abs() < 0.5);
+        assert_eq!((&trends["few"]["enough"], &trends["few"]["per_month"]), (&Value::Bool(false), &Value::Null));
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with("trend-")));
         // the skill pages' numbers: every valued play has a stored block, and the core turns groups of them into graphs' numbers
         let with_block: Vec<String> = oops_db::skill_stats_blocks(&conn, 4049894, &stamp)
             .unwrap()

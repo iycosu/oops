@@ -154,7 +154,7 @@ def standard_inputs(frame, rel):
     NEWM = build(['reading', 'aclong', 'chain', 'head', 'rest', 'share', 'mapskills'], rel['miss_new_inputs']); NEWT = build(['rest', 'readingnolead'], rel['timing_new_inputs']); FCJ = rel['finger_control']
     Cc = ['fc_score', 'p_fcm_sync', 'p_fcm_mix', 'p_fcm_trip', 'p_fcm_chg', 'p_fcm_steady']; Pn = np.column_stack([np.log1p(np.clip(np.nan_to_num(frame.fc_score.values.astype(float)), 0, None))] + [np.nan_to_num(frame[c].values.astype(float)) for c in Cc[1:]]); FCR = Pn @ np.array([FCJ['recipe'][n] for n in FCJ['names']])
     rate, ln = burst(0.415); tap = ((np.nan_to_num(frame.p_aim_d.values.astype(float)) < 2) & (rate >= 60)); FRAME = None
-    return NEWM, NEWT, dict(fc_miss=((FCR - FCJ['miss']['mean']) / FCJ['miss']['sd']).astype(np.float32), fc_timing=((FCR - FCJ['timing']['mean']) / FCJ['timing']['sd']).astype(np.float32), r10=(np.clip(rate, 30, 450) / 10).astype(np.float32), ln=ln.astype(np.float32), tap=tap)
+    return NEWM, NEWT, dict(fc_miss=((FCR - FCJ['miss']['mean']) / FCJ['miss']['sd']).astype(np.float32), fc_timing=((FCR - FCJ['timing']['mean']) / FCJ['timing']['sd']).astype(np.float32), r10=(np.clip(rate, 30, 450) / 10).astype(np.float32), ln=ln.astype(np.float32), tap=tap, dist=np.nan_to_num(frame.p_aim_d.values.astype(float)).astype(np.float32))   # dist (fit v15): the distance from the note before in circle diameters, for the inputs fit v15 added
 
 # ---- one call at a time inside a process -------------------------------------------------------------------------------------------------------------------------------
 # The copied functions above pass a few values to each other through this module's own variables (set anew on every call). The lock makes a call finish before the next one

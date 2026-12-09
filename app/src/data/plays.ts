@@ -142,7 +142,36 @@ export interface Leaderboard {
   best_play_per: string;
   value_field: string;
   /** every entry, best first, with what it adds to the total */
-  ranked: { rank: number; replay_sha256: string; value: number; weight: number; adds: number }[];
+  ranked: {
+    rank: number;
+    replay_sha256: string;
+    /** the play's value with the 1% per miss rule of the lists (core 1.0.16); the play's own value is `value_before_rule` */
+    value: number;
+    weight: number;
+    adds: number;
+    value_before_rule?: number;
+    misses?: number;
+    /** only when maps that are not ranked count as well (Settings): the map's status in the core's words */
+    map_status?: string | null;
+    /** true when the play is here only because such maps were asked to count */
+    outside_ranked?: boolean;
+  }[];
+}
+
+/**
+ * A play's timing against what the model expected of this player on that map at the time (core 1.0.17).
+ * `ratio` is the number to draw: the play's unstable rate over the expected one (0.92 = 8% tighter than expected).
+ */
+export interface LevelTiming {
+  replay_sha256: string;
+  played_at_unix: number;
+  unstable_rate: number | null;
+  expected_unstable_rate: number | null;
+  ratio: number | null;
+  /** the expectation rests on an early level: a screen may dim the dot, not hide it */
+  few_plays_before: boolean;
+  /** why there is no expected rate (the play failed or stopped early, or nothing counted before it); null when there is one */
+  not_compared: string | null;
 }
 
 export interface Levels {
@@ -152,22 +181,56 @@ export interface Levels {
   boards: Record<string, BoardLevel>;
   /** per replay, why it was left out */
   reasons: Record<string, string[]>;
+  /** each play's timing against what was expected of it, oldest first (absent from levels stored by an older core) */
+  timing?: LevelTiming[];
+  /** the map statuses beyond ranked and approved that counted in these levels (Settings); empty when none */
+  also_statuses?: string[];
+  /** the statuses the model's release lets a player add */
+  addable_map_statuses?: string[];
+  /** every status that counted, only when some were added */
+  counted_map_statuses?: string[];
+}
+
+/** What the core's trend call gives for one series of points over time (core 1.0.17). All figures are null when `enough` is false. */
+export interface Trend {
+  enough: boolean;
+  points: number;
+  days: number;
+  per_month: number | null;
+  at_reference: number | null;
+  latest: number | null;
+  best: number | null;
+  best_time: number | null;
+}
+
+export interface TrendSeries {
+  /** [unix seconds, value], any order */
+  points: [number, number][];
+  /** the time the "then" figure is read at: the start of the time range chosen on the page */
+  reference_time?: number | null;
+  /** false for a series where higher is better */
+  lower_is_better?: boolean;
 }
 
 /**
- * Names the app shows in place of the core's own, by board id. Only names: every number stays the core's.
- * iyc 2026-12-03: "Aim control" has its own meaning among players that is not quite what this board measures.
+ * Trend figures for several series at once (one start of the core for a whole page). Every figure, and whether
+ * there are enough points for one, is the core's: a screen draws what comes back and nothing else.
  */
-export const SHOWN_AS: Record<string, string> = { aim_control: "Cursor control" };
+export async function loadTrends(series: Record<string, TrendSeries>): Promise<Record<string, Trend>> {
+  if (isTauri()) return invoke("trend", { series });
+  // outside the desktop app there is no core: say "not enough" for every series, so nothing made up is drawn as a figure
+  return Object.fromEntries(Object.entries(series).map(([id, s]) => [id, { enough: false, points: s.points.length, days: 0, per_month: null, at_reference: null, latest: null, best: null, best_time: null }]));
+}
 
-function shownNames<T extends { board_list: { id: string; name: string }[] }>(x: T): T {
-  return { ...x, board_list: (x.board_list ?? []).map((b) => ({ ...b, name: SHOWN_AS[b.id] ?? b.name })) };
+/** The core's id for a board of the made-up data: its name in small letters, except the board the release renamed and kept the id of. */
+function demoBoardId(name: string): string {
+  return name === "Cursor control" ? "aim_control" : name.toLowerCase().replace(/ /g, "_");
 }
 
 /** The player's level on each board, from every valued play. */
 export async function loadLevels(player: Player): Promise<Levels> {
-  if (isTauri()) return shownNames(await invoke<Levels>("levels", { userId: player.user_id }));
-  const names = ["General", "Aim", "Aim control", "Speed", "Streams", "Spaced streams", "Finger control", "Reading", "Slider tech"];
+  if (isTauri()) return invoke<Levels>("levels", { userId: player.user_id });
+  const names = ["General", "Aim", "Cursor control", "Speed", "Streams", "Spaced streams", "Finger control", "Reading", "Slider tech"];
   const boards: Record<string, BoardLevel> = {};
   names.forEach((n, i) => {
     const count = i === 5 ? 7 : 40 + i * 9;
@@ -179,12 +242,12 @@ export async function loadLevels(player: Player): Promise<Levels> {
     const ranked = best.map((e, k) => ({ rank: k + 1, ...e, weight: 0.95 ** k, adds: e.value * 0.95 ** k }));
     const total = ranked.reduce((a, e) => a + e.adds, 0);
     const withTotal = series.map((p, k) => ({ ...p, leaderboard: (total * (k + 1)) / series.length }));
-    boards[n.toLowerCase().replace(/ /g, "_")] = {
+    boards[demoBoardId(n)] = {
       level: series[series.length - 1].level, plays_counted: count, enough: count >= 20, sureness: 4, series: withTotal,
       leaderboard: { total, entries: ranked.length, decay: 0.95, best_play_per: "map_and_mods", value_field: "value", ranked },
     };
   });
-  return shownNames({ stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: n.toLowerCase().replace(/ /g, "_"), name: n })), min_plays: 20, boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } });
+  return { stamp: { model: "demo", core_version: "demo" }, board_list: names.map((n) => ({ id: demoBoardId(n), name: n })), min_plays: 20, also_statuses: [], addable_map_statuses: ["edited_locally", "not_submitted", "graveyard", "wip", "pending", "qualified", "loved"], boards, reasons: { a: ["map_status"], b: ["failed"], c: ["failed"], d: ["fun_mod"] } };
 }
 
 /** One map under one mod combination as the model sees it, with what is needed to read its numbers. */
@@ -293,10 +356,10 @@ export async function inspectMapAlone(mapHash: string, mods: string): Promise<In
 
 /** The same map as the model sees it. */
 export function loadMapModelAlone(mapHash: string, mods: string): Promise<MapModel> {
-  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true }).then(shownNames);
+  if (isTauri()) return invoke<MapModel>("map_alone", { mapHash, mods, model: true });
   return fetch("/demo-map-model.json").then((r) => {
     if (!r.ok) throw new Error("Map analysis needs the desktop app.");
-    return (r.json() as Promise<MapModel>).then(shownNames);
+    return r.json() as Promise<MapModel>;
   });
 }
 
@@ -305,10 +368,10 @@ export function loadMapModel(replayHash: string): Promise<MapModel> {
   let got = mapModels.get(replayHash);
   if (!got) {
     got = isTauri()
-      ? invoke<MapModel>("play_map_model", { replayHash }).then(shownNames)
+      ? invoke<MapModel>("play_map_model", { replayHash })
       : fetch("/demo-map-model.json").then((r) => {
           if (!r.ok) throw new Error("Map analysis needs the desktop app.");
-          return (r.json() as Promise<MapModel>).then(shownNames);
+          return r.json() as Promise<MapModel>;
         });
     got.catch(() => mapModels.delete(replayHash)); // a failure can be tried again
     mapModels.set(replayHash, got);
@@ -339,6 +402,87 @@ export interface SkillStats {
   settings?: Record<string, unknown>;
 }
 
+/** One approach-rate step of a comfort curve. A cost is null where the step has too little play: draw nothing there. */
+export interface ArStep {
+  /** the step's AR range; null at an open end */
+  low: number | null;
+  high: number | null;
+  notes: number;
+  misses: number;
+  expected_misses: number;
+  hits: number;
+  /** misses over what the same notes cost at the player's own middle: 1.25 is 25% more */
+  miss_cost: number | null;
+  miss_cost_smooth: number | null;
+  /** timing spread over expected: 1.05 is 5% wider */
+  timing_cost: number | null;
+  timing_cost_smooth: number | null;
+  in_middle: boolean;
+}
+
+/** A player's own approach-rate comfort, measured against where they play most (core 1.0.19). A measurement: it changes no value. */
+export interface ArCurve {
+  /** notes behind the curve; 0 means nothing to draw */
+  notes: number;
+  /** the comfortable range to shade; null at an open end */
+  middle_low: number | null;
+  middle_high: number | null;
+  /** "starts to cost you below AR x" / "above AR y"; null when no step passes a bar */
+  comfort_low: number | null;
+  comfort_high: number | null;
+  low_decided_by: "misses" | "timing" | null;
+  high_decided_by: "misses" | "timing" | null;
+  /** false: too little play on that side of the middle; draw nothing there and say so */
+  enough_low: boolean;
+  enough_high: boolean;
+  by_ar: ArStep[];
+}
+
+export interface ArComfort {
+  /** plays without Hidden, and plays with it: each has its own curve */
+  plain: ArCurve;
+  hidden: ArCurve;
+  /** the bars a cost has to pass to count as "starts to cost you" */
+  miss_bar: number;
+  timing_bar: number;
+}
+
+/** A group's approach-rate comfort from the skill pages' numbers; null when the group has none (draw nothing). */
+export function arComfort(group: SkillStats["groups"][number] | undefined): ArComfort | null {
+  const c = group?.boards?.reading?.ar_comfort as ArComfort | null | undefined;
+  return c && c.plain && c.hidden ? c : null;
+}
+
+/** A made-up comfort curve for the browser, so the graph can be looked at: comfortable from AR 9.2 to 9.6, costly either side. */
+function demoArComfort(): ArComfort {
+  const edges = [6, 7, 8, 8.4, 8.8, 9, 9.2, 9.4, 9.6, 9.8, 10, 10.3, 10.7];
+  const curve = (centre: number, thinBelow: number): ArCurve => {
+    const by_ar: ArStep[] = edges.map((low, i) => {
+      const high = i + 1 < edges.length ? edges[i + 1] : null;
+      const mid = high === null ? low + 0.2 : (low + high) / 2;
+      const far = Math.abs(mid - centre);
+      const notes = Math.round(60000 * Math.exp(-far * far * 2.2));
+      const thin = low < thinBelow || notes < 1500;
+      const cost = 1 + Math.max(0, far - 0.25) * (mid < centre ? 1.6 : 0.9);
+      return {
+        low,
+        high,
+        notes,
+        misses: Math.round(notes * 0.004 * cost),
+        expected_misses: Math.round(notes * 0.004),
+        hits: Math.round(notes * 0.97),
+        miss_cost: thin ? null : cost * (1 + 0.06 * Math.sin(i * 2.1)),
+        miss_cost_smooth: thin ? null : cost,
+        timing_cost: thin ? null : 1 + Math.max(0, far - 0.3) * 0.08,
+        timing_cost_smooth: thin ? null : 1 + Math.max(0, far - 0.3) * 0.08,
+        in_middle: far < 0.25,
+      };
+    });
+    return { notes: by_ar.reduce((n, r) => n + r.notes, 0), middle_low: centre - 0.2, middle_high: centre + 0.2, comfort_low: centre - 0.4, comfort_high: centre + 0.6, low_decided_by: "misses", high_decided_by: "misses", enough_low: true, enough_high: true, by_ar };
+  };
+  return { plain: curve(9.4, 8.4), hidden: { ...curve(10.15, 9.4), comfort_high: null, enough_high: false }, miss_bar: 1.25, timing_bar: 1.05 };
+}
+
 /** The skill pages' numbers for groups of plays (one per session and one for the whole range). */
 export async function loadSkillStats(player: Player, groups: { id: string; plays: string[] }[], levels: Record<string, Record<string, number>> | null): Promise<SkillStats> {
   if (isTauri()) return invoke("skill_stats", { userId: player.user_id, groups, levels });
@@ -346,6 +490,9 @@ export async function loadSkillStats(player: Player, groups: { id: string; plays
   const r = await fetch("/demo-skill-stats.json");
   if (!r.ok) throw new Error("The skill pages need the desktop app.");
   const demo = (await r.json()) as SkillStats;
+  // the made-up file predates the comfort curve: add a made-up one so the graph has something to draw
+  const reading = demo.groups[0]?.boards?.reading;
+  if (reading && !reading.ar_comfort) reading.ar_comfort = demoArComfort();
   const wobble = (o: unknown, k: number): unknown =>
     typeof o === "number" ? o * (1 + 0.12 * Math.sin(k * 1.7)) : Array.isArray(o) ? o : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([key, v]) => [key, wobble(v, k)])) : o;
   return { ...demo, groups: groups.map((g, i) => ({ id: g.id, plays: g.plays.length, boards: (i ? wobble(demo.groups[0].boards, i) : demo.groups[0].boards) as SkillStats["groups"][number]["boards"] })) };

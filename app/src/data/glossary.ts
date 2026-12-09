@@ -26,11 +26,11 @@ export const GROUPS = ["oO!ps numbers", "Skills", "Your plays", "Maps and mods",
  */
 export const SKILLS_APPROVED = {
   /** the core's own version (CORE_VERSION in core/oops.py) */
-  core_version: "1.0.15",
+  core_version: "1.0.18",
   /** the model release folder (core/release/<name>) */
-  release: "fit-v14",
+  release: "fit-v15",
   /** who approved, and when */
-  by: "iyc 2026-12-05",
+  by: "iyc 2026-12-09",
 };
 
 /** The Glossary entry for a board's skill, by the board's id ("aim_control" -> "skill-aim-control"). */
@@ -50,7 +50,7 @@ const SKILL_TERMS: Term[] = [
     name: "Aim",
     group: "Skills",
     also: ["oO!ps:aim", "jumps"],
-    text: ["Getting the cursor to the next note in time on jumps. It grows with how fast the cursor has to travel between notes, and more when a move suddenly speeds up after the one before or comes in a long run of hard jumps. Close, stream-like moves count toward Spaced streams instead."],
+    text: ["Getting the cursor to the next note in time on jumps. It grows with how fast the cursor has to travel between notes, and more when a move suddenly speeds up after the one before or comes in a long run of hard jumps. Close, stream-like moves count toward Spaced streams instead. Keeping time on jumps that come faster than your jump limit, the pace past which timing on jumps loosens, counts here too."],
   },
   {
     id: "skill-aim-control",
@@ -64,7 +64,7 @@ const SKILL_TERMS: Term[] = [
     name: "Speed",
     group: "Skills",
     also: ["oO!ps:speed", "tapping"],
-    text: ["How fast you tap. It grows with taps per second, whatever the pattern, so a stream and a fast run of jumps at the same pace count the same here."],
+    text: ["How fast you tap. It grows with taps per second, whatever the pattern, so a stream and a fast run of jumps at the same pace count the same here. Keeping time once a stream or a short burst goes past your limit for it counts here too."],
   },
   {
     id: "skill-streams",
@@ -85,7 +85,7 @@ const SKILL_TERMS: Term[] = [
     name: "Finger control",
     group: "Skills",
     also: ["oO!ps:finger control", "rhythm", "triplets"],
-    text: ["Tapping rhythms that are not plain and steady: triplets (1/3, 1/6), rhythms that mix those with straight ones, and notes where the rhythm switches onto an off-beat."],
+    text: ["Tapping rhythms that are not plain and steady: triplets (1/3, 1/6), rhythms that mix those with straight ones, and notes where the rhythm switches onto an off-beat. Notes that sit off the beat grid, and single or double taps at a slow pace, where timing tends to loosen, count here too."],
   },
   {
     id: "skill-reading",
