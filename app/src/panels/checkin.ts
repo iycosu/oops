@@ -162,12 +162,7 @@ function build() {
 
   root.replaceChildren(
     el("div", { class: "ci-head" }, [
-      el("div", {}, [
-        el("h1", {}, ["Check-in"]),
-        el("p", { class: "hint" }, [
-          "Fill it in each time you sit down to play. The first one of the day also covers how yesterday's play left you. All scores 0–10. Answer every Body slider to save, even if the answer is 0: click it where it sits.",
-        ]),
-      ]),
+      el("div", {}, [el("h1", {}, ["Check-in"])]),
       el("div", { class: "ci-pick" }, [
         el("label", {}, ["Date ", el("input", { type: "date", id: "ci-date" })]),
         el("label", {}, ["Time ", el("input", { type: "time", id: "ci-time" })]),
@@ -219,6 +214,10 @@ function build() {
       el("h2", {}, ["Why check in"]),
       el("p", {}, [WHY_CHECK_IN]),
     ]),
+    // how to fill it in: at the bottom of the page (iyc 2026-12-08)
+    el("p", { class: "hint ci-how", id: "ci-how" }, [
+      "Fill it in each time you sit down to play. The first one of the day also covers how yesterday's play left you. All scores 0–10. Answer every Body slider to save, even if the answer is 0: click it where it sits.",
+    ]),
   );
   // The first time the app is opened, "Why check in" stands at the top in large type until the player clicks OK;
   // after that it lives at the bottom, as above.
@@ -229,7 +228,7 @@ function build() {
       setWhyRead();
       ok.remove();
       why.classList.remove("ci-why-first");
-      root.append(why);
+      root.insertBefore(why, q("#ci-how")); // the how-to stays last
     });
     why.classList.add("ci-why-first");
     why.append(ok);
