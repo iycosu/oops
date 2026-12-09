@@ -313,21 +313,30 @@ function paint() {
     card("Average accuracy", [s.accuracy === null ? "—" : `${(s.accuracy * 100).toFixed(2)}%`]),
     card("Average UR", [s.ur === null ? "—" : s.ur.toFixed(1)]),
     card("Misses", [el("span", { class: s.misses ? "sb-miss" : "" }, [String(s.misses)])]),
-    card("Slider breaks", [String(s.slider_breaks)]),
-    card("Slider ends dropped", [String(s.tails_dropped)]),
-    card("Wrong-note misses", [String(s.wrongNoteMisses)]),
-    card("Extra presses", [String(s.extra_presses)]),
     ppCard(latest),
   ]);
 
+  // the session's mistakes other than misses, as one section at the bottom (iyc 2026-12-09), in place of four cards
+  const row = (label: string, n: number) => el("div", { class: "pi-mk-row" }, [el("span", {}, [label]), el("strong", {}, [String(n)])]);
+  const mistakes = el("section", { class: "ci-sub" }, [
+    el("h2", {}, ["Mistakes by kind"]),
+    el("div", { class: "pi-mk-cols" }, [
+      el("div", {}, [row("Slider breaks", s.slider_breaks), row("Slider ends dropped", s.tails_dropped)]),
+      el("div", {}, [row("Wrong-note misses", s.wrongNoteMisses), row("Extra presses", s.extra_presses)]),
+    ]),
+    ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`These and the average UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
+  ]);
+  // the check-in stands at the top until today's is done, then moves to the bottom (iyc 2026-12-09)
+  const checkedIn = latestCheckin(checkins)?.date === today();
   root.replaceChildren(
     head,
     el("p", { class: "pi-title" }, [title]),
-    checkinBox(),
+    ...(checkedIn ? [] : [checkinBox()]),
     cards,
-    ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
     ...levelDotsBox(latest),
     el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (toggle ??= attemptToggle()), (picker ??= worthPicker())]), playsTable(latest.plays, tries), ...[attemptsNote()].filter((n): n is HTMLElement => !!n)]),
+    mistakes,
+    ...(checkedIn ? [checkinBox()] : []),
   );
   drawCharts();
 }
