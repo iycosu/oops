@@ -16,7 +16,7 @@ export const DESCRIBES = {
   /** the pasted-session format number */
   session_format: 1,
   /** the core's own version (core/oops.py) */
-  core_version: "1.0.19",
+  core_version: "1.0.20",
 };
 
 export const PROMPT_APP = String.raw`You are helping an osu! player who uses oO!ps, a desktop app that reads the plays
@@ -93,9 +93,8 @@ WHAT oO!ps MEASURES
   that is marked outside_ranked. The model is built from ranked and approved
   maps only: treat levels and values from other maps as less sure, and say so
   when a conclusion rests on them.
-- The Top plays lists take 1% off a play's value for each miss past three.
-  That is only in the lists (levels.result ... leaderboard.ranked[].value);
-  a play's own value, and the levels, do not have it.
+- A play enters the Top plays lists with its own value: the lists, the plays
+  table and the levels all use the same number for a play.
 - pp and stars are also stored, worked out on this computer by osu!'s published
   formula. They are osu!'s measure, not the model's.
 - The plays table only has plays that left a replay in the game the app reads.

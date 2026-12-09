@@ -143,6 +143,10 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     board = general["leaderboard"]
     rule = json.loads((ROOT / "core" / "release" / "fit-v15" / "boards.json").read_text())["leaderboard"]
     assert (board["decay"], board["best_play_per"], board["value_field"]) == (rule["decay"], rule["best_play_per"], rule["value_field"])
+    # a play enters the list with its own value (core 1.0.20: the 1% per miss rule is cut from the lists, iyc 2026-12-09)
+    assert board["value_field"] == "value"
+    own = {r["id"]: r["boards"]["general"]["value"] for r in good if r["boards"].get("general")}
+    assert board["ranked"] and all(abs(e["value"] - own[e["replay_sha256"]]) < 1e-6 and e["value"] == e["value_before_rule"] for e in board["ranked"])
     assert board["entries"] == len(board["ranked"]) >= 1
     assert abs(board["total"] - sum(e["adds"] for e in board["ranked"])) < 1e-6
     assert [e["rank"] for e in board["ranked"]] == list(range(1, board["entries"] + 1))
