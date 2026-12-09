@@ -323,3 +323,18 @@
 
 /* The whole width of the window (iyc 2026-12-09) */
 #training { max-width: none; }
+
+/* Pasted session: the switch for opening the next map in osu! by itself */
+.tr-auto {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.4rem 0 0.8rem;
+}
+
+.tr-auto-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  font-weight: 600;
+}

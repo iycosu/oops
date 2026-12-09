@@ -100,6 +100,19 @@ async fn stable_check(app: tauri::AppHandle, folder: Option<String>) -> Result<V
     serde_json::to_value(oops_stable_reader::check(&folder)).map_err(|e| e.to_string())
 }
 
+/// Whether a play is going on in osu!lazer right now, from lazer's newest
+/// log file (read only; a few seconds behind the game). With osu!stable as
+/// the source nothing is known.
+#[tauri::command]
+async fn lazer_playing(app: tauri::AppHandle) -> Result<Value, String> {
+    let now = if stable_folder(&app)?.is_some() {
+        oops_lazer_reader::attempts::Playing { known: false, in_play: false, since: None, map_text: None }
+    } else {
+        oops_lazer_reader::attempts::playing(&lazer::osu_folder(&app)?)
+    };
+    serde_json::to_value(now).map_err(|e| e.to_string())
+}
+
 /// The plays started in osu!lazer from `from` up to `to` (unix seconds), with or without a saved replay.
 #[tauri::command]
 async fn attempts_list(app: tauri::AppHandle, from: i64, to: i64) -> Result<Value, String> {
@@ -573,6 +586,7 @@ pub fn run() {
             lazer_stamp,
             stable_check,
             attempts_list,
+            lazer_playing,
             open_link,
             core_check,
             play_judge,
