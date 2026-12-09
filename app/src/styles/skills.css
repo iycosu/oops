@@ -276,3 +276,6 @@
 .tm-tiles .sk-body {
   height: 260px;
 }
+
+/* a graph that takes a whole row, such as approach-rate comfort (iyc 2026-12-09) */
+.sk-tiles > .sk-tile.sk-wide { grid-column: 1 / -1; }
