@@ -320,3 +320,6 @@
   font-weight: 600;
   color: var(--text);
 }
+
+/* The whole width of the window (iyc 2026-12-09) */
+#training { max-width: none; }
