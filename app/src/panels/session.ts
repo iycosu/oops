@@ -327,7 +327,7 @@ function paint() {
     cards,
     ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Slider breaks, wrong-note misses and UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
     ...levelDotsBox(latest),
-    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (toggle ??= attemptToggle()), (picker ??= worthPicker())]), playsTable(latest.plays, tries), el("p", { class: "hint" }, ["Newest first until you click a column heading to sort by it; click the heading again to turn the order round. Click a play to open it in the Play inspector."]), ...[attemptsNote()].filter((n): n is HTMLElement => !!n)]),
+    el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (toggle ??= attemptToggle()), (picker ??= worthPicker())]), playsTable(latest.plays, tries), ...[attemptsNote()].filter((n): n is HTMLElement => !!n)]),
   );
   drawCharts();
 }

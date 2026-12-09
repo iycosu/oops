@@ -121,7 +121,7 @@ export async function initSettings(panel: HTMLElement) {
   const guestNote = document.createElement("p");
   guestNote.className = "hint";
   guestNote.textContent =
-    "Guest plays are the ones osu!lazer saved while nobody was signed in. Switch this on only if those were you: the app can't tell who was playing. They show in your lists marked \"Played on the guest account\" and are valued like any play, but, like every signed-out play, they never move your levels or boards. Plays the app has already brought in are kept if you switch this off again; it only stops bringing in new ones.";
+    "Plays saved while nobody was signed in. Switch on only if they were yours; they never move your levels or boards.";
   playerBox.append(playerHead, playerNow, playerNote, guestRow, guestNote);
 
   // Where plays are read from: osu!lazer, or an osu!stable installation
@@ -131,7 +131,7 @@ export async function initSettings(panel: HTMLElement) {
   sourceHead.textContent = "Where plays are read from";
   const sourceNote = document.createElement("p");
   sourceNote.className = "hint";
-  sourceNote.textContent = "oO!ps reads osu!lazer's files unless you point it at an osu!stable installation here. After a change it asks which player you are again, because each game lists its own players.";
+  sourceNote.textContent = "After a change, oO!ps asks which player you are again.";
   // a new source has its own players: the player must be chosen again, with no way round it
   sourceBox.append(sourceHead, sourceNote, sourceChooser(() => void openPlayerPicker(false)));
 
@@ -206,7 +206,7 @@ export async function initSettings(panel: HTMLElement) {
   speedRow.append(...speedButtons);
   const speedNote = document.createElement("p");
   speedNote.className = "hint";
-  speedNote.textContent = "How many processor cores judge your plays at once. More cores finish a full re-judge sooner; the work still runs at the lowest priority, but the PC will run warmer and osu! may stutter if you play meanwhile. A change takes effect within a few seconds, even while judging is running.";
+  speedNote.textContent = "Cores judging your plays at once. More is faster, but osu! may stutter if you play meanwhile.";
   speedBox.append(speedHead, speedRow, speedNote);
 
   // Strain: off unless the player switches it on, with the words it must carry
@@ -250,7 +250,7 @@ export async function initSettings(panel: HTMLElement) {
   const exportNote = document.createElement("p");
   exportNote.className = "hint";
   exportNote.textContent =
-    "The model gets better with more players' plays. This button puts the replays of your plays into one zip file in your Downloads folder, named from your player ID and the date. Beatmap files are not included. oO!ps sends nothing anywhere: you pass the file on yourself (ask in the Discord where to). Only plays the model's fit can use are included (the model's own rule: passed plays on ranked maps, signed in, with no No Fail, no Difficulty Adjust and no custom speed), and a play that went into an earlier file is not included again.";
+    "Puts your usable replays in a zip in your Downloads folder. oO!ps sends nothing; you pass the file on yourself (ask in the Discord where).";
   const exportStatus = document.createElement("p");
   exportStatus.className = "hint";
   exportStatus.setAttribute("role", "status");
@@ -371,7 +371,7 @@ export async function initSettings(panel: HTMLElement) {
       purgeHead.textContent = "Purge map ratings";
       const purgeNote = document.createElement("p");
       purgeNote.className = "hint";
-      purgeNote.textContent = `Forgets the app's ratings of your library maps (${sizes.ratings.toLocaleString("en-US")} kept now), which the Training tab uses. Your plays, levels, check-ins and trimmed maps stay as they are, and nothing in osu! is touched. To use the trainers again you rate the library again, which takes as long as the first time. It frees little room; it is for starting the ratings over.`;
+      purgeNote.textContent = `Forgets the Training tab's ${sizes.ratings.toLocaleString("en-US")} map ratings; rating the library again takes as long as the first time. Nothing else is touched.`;
       const purge = twice("Purge map ratings", `Really forget ${sizes.ratings.toLocaleString("en-US")} ratings? Click again`, async () => {
         const n = await purgeRatings();
         dataStatus.textContent = `${n.toLocaleString("en-US")} ratings forgotten.`;
@@ -384,7 +384,7 @@ export async function initSettings(panel: HTMLElement) {
       const trimNote = document.createElement("p");
       trimNote.className = "hint";
       trimNote.textContent =
-        "Sets aside rated maps that are far outside your level, so the trainers stop rating and suggesting them and their searches get quicker. A map is kept when, under any mods you rated it for, it sits inside the two bounds on at least one skill. Maps not rated yet are kept. Trimmed maps stay in osu! and in your plays; they are only left out of the Training tab until you bring them back.";
+        "Leaves maps far from your level out of the Training tab until you bring them back. They stay in osu! and in your plays.";
       const box = (value: number, set: (v: number) => void) => {
         const i = document.createElement("input");
         i.type = "number";

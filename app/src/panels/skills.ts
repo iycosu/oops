@@ -560,13 +560,12 @@ function paint() {
   const main = el("div", { class: "sk-main" });
   main.append(el("div", { class: "sb-head" }, [el("h1", {}, [name]), pick]));
   if (checked === false) main.append(el("p", { class: "cs-warn" }, ["This build has not been through the model's reference check, so treat these numbers as unconfirmed."]));
-  main.append(
+  // General's page has no line here (iyc 2026-12-09); a skill's page keeps its own
+  if (page !== "general") main.append(
     el("p", { class: "hint" }, [
-      page === "general"
-        ? "Your level on every skill over the time range, in "
-        : "Graphs about this skill over the time range. Levels are in ",
+      "Graphs about this skill over the time range. Levels are in ",
       termLink("oops-level", "oO!ps points"),
-      page === "general" ? ". Click a skill's graph, or its name on the left, for that skill's own page." : ". Graphs without dates use every play in the range added together. Every complete play counts here, whether or not it moves your levels; failed plays and No Fail plays are left out.",
+      ". Graphs without dates use every play in the range added together. Every complete play counts here, whether or not it moves your levels; failed plays and No Fail plays are left out.",
     ]),
   );
   if (page !== "general") {
