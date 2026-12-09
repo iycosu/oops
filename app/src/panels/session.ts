@@ -316,16 +316,7 @@ function paint() {
     ppCard(latest),
   ]);
 
-  // the session's mistakes other than misses, as one section at the bottom (iyc 2026-12-09), in place of four cards
-  const row = (label: string, n: number) => el("div", { class: "pi-mk-row" }, [el("span", {}, [label]), el("strong", {}, [String(n)])]);
-  const mistakes = el("section", { class: "ci-sub" }, [
-    el("h2", {}, ["Mistakes by kind"]),
-    el("div", { class: "pi-mk-cols" }, [
-      el("div", {}, [row("Slider breaks", s.slider_breaks), row("Slider ends dropped", s.tails_dropped)]),
-      el("div", {}, [row("Wrong-note misses", s.wrongNoteMisses), row("Extra presses", s.extra_presses)]),
-    ]),
-    ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`These and the average UR cover the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
-  ]);
+  // slider breaks, ends dropped, wrong-note misses and extra presses are not shown for a session (iyc 2026-12-09)
   // the check-in stands at the top until today's is done, then moves to the bottom (iyc 2026-12-09)
   const checkedIn = latestCheckin(checkins)?.date === today();
   root.replaceChildren(
@@ -333,9 +324,9 @@ function paint() {
     el("p", { class: "pi-title" }, [title]),
     ...(checkedIn ? [] : [checkinBox()]),
     cards,
+    ...(s.judged < s.plays ? [el("p", { class: "hint" }, [`Average UR covers the ${s.judged} of ${s.plays} plays judged so far.`])] : []),
     ...levelDotsBox(latest),
     el("section", { class: "ci-sub" }, [el("div", { class: "pi-nav" }, [el("h2", {}, [live ? "This session's plays" : "That session's plays"]), (toggle ??= attemptToggle()), (picker ??= worthPicker())]), playsTable(latest.plays, tries), ...[attemptsNote()].filter((n): n is HTMLElement => !!n)]),
-    mistakes,
     ...(checkedIn ? [checkinBox()] : []),
   );
   drawCharts();
