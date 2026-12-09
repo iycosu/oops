@@ -712,3 +712,176 @@ export function drawPlayDots(canvas: HTMLCanvasElement, height: number, dots: Pl
   });
   return spots;
 }
+
+// ---- a player's own approach-rate comfort (core 1.0.19, iyc 2026-12-09) ----
+
+/** One approach-rate step as the chart needs it; costs are the core's, null where play is thin. */
+export interface ArChartStep {
+  low: number | null;
+  high: number | null;
+  miss: number | null;
+  missRaw: number | null;
+  timing: number | null;
+  notes: number;
+}
+
+/** One curve: without Hidden or with it. Every number is the core's; nothing is fitted here. */
+export interface ArChartCurve {
+  name: string;
+  steps: ArChartStep[];
+  middle: [number | null, number | null];
+  costsBelow: number | null;
+  costsAbove: number | null;
+  enoughLow: boolean;
+  enoughHigh: boolean;
+  /** its numbers in words, for under the graph */
+  says: string;
+}
+
+/**
+ * Comfort across approach rate: one plot per curve, stacked. Up is the cost against the
+ * player's own middle (1.00 there); the middle is shaded; the misses line (solid) and the
+ * timing line (thinner) break where a step has too little play; a dashed upright marks
+ * where it starts to cost. A side with too little play says so instead.
+ */
+export function drawArComfort(canvas: HTMLCanvasElement, height: number, curves: ArChartCurve[]) {
+  setProbe(canvas, null);
+  // a side with too little play draws nothing (the model session's rule); then only steps with a cost count
+  const keep = (c: ArChartCurve, st: ArChartStep) => {
+    const x = st.low === null ? (st.high ?? 0) - 0.2 : st.high === null ? st.low + 0.2 : (st.low + st.high) / 2;
+    if (!c.enoughLow && c.middle[0] !== null && x < c.middle[0]) return false;
+    if (!c.enoughHigh && c.middle[1] !== null && x > c.middle[1]) return false;
+    return true;
+  };
+  const shown = curves
+    .map((c) => ({ ...c, steps: c.steps.filter((st) => keep(c, st)) }))
+    .filter((c) => c.steps.some((st) => st.miss !== null || st.timing !== null));
+  if (!shown.length) return nothing(canvas, height, "Not enough plays at different approach rates in this time range");
+  const { g, W, H } = fit(canvas, height);
+  const [left, right, bottom, head, gap] = [52, 12, 22, 20, 18];
+  const room = (H - shown.length * head - (shown.length - 1) * gap - bottom) / shown.length;
+  const xOf = (s: ArChartStep) => (s.low === null ? (s.high ?? 0) - 0.2 : s.high === null ? s.low + 0.2 : (s.low + s.high) / 2);
+  // across: from the first step with a cost to the last, and the usual range, over every plot
+  const all = shown.flatMap((c) => [
+    ...c.steps.filter((s) => s.miss !== null || s.timing !== null).flatMap((s) => [s.low ?? xOf(s), s.high ?? xOf(s)]),
+    ...c.middle.filter((v): v is number => v !== null),
+  ]);
+  const spread = Math.max(...all) - Math.min(...all);
+  const [a0, a1] = [Math.min(...all) - spread * 0.04, Math.max(...all) + spread * 0.04];
+  const X = (ar: number) => left + ((ar - a0) / (a1 - a0 || 1)) * (W - left - right);
+  const missC = css("--accent");
+  const timeC = css("--hit-300");
+  const fmt = (v: number) => `${v.toFixed(2)}x`;
+  shown.forEach((c, i) => {
+    const y0 = i * (head + room + gap) + head;
+    g.fillStyle = css("--text");
+    g.font = "600 12px sans-serif";
+    g.textAlign = "left";
+    g.textBaseline = "middle";
+    g.fillText(c.name, left, y0 - head / 2); // its numbers are in the words under the graph
+    const values = c.steps.flatMap((s) => [s.miss, s.missRaw, s.timing]).filter((v): v is number => typeof v === "number");
+    let [lo, hi] = values.length ? [Math.min(1, ...values), Math.max(1, ...values)] : [0.9, 1.1];
+    const pad = (hi - lo) * 0.1 || 0.05;
+    [lo, hi] = [lo - pad, hi + pad];
+    const Y = (v: number) => y0 + room - ((v - lo) / (hi - lo)) * room;
+    // the comfortable range
+    const [m0, m1] = c.middle;
+    if (m0 !== null || m1 !== null) {
+      const x0 = X(m0 ?? a0);
+      const x1 = X(m1 ?? a1);
+      g.fillStyle = css("--hover");
+      g.fillRect(x0, y0, x1 - x0, room);
+    }
+    g.strokeStyle = css("--line");
+    g.lineWidth = 1;
+    g.strokeRect(left, y0, W - left - right, room);
+    // 1.00: the same as at the middle
+    g.beginPath();
+    g.moveTo(left, Y(1));
+    g.lineTo(W - right, Y(1));
+    g.stroke();
+    g.fillStyle = css("--muted");
+    g.font = "11px ui-monospace, monospace";
+    g.textAlign = "right";
+    g.fillText(fmt(hi), left - 5, y0 + 6);
+    g.fillText("1.00x", left - 5, Y(1));
+    g.save();
+    g.beginPath();
+    g.rect(left, y0, W - left - right, room);
+    g.clip();
+    // the raw miss steps, faint, then the smooth lines, broken where a step is thin
+    g.fillStyle = missC;
+    g.globalAlpha = 0.45;
+    for (const s of c.steps) {
+      if (s.missRaw === null) continue;
+      g.beginPath();
+      g.arc(X(xOf(s)), Y(s.missRaw), 2.4, 0, 7);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    const line = (pick: (s: ArChartStep) => number | null, colour: string, width: number) => {
+      g.strokeStyle = colour;
+      g.lineWidth = width;
+      g.lineJoin = "round";
+      g.beginPath();
+      let on = false;
+      for (const s of c.steps) {
+        const v = pick(s);
+        if (v === null) {
+          on = false;
+          continue;
+        }
+        if (on) g.lineTo(X(xOf(s)), Y(v));
+        else g.moveTo(X(xOf(s)), Y(v));
+        on = true;
+      }
+      g.stroke();
+    };
+    line((s) => s.timing, timeC, 1.4);
+    line((s) => s.miss, missC, 2.2);
+    // where it starts to cost
+    g.setLineDash([5, 4]);
+    g.strokeStyle = css("--muted");
+    g.lineWidth = 1.2;
+    for (const at of [c.costsBelow, c.costsAbove]) {
+      if (at === null) continue;
+      g.beginPath();
+      g.moveTo(X(at), y0);
+      g.lineTo(X(at), y0 + room);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    // a side with too little play
+    g.fillStyle = css("--muted");
+    g.font = "12px sans-serif";
+    g.textBaseline = "middle";
+    if (!c.enoughLow && m0 !== null) {
+      g.textAlign = "center";
+      g.fillText("too little play here", (left + X(m0)) / 2, y0 + room / 2);
+    }
+    if (!c.enoughHigh && m1 !== null) {
+      g.textAlign = "center";
+      g.fillText("too little play here", (X(m1) + W - right) / 2, y0 + room / 2);
+    }
+    g.restore();
+  });
+  // the AR scale under the last plot
+  const yb = H - bottom;
+  g.fillStyle = css("--muted");
+  g.font = "11px ui-monospace, monospace";
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  const tick = a1 - a0 > 4 ? 1 : 0.5;
+  for (let ar = Math.ceil(a0 / tick) * tick; ar <= a1; ar += tick) g.fillText(`AR ${Number(ar.toFixed(1))}`, X(ar), yb + 5);
+  // the legend, over the first plot on the right
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  g.font = "11px sans-serif";
+  const lx = W - right - 120;
+  g.fillStyle = missC;
+  g.fillRect(lx, head / 2 - 1, 12, 3);
+  g.fillText("misses", lx + 16, head / 2);
+  g.fillStyle = timeC;
+  g.fillRect(lx + 64, head / 2 - 1, 12, 2);
+  g.fillText("timing", lx + 80, head / 2);
+}

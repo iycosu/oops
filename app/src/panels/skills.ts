@@ -1,11 +1,11 @@
 // The Skills tab: a sidebar of skills, a time range, and a page of graphs per
 // skill. General's page is every skill's level over time. Every number on the
 // skill pages is worked out by the model's core; this file only draws.
-import { drawLanding, drawLimit, drawRows, drawShares, drawTime, type LimitLine, type Spot, type TimeSeries } from "../charts";
+import { drawArComfort, drawLanding, drawLimit, drawRows, drawShares, drawTime, type ArChartCurve, type LimitLine, type Spot, type TimeSeries } from "../charts";
 import { keepPlace, recordPlace } from "../nav";
 import { css } from "../draw";
 import { termLink } from "../data/glossary";
-import { LEFT_OUT_REASONS, checkCore, loadLevels, loadSkillStats, sessions, type BoardLevel, type Levels, type SkillStats } from "../data/plays";
+import { LEFT_OUT_REASONS, arComfort, checkCore, loadLevels, loadSkillStats, sessions, type ArCurve, type BoardLevel, type Levels, type SkillStats } from "../data/plays";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 import { timingPage } from "./timing";
@@ -44,6 +44,8 @@ interface Graph {
   draw: (canvas: HTMLCanvasElement, height: number, ctx: Ctx) => Spot[] | void;
   /** the least height of the drawing in pixels, for a graph that holds more than one plot */
   tall?: number;
+  /** takes a whole row of the page */
+  wide?: boolean;
 }
 
 let root: HTMLElement;
@@ -126,6 +128,45 @@ function overTime(id: string, title: string, note: string, lines: { name: string
         }),
       }));
       return drawTime(canvas, height, series, ctx.from, ctx.to, fmt);
+    },
+  };
+}
+
+/** An approach rate as the core gives it, without trailing zeros: 9.2, 10.15. */
+const arText = (v: number) => String(Number(v.toFixed(2)));
+
+/** One comfort curve in the chart's terms, with its line of words. Every number is the core's. */
+function arCurve(name: string, c: ArCurve): ArChartCurve {
+  const [m0, m1] = [c.middle_low, c.middle_high];
+  const middle = m0 !== null && m1 !== null ? `usual AR ${arText(m0)} to ${arText(m1)}` : m0 !== null ? `usual AR ${arText(m0)} and up` : m1 !== null ? `usual AR up to ${arText(m1)}` : "";
+  const side = (enough: boolean, at: number | null, by: string | null, below: boolean) =>
+    !enough ? `too little play ${below ? "below" : "above"}` : at === null ? "" : `costs you ${below ? "below" : "above"} AR ${arText(at)}${by ? ` (${by})` : ""}`;
+  const says = [middle, side(c.enough_low, c.comfort_low, c.low_decided_by, true), side(c.enough_high, c.comfort_high, c.high_decided_by, false)].filter(Boolean).join(" · ");
+  return {
+    name,
+    steps: c.notes ? c.by_ar.map((r) => ({ low: r.low, high: r.high, miss: r.miss_cost_smooth, missRaw: r.miss_cost, timing: r.timing_cost_smooth, notes: r.notes })) : [],
+    middle: [m0, m1],
+    costsBelow: c.enough_low ? c.comfort_low : null,
+    costsAbove: c.enough_high ? c.comfort_high : null,
+    enoughLow: c.enough_low,
+    enoughHigh: c.enough_high,
+    says,
+  };
+}
+
+/** A player's own approach-rate comfort over the whole range (core 1.0.19), without and with Hidden. */
+function arComfortGraph(): Graph {
+  return {
+    id: "ar-comfort", title: "Approach-rate comfort", tall: 380, wide: true,
+    // iyc 2026-12-09: the first sentence of the model session's wording, then each curve's numbers
+    note: (ctx) => {
+      const c = arComfort(ctx.all ? { id: "all", plays: 0, boards: ctx.all } : undefined);
+      const lines = c ? [arCurve("Without Hidden", c.plain), arCurve("With Hidden", c.hidden)].filter((x) => x.steps.length && x.says) : [];
+      return ["Measured against your own usual approach rate.", ...lines.flatMap((x) => [el("br"), el("strong", {}, [`${x.name}: `]), x.says])];
+    },
+    draw: (canvas, height, ctx) => {
+      const c = arComfort(ctx.all ? { id: "all", plays: 0, boards: ctx.all } : undefined);
+      drawArComfort(canvas, height, c ? [arCurve("Without Hidden", c.plain), arCurve("With Hidden", c.hidden)] : []);
     },
   };
 }
@@ -406,6 +447,7 @@ function graphsOf(board: string, name: string): Graph[] {
     case "reading":
       return [
         ...first,
+        arComfortGraph(),
         bySteps("ar", "Misses by approach rate", `Notes grouped by the approach rate as played. ${pooled}`, "reading.by_approach_rate", (r) => String(r.key ?? ""), [{ name: "miss rate", value: (r) => n(r.miss_rate) }], pct, 100),
         bySteps("clutter", "Misses by clutter", `Notes grouped by how many other notes were around when the note appeared (0 to 12). Reading misses are rare, so this is thin over short time ranges. ${pooled}`, "reading.by_clutter", (r) => String(r.key ?? ""),
           [{ name: "miss rate", value: (r) => n(r.miss_rate) }, { name: "reading miss rate", value: (r) => n(r.reading_miss_rate) }], pct),
@@ -451,7 +493,7 @@ function tile(g: Graph, ctx: Ctx, onOpen?: () => void): HTMLElement {
   });
   const body = el("div", { class: "sk-body" }, [canvas]);
   if (g.tall) body.style.minHeight = `${g.tall}px`;
-  const box = el("section", { class: "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, ...(g.note === "" ? [] : [el("p", { class: "hint" }, typeof g.note === "string" ? [g.note] : g.note(ctx))])]);
+  const box = el("section", { class: g.wide ? "sk-tile sk-wide" : "sk-tile" }, [el("div", { class: "sk-tile-head" }, [el("h2", {}, [g.title]), hide]), body, ...(g.note === "" ? [] : [el("p", { class: "hint" }, typeof g.note === "string" ? [g.note] : g.note(ctx))])]);
   if (onOpen) {
     body.classList.add("sk-open");
     body.title = "Open this skill's page";
