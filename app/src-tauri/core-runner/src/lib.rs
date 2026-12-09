@@ -389,7 +389,10 @@ pub fn judge_waiting(
     conn: &oops_db::Connection,
     owner_id: i64,
 ) -> Result<i64, String> {
-    oops_db::judge_remaining(conn, owner_id, &core_stamp(core)?)
+    let stamp = core_stamp(core)?;
+    // a new model or core: its numbers replace the old ones, and until they are made nothing old is shown
+    oops_db::forget_other_models(conn, &stamp)?;
+    oops_db::judge_remaining(conn, owner_id, &stamp)
 }
 
 /// Judge and value up to `limit` of the player's waiting plays, newest
@@ -413,6 +416,7 @@ pub fn judge_step(
     now: i64,
 ) -> Result<JudgeProgress, String> {
     let stamp = core_stamp(core)?;
+    oops_db::forget_other_models(conn, &stamp)?;
     let waiting = oops_db::to_judge(conn, owner_id, &stamp, limit)?;
     let find = |hash: &str| {
         let rel = oops_lazer_reader::store_path(hash);
@@ -968,6 +972,7 @@ pub fn levels_stored(
     also: &[String],
 ) -> Result<Option<Value>, String> {
     let stamp = core_stamp(core)?;
+    oops_db::forget_other_models(conn, &stamp)?;
     let Some((stored_stamp, plays, result, _)) = oops_db::levels(conn, owner_id)? else {
         return Ok(None);
     };
