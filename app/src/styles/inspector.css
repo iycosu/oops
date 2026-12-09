@@ -323,14 +323,9 @@
 .has-icon { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .has-icon .icon { width: 1em; height: 1em; flex: none; }
 
-/* Mistakes by kind (iyc 2026-12-08): fills the rest of the cards' last row */
-/* 9 cards then the box: with 8, 4, 2 or 1 columns the ninth card starts a row, and the box fills the rest of it */
-.pi-cards { grid-template-columns: repeat(8, minmax(0, 1fr)); align-items: start; }
-@media (max-width: 1300px) { .pi-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 700px) { .pi-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.pi-card.pi-mk { grid-column: 2 / -1; gap: 6px; }
-@media (max-width: 700px) { .pi-card.pi-mk { grid-column: 1 / -1; } }
+/* Mistakes by kind (iyc 2026-12-08): under the key presses */
+.pi-mk { margin-top: 18px; }
 .pi-mk-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 28px; }
 .pi-mk-head { display: block; margin-bottom: 2px; font-size: 12px; color: var(--muted); }
-.pi-mk-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 1px 0; border-bottom: 1px solid var(--line); }
+.pi-mk-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 2px 0; border-bottom: 1px solid var(--line); }
 .pi-mk-row strong { font-variant-numeric: tabular-nums; }

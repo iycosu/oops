@@ -1435,15 +1435,16 @@ function summary(): HTMLElement {
     // Hits that were early, press distance, slider breaks, ends and ticks, wrong-note misses,
     // extra presses, notes reached and speed are no longer cards (iyc 2026-12-08)
   ];
-  return el("div", { class: "pi-cards" }, [...cards.map(([k, v]) => el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [k]), el("strong", {}, v)])), mistakeKinds(h)]);
+  return el("div", { class: "pi-cards" }, cards.map(([k, v]) => el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [k]), el("strong", {}, v)])));
 }
 
 /**
- * Mistakes by kind (iyc 2026-12-08), in the room the removed cards left: the misses
+ * Mistakes by kind (iyc 2026-12-08), under the key presses where the column had room: the misses
  * counted by why they were missed, and the play's other mistakes. The totals are the
  * core's; the misses by why are a count of the core's notes.
  */
-function mistakeKinds(h: Record<string, unknown>): HTMLElement {
+function mistakeKinds(): HTMLElement {
+  const h = data!.header as Record<string, unknown>;
   const row = (label: string, n: number | string) => el("div", { class: "pi-mk-row" }, [el("span", {}, [label]), el("strong", {}, [String(n)])]);
   const why = new Map<string, number>();
   for (const n of data!.notes) {
@@ -1452,8 +1453,8 @@ function mistakeKinds(h: Record<string, unknown>): HTMLElement {
     why.set(kind, (why.get(kind) ?? 0) + 1);
   }
   const missRows = [...why].sort((a, b) => b[1] - a[1]).map(([k, n]) => row(k, n));
-  return el("div", { class: "pi-card pi-mk" }, [
-    el("span", { class: "pi-k" }, ["Mistakes by kind"]),
+  return el("div", { class: "pi-mk" }, [
+    el("h2", {}, ["Mistakes by kind"]),
     el("div", { class: "pi-mk-cols" }, [
       el("div", {}, [el("span", { class: "pi-mk-head" }, ["Misses, by why"]), ...(missRows.length ? missRows : [el("span", { class: "hint" }, ["No misses."])])]),
       el("div", {}, [
@@ -1576,6 +1577,7 @@ function playView(): Node[] {
             ]),
           ]),
           el("canvas", { id: "pi-keys" }),
+          mistakeKinds(),
         ]),
         el("div", { class: "pi-side" }, [
           el("h2", {}, ["What happened on this note"]),
