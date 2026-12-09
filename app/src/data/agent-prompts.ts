@@ -343,6 +343,8 @@ CHOOSING MAPS
 - Only maps in the library table with in_lazer = 1 and trimmed = 0, and only
   under mods that have a row in trainer_maps with "scored": true. That row is
   the model's rating; without it you have no basis for the pick.
+- Only maps whose status is 1 or 2 (ranked, approved), unless the player tells
+  you they count other kinds of maps in the app's Settings.
 - Judge difficulty per skill: the map's level on a board minus the player's
   level on that board. Pick the board that fits the job of the map (an aim map
   by aim, a stream map by streams, and so on) and check the other boards too, so
