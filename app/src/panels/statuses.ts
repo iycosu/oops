@@ -9,7 +9,7 @@ import { loadAlsoStatuses, saveAlsoStatuses, statusName } from "../data/statuses
 /** What the player is told. The model is fitted on ranked and approved maps only. */
 export const STATUS_NOTES = [
   "oO!ps is built from plays on ranked and approved maps only. Levels from any other map are not trusted the same: nobody has checked those maps, and a map with broken timing or patterns that can't be played can give a level that means nothing.",
-  "With a box ticked, plays on those maps count for your levels, their history and your top plays,. Your numbers are then not comparable with a player who left the boxes empty.",
+  "With a box ticked, plays on those maps count for your levels, their history and your top plays. Your numbers are then not comparable with a player who left the boxes empty.",
   "It never changes which plays are sent for the model's fit: those stay ranked and approved only.",
 ];
 
