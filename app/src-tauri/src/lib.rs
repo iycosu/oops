@@ -352,6 +352,13 @@ async fn skill_stats(app: tauri::AppHandle, user_id: i64, groups: Value, levels:
     oops_core_runner::skill_stats(&scoring_core(&app)?, &open_db(&app)?, user_id, &groups, &levels, &data.join("work"))
 }
 
+/// The map statuses beyond ranked and approved the player chose in Settings ("Maps that are not ranked"):
+/// their plays count toward levels, and their maps join the trainers' library.
+fn also_statuses(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
+    let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
+    Ok(oops_core_runner::also_statuses(&settings))
+}
+
 /// The trainer: bring the list of maps in lazer's library up to date, and say
 /// how much of it still waits to be scored under these mod combinations.
 #[tauri::command]
@@ -366,7 +373,7 @@ async fn library_sync(app: tauri::AppHandle, mods: Vec<String>) -> Result<Value,
     }
     // the tempo range of the maps not read yet: a few thousand files per visit, so a large library fills in over a few
     oops_core_runner::library_tempo(&mut conn, &[&osu, &store::data_dir(&app)?.join("archive")], 5000)?;
-    serde_json::to_value(oops_core_runner::library_waiting(&scoring_core(&app)?, &conn, &mods)?).map_err(|e| e.to_string())
+    serde_json::to_value(oops_core_runner::library_waiting(&scoring_core(&app)?, &conn, &mods, &also_statuses(&app)?)?).map_err(|e| e.to_string())
 }
 
 /// The trainer: score a few more maps of the library. Called repeatedly, like `judge_step`.
@@ -384,6 +391,7 @@ async fn library_step(app: tauri::AppHandle, mods: Vec<String>, limit: i64, work
         limit.clamp(1, 400),
         workers.unwrap_or(1),
         now(),
+        &also_statuses(&app)?,
     )?;
     serde_json::to_value(step).map_err(|e| e.to_string())
 }
@@ -392,7 +400,7 @@ async fn library_step(app: tauri::AppHandle, mods: Vec<String>, limit: i64, work
 #[tauri::command]
 async fn trainer_data(app: tauri::AppHandle, user_id: i64, recent_days: i64) -> Result<Value, String> {
     let conn = open_db(&app)?;
-    let mut data = oops_core_runner::trainer_data(&scoring_core(&app)?, &conn)?;
+    let mut data = oops_core_runner::trainer_data(&scoring_core(&app)?, &conn, &also_statuses(&app)?)?;
     data["recent"] = serde_json::json!(oops_db::suggested_since(&conn, user_id, now() - recent_days.clamp(0, 365) * 86_400)?);
     data["top_pp"] = oops_core_runner::top_pp_maps(&scoring_core(&app)?, &conn, user_id, 400)?;
     Ok(data)
@@ -427,9 +435,7 @@ async fn levels(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
     let data = store::data_dir(&app)?;
     let core = scoring_core(&app)?;
     let conn = open_db(&app)?;
-    // maps that are not ranked or approved count as well when the player says so in Settings
-    let settings = store::load_list(&store::data_file(&app, store::SETTINGS_FILE)?, "settings")?;
-    let also = oops_core_runner::also_statuses(&settings);
+    let also = also_statuses(&app)?;
     if let Some(stored) = oops_core_runner::levels_stored(&core, &conn, user_id, &also)? {
         return Ok(stored);
     }

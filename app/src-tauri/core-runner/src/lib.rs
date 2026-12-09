@@ -371,7 +371,10 @@ pub struct JudgeProgress {
 /// output format and numpy's major version, as one line. Stored results are
 /// kept under it; a change in any part means plays are done again.
 pub fn core_stamp(core: &Core) -> Result<String, String> {
-    let v = core.version()?;
+    stamp_of(&core.version()?)
+}
+
+fn stamp_of(v: &Value) -> Result<String, String> {
     match v.get("stamp_text").and_then(Value::as_str) {
         Some(text) => Ok(text.to_string()),
         None => Err(format!(
@@ -552,9 +555,45 @@ pub struct LibraryProgress {
     pub total: i64,
 }
 
+/// lazer's numbers for the map statuses the trainer's library holds: the release's counting statuses
+/// (ranked, approved) and those of `also` (the player's choice in Settings) the release lets a player add.
+/// The words for the numbers are the release's own, asked from the core. If the core does not say, it is
+/// ranked and approved.
+pub fn library_statuses(core: &Core, also: &[String]) -> Vec<i64> {
+    let told = core.version().ok().map(|v| v["map_statuses"].clone()).unwrap_or(Value::Null);
+    statuses_from(&told, also)
+}
+
+/// The core's stamp and the library's statuses from one question to the core, since each question starts it.
+fn stamp_and_statuses(core: &Core, also: &[String]) -> Result<(String, Vec<i64>), String> {
+    let v = core.version()?;
+    Ok((stamp_of(&v)?, statuses_from(&v["map_statuses"], also)))
+}
+
+fn statuses_from(told: &Value, also: &[String]) -> Vec<i64> {
+    let words = |key: &str| -> Vec<&str> { told[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect() };
+    let (counting, addable) = (words("counting"), words("addable"));
+    let mut out: Vec<i64> = told["names"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, name)| {
+            let name = name.as_str().unwrap_or("");
+            counting.contains(&name) || (addable.contains(&name) && also.iter().any(|a| a == name))
+        })
+        .filter_map(|(number, _)| number.parse().ok())
+        .collect();
+    if out.is_empty() {
+        out = oops_db::COUNTING_STATUSES.to_vec();
+    }
+    out.sort();
+    out
+}
+
 /// How many (map, mods) pairs of the library the trainer has no level for yet.
-pub fn library_waiting(core: &Core, conn: &oops_db::Connection, mods: &[String]) -> Result<LibraryProgress, String> {
-    let (remaining, total) = oops_db::library_remaining(conn, &core_stamp(core)?, mods)?;
+pub fn library_waiting(core: &Core, conn: &oops_db::Connection, mods: &[String], also: &[String]) -> Result<LibraryProgress, String> {
+    let (stamp, statuses) = stamp_and_statuses(core, also)?;
+    let (remaining, total) = oops_db::library_remaining(conn, &stamp, mods, &statuses)?;
     Ok(LibraryProgress { done_now: 0, remaining, total })
 }
 
@@ -586,9 +625,10 @@ pub fn library_step(
     limit: i64,
     workers: usize,
     now: i64,
+    also: &[String],
 ) -> Result<LibraryProgress, String> {
-    let stamp = core_stamp(core)?;
-    let waiting = oops_db::library_to_score(conn, &stamp, mods, limit)?;
+    let (stamp, statuses) = stamp_and_statuses(core, also)?;
+    let waiting = oops_db::library_to_score(conn, &stamp, mods, limit, &statuses)?;
     let workers = workers.clamp(1, 16).min(waiting.len().max(1));
     let mut shares: Vec<Vec<Value>> = vec![Vec::new(); workers];
     for (i, (hash, m)) in waiting.iter().enumerate() {
@@ -649,14 +689,15 @@ pub fn library_step(
     if let Some(e) = failed {
         return Err(e);
     }
-    let (remaining, total) = oops_db::library_remaining(conn, &stamp, mods)?;
+    let (remaining, total) = oops_db::library_remaining(conn, &stamp, mods, &statuses)?;
     Ok(LibraryProgress { done_now: waiting.len() as i64, remaining, total })
 }
 
 /// Everything the trainer's screens choose from: the counting maps of the
 /// library, and each (map, mods) the core has scored, with its summary.
-pub fn trainer_data(core: &Core, conn: &oops_db::Connection) -> Result<Value, String> {
-    let (library, maps) = oops_db::trainer_rows(conn, &core_stamp(core)?)?;
+pub fn trainer_data(core: &Core, conn: &oops_db::Connection, also: &[String]) -> Result<Value, String> {
+    let (stamp, statuses) = stamp_and_statuses(core, also)?;
+    let (library, maps) = oops_db::trainer_rows(conn, &stamp, &statuses)?;
     let maps: Vec<Value> = maps
         .into_iter()
         .filter_map(|(hash, mods, summary)| {
@@ -1295,6 +1336,15 @@ mod tests {
         let saved = |v: Value| vec![serde_json::json!({ "id": "text_size", "value": 1 }), serde_json::json!({ "id": ALSO_STATUSES_SETTING, "value": v })];
         assert_eq!(also_statuses(&saved(serde_json::json!(["loved", " graveyard ", "loved", "", 3]))), ["graveyard", "loved"]);
         assert!(also_statuses(&saved(serde_json::json!("loved"))).is_empty() && also_statuses(&[]).is_empty());
+        // the trainers' library follows the same choice: the release's words turned into lazer's numbers
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(library_statuses(&core, &[]), [1, 2]);
+        assert_eq!(library_statuses(&core, &names(&["loved"])), [1, 2, 4]);
+        assert_eq!(library_statuses(&core, &names(&["graveyard", "loved", "no such status"])), [-2, 1, 2, 4]);
+        // a core that does not say (an older one) means ranked and approved; a word the release does not let a player add is dropped
+        assert_eq!(statuses_from(&Value::Null, &names(&["loved"])), [1, 2]);
+        let told = serde_json::json!({ "names": { "1": "ranked", "3": "qualified", "4": "loved" }, "counting": ["ranked"], "addable": ["loved"] });
+        assert_eq!(statuses_from(&told, &names(&["qualified", "loved"])), [1, 4]);
         // trend figures: the core's, for each series sent; too few points gives no figure
         let day = 86_400;
         let points: Vec<Value> = (0..20).map(|i| serde_json::json!([1_700_000_000 + i * 2 * day, 200 - i * 2])).collect();
@@ -1453,14 +1503,14 @@ mod tests {
         let core = core();
         let mods = vec!["".to_string(), "HDDT".to_string()];
         let total = library.len() as i64 * 2;
-        assert_eq!(library_waiting(&core, &conn, &mods).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
+        assert_eq!(library_waiting(&core, &conn, &mods, &[]).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
         let mut left = total;
         while left > 0 {
-            let p = library_step(&core, &conn, &[&data], &dir, &mods, 4, 2, 9).unwrap();
+            let p = library_step(&core, &conn, &[&data], &dir, &mods, 4, 2, 9, &[]).unwrap();
             assert!(p.done_now > 0 && p.remaining < left);
             left = p.remaining;
         }
-        let got = trainer_data(&core, &conn).unwrap();
+        let got = trainer_data(&core, &conn, &[]).unwrap();
         assert_eq!(got["library"].as_array().unwrap().len(), library.len());
         let maps = got["maps"].as_array().unwrap();
         assert_eq!(maps.len(), hashes.len() * 2, "the map whose file is gone has no level");
@@ -1477,16 +1527,16 @@ mod tests {
         assert!(pp("", 0.99) > pp("", 0.95) && pp("", 0.95) > 20.0);
         // Trim: a map set aside is gone from the trainer's list, is not waited for, and comes back with the rest
         assert_eq!(oops_db::trim_library(&mut conn, &[hashes[0].clone(), "not-a-map".into()]).unwrap(), 1);
-        let trimmed = trainer_data(&core, &conn).unwrap();
+        let trimmed = trainer_data(&core, &conn, &[]).unwrap();
         assert_eq!(trimmed["library"].as_array().unwrap().len(), library.len() - 1);
         assert!(trimmed["maps"].as_array().unwrap().iter().all(|m| m[0] != hashes[0].as_str()));
-        assert_eq!(library_waiting(&core, &conn, &mods).unwrap().total, total - 2);
+        assert_eq!(library_waiting(&core, &conn, &mods, &[]).unwrap().total, total - 2);
         assert_eq!(oops_db::library_counts(&conn).unwrap(), (total, 1));
         assert_eq!(oops_db::untrim_library(&conn).unwrap(), 1);
-        assert_eq!(trainer_data(&core, &conn).unwrap()["maps"].as_array().unwrap().len(), hashes.len() * 2);
+        assert_eq!(trainer_data(&core, &conn, &[]).unwrap()["maps"].as_array().unwrap().len(), hashes.len() * 2);
         // Purge: every rating goes, the maps stay and wait to be rated again
         assert_eq!(oops_db::purge_trainer_maps(&conn).unwrap(), total);
-        assert_eq!(library_waiting(&core, &conn, &mods).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
-        assert_eq!(trainer_data(&core, &conn).unwrap()["library"].as_array().unwrap().len(), library.len());
+        assert_eq!(library_waiting(&core, &conn, &mods, &[]).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
+        assert_eq!(trainer_data(&core, &conn, &[]).unwrap()["library"].as_array().unwrap().len(), library.len());
     }
 }
