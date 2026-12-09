@@ -1,0 +1,9 @@
+[package]
+name = "oops-hotkey"
+version = "0.1.0"
+description = "The one key or mouse button the player bound to 'next map': which it is, and noticing when it is pressed. Kept separate from the window so it can be tested on its own."
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -48,7 +48,7 @@ From `app/`:
 From the repository root, with the private test data cloned and `OOPS_TEST_DATA` pointing at it:
 
 - `python3 -m pytest -q tests` (the core as the app calls it)
-- `cargo test` in `app/src-tauri/db`, `lazer-reader`, `stable-reader`, `core-runner`, `store-core`, `links`
+- `cargo test` in `app/src-tauri/db`, `lazer-reader`, `stable-reader`, `core-runner`, `store-core`, `links`, `hotkey`
 
 `app/src-tauri/src/lib.rs` (the commands the screens call) compiles only on GitHub's Windows builder. A change there is unproven until a build.
 

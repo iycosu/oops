@@ -6,7 +6,8 @@ import { osuButton, osuLegend } from "../osu-link";
 import { checkCore, hits, loadLevels, type Levels } from "../data/plays";
 import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
 import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
-import { cancelOpen, openWhenFree, tryToOpen } from "../data/autonext";
+import { cancelOpen, nextMap, openWhenFree, tryToOpen } from "../data/autonext";
+import { onHotkey } from "../data/hotkey";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -499,6 +500,29 @@ let autoFor: number | null = null; // the session (its loaded_at) the switch bel
 let autoSeen: boolean[] | null = null; // which tries a play had ticked off at the last look
 let autoNote = "";
 
+/**
+ * The "next map" hotkey was pressed (it works with or without the switch above): the tries left on the current
+ * map are ticked off by hand and the next map is opened. With no session held, or every try done, nothing happens.
+ */
+function hotkeyNext() {
+  const who = currentPlayer();
+  if (!who) return;
+  loadHeld(who.user_id);
+  if (!held) return;
+  const tries = held.plan.tries;
+  const mine = matchPlays(tries, allPlays(), held.loaded_at);
+  const step = nextMap(tries, tries.map((_, i) => held!.ticks[i] ?? mine[i] !== null));
+  if (!step.tick.length) return;
+  for (const i of step.tick) held.ticks[i] = true;
+  saveHeld();
+  if (step.open !== null) openTry(tries, step.open);
+  else {
+    cancelOpen();
+    autoNote = "That was the last map of the session.";
+  }
+  paint();
+}
+
 /** Ask for a try's map to be opened in osu! once no play is going on, and say what became of it. */
 function openTry(tries: { map: number }[], i: number) {
   autoNote = `Try ${i + 1} will open in osu! as soon as no play is going on.`;
@@ -927,6 +951,7 @@ export function initTraining(panel: HTMLElement) {
     estimates = new Map();
     if (!root.hidden) refresh();
   });
+  void onHotkey(hotkeyNext); // the bound key, pressed anywhere (also inside osu!)
   document.addEventListener("oops:plays-updated", () => {
     if (!root.hidden && view === "session") paint(); // a try just played gets its tick
   });

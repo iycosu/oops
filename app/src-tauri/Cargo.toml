@@ -19,6 +19,7 @@ tauri = { version = "2", features = [] }
 oops-store = { path = "store-core" }
 oops-lazer-reader = { path = "lazer-reader" }
 oops-stable-reader = { path = "stable-reader" }
+oops-hotkey = { path = "hotkey" }
 oops-db = { path = "db" }
 oops-links = { path = "links" }
 oops-core-runner = { path = "core-runner" }

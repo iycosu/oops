@@ -44,6 +44,23 @@ export function tryToOpen(tries: { map: number }[], before: boolean[], after: bo
   return next;
 }
 
+/**
+ * "Next map", asked for by the player (the hotkey): which tries to tick off by hand, and which try to open.
+ *
+ * The first try still to do says which map the player is on. Every try still to do on that map in a row from
+ * there is ticked (so "try 1 of 3" and its two repeats go together), and the first try left after that is the
+ * one to open. Nothing to tick: every try is done already. Nothing to open: that was the last map.
+ */
+export function nextMap(tries: { map: number }[], done: boolean[]): { tick: number[]; open: number | null } {
+  const first = done.findIndex((d) => !d);
+  if (first < 0) return { tick: [], open: null };
+  const tick: number[] = [];
+  for (let i = first; i < tries.length && tries[i].map === tries[first].map; i++) if (!done[i]) tick.push(i);
+  const after = done.map((d, i) => d || tick.includes(i));
+  const open = after.findIndex((d) => !d);
+  return { tick, open: open < 0 ? null : open };
+}
+
 const POLL_MS = 2000;
 /** A play can be long, and a paused one longer: keep waiting this long for it to end, then give up. */
 const GIVE_UP_MS = 30 * 60 * 1000;
