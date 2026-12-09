@@ -36,6 +36,8 @@ import { setProbe } from "../charts";
 import { allPlays } from "./sessions";
 import { osuButton } from "../osu-link";
 import { recordPlace } from "../nav";
+import { labelWith } from "./icons";
+import { toneClass } from "./grade-tone";
 
 let root: HTMLElement;
 let play: Play | null = null;
@@ -898,7 +900,7 @@ function playTick(stamp: number) {
 
 function showPlayButton() {
   const b = maybe("#pi-play");
-  if (b) b.textContent = playing ? "❚❚ Pause" : "▶ Play";
+  if (b) labelWith(b, playing ? "pause" : "play", playing ? " Pause" : " Play");
 }
 
 function startPlaying() {
@@ -1420,8 +1422,8 @@ function summary(): HTMLElement {
   const cards: [string, (Node | string)[]][] = [
     ["Mods", [modList(p).join(" ") || "None"]],
     ["BPM", [p.bpm === null ? "—" : String(Math.round(p.bpm * rate()))]],
-    ["Grade", [grade(p) || "—"]],
-    ["Accuracy", [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`]],
+    ["Grade", [el("span", { class: toneClass(p) }, [grade(p) || "—"])]], // grade colours as on Plays (iyc 2026-12-05)
+    ["Accuracy", [el("span", { class: toneClass(p) }, [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`])]],
     ["Combo", [p.max_combo === null ? "—" : `${p.max_combo}x`]],
     [
       "300 / 100 / 50 / miss",
@@ -1505,8 +1507,8 @@ function playView(): Node[] {
       el("div", { class: "pi-nav" }, [
         el("h2", {}, ["The whole play"]),
         el("span", { class: "pi-buttons" }, [
-          button("◀", () => panTimeline(-0.5), "Move earlier in the play"),
-          button("▶", () => panTimeline(0.5), "Move later in the play"),
+          labelWith(button("", () => panTimeline(-0.5), "Move earlier in the play"), "left", ""),
+          labelWith(button("", () => panTimeline(0.5), "Move later in the play"), "right", ""),
           button("−", () => zoomTimeline(0.5), "Zoom out"),
           button("+", () => zoomTimeline(2), "Zoom in on the selected note"),
           button("Whole play", () => zoomTimeline(1 / TL_ZOOM_MAX), "Show the whole play again"),
@@ -1533,9 +1535,9 @@ function playView(): Node[] {
         el("div", { class: "pi-main" }, [
           el("canvas", { id: "pi-pf" }),
           el("div", { class: "pi-transport" }, [
-            button("⏪ 5 s", () => skip(-5), "Back 5 seconds"),
-            Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play from the selected note, or pause (Space)"), { id: "pi-play" }),
-            button("5 s ⏩", () => skip(5), "Forward 5 seconds"),
+            labelWith(button("", () => skip(-5), "Back 5 seconds"), "back", " 5 s"),
+            Object.assign(labelWith(button("", () => (playing ? stopPlaying() : startPlaying()), "Play from the selected note, or pause (Space)"), "play", " Play"), { id: "pi-play" }),
+            labelWith(button("", () => skip(5), "Forward 5 seconds"), "forward", "5 s ", true),
             el("label", { class: "hint" }, ["Speed ", speedPicker()]),
           ]),
           el("p", { class: "pi-keyline" }, [
@@ -2059,8 +2061,8 @@ function mapView(): Node[] {
     const tr = el("tr", { tabIndex: 0, class: x.replay_hash === p.replay_hash ? "current" : "" }, [
       el("td", {}, [new Date(x.date * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })]),
       el("td", {}, [modList(x).join(" ")]),
-      el("td", {}, [grade(x)]),
-      el("td", { class: "n" }, [x.accuracy === null ? "" : `${(x.accuracy * 100).toFixed(2)}%`]),
+      el("td", { class: toneClass(x) }, [grade(x)]),
+      el("td", { class: `n ${toneClass(x)}` }, [x.accuracy === null ? "" : `${(x.accuracy * 100).toFixed(2)}%`]),
       el("td", { class: "n" }, [el("span", { class: hits(x).miss ? "sb-miss" : "" }, [String(hits(x).miss)])]),
       el("td", { class: "n" }, [ppText(x)]),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
@@ -2087,9 +2089,9 @@ function mapView(): Node[] {
           seek,
           el("div", {}, [el("canvas", { id: "pi-map-pf" })]), // its own box, so the playfield is sized to the room inside the section
           el("div", { class: "pi-transport" }, [
-            button("⏪ 5 s", () => skip(-5), "Back 5 seconds"),
-            Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play the map from the selected note, or pause (Space)"), { id: "pi-play" }),
-            button("5 s ⏩", () => skip(5), "Forward 5 seconds"),
+            labelWith(button("", () => skip(-5), "Back 5 seconds"), "back", " 5 s"),
+            Object.assign(labelWith(button("", () => (playing ? stopPlaying() : startPlaying()), "Play the map from the selected note, or pause (Space)"), "play", " Play"), { id: "pi-play" }),
+            labelWith(button("", () => skip(5), "Forward 5 seconds"), "forward", "5 s ", true),
             el("label", { class: "hint" }, ["Speed ", speedPicker()]),
           ]),
           el("p", { class: "hint" }, [
