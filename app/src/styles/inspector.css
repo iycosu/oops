@@ -316,3 +316,9 @@
   width: 100%;
   margin-top: 8px;
 }
+
+/* The selected note on the playfield: yellow (iyc 2026-12-08), the grade gold of each theme */
+[data-theme] { --pi-selected: var(--grade-gold); }
+/* Buttons with a drawn symbol in place of ⏪ ⏩ ▶ (iyc 2026-12-08) */
+.has-icon { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.has-icon .icon { width: 1em; height: 1em; flex: none; }

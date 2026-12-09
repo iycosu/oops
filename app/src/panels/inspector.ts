@@ -29,13 +29,14 @@ import {
   storedStats,
   toPoints,
 } from "../data/plays";
-import { termLink } from "../data/glossary";
 import { currentPlayer } from "./player";
 import { css, fit, zoom } from "../draw";
 import { setProbe } from "../charts";
 import { allPlays } from "./sessions";
 import { osuButton } from "../osu-link";
 import { recordPlace } from "../nav";
+import { labelWith } from "./icons";
+import { toneClass } from "./grade-tone";
 
 let root: HTMLElement;
 let play: Play | null = null;
@@ -419,7 +420,8 @@ function drawPlayfield(id: string, withCursor: boolean) {
 
   const lo = Math.max(0, sel - span);
   const hi = Math.min(targets.length - 1, sel + span);
-  const colourOf = (d: number) => (d === 0 ? css("--accent") : d < 0 ? css("--muted") : css("--hit-300"));
+  // the selected note in yellow (iyc 2026-12-08), so it stands apart from the orange key-2 presses
+  const colourOf = (d: number) => (d === 0 ? css("--pi-selected") : d < 0 ? css("--muted") : css("--hit-300"));
   const fade = (d: number) => (d === 0 ? 1 : Math.max(0.3, 1 - Math.abs(d) / (span + 1)));
 
   // slider bodies first, so circles sit on top
@@ -495,7 +497,7 @@ function drawPlayfield(id: string, withCursor: boolean) {
       g.globalAlpha = fade(d);
     }
     g.lineWidth = d === 0 ? 3 : 2;
-    g.strokeStyle = d === 0 ? css("--accent") : cn && cn.reached ? judgeColour(cn.judgement) : css("--muted");
+    g.strokeStyle = d === 0 ? css("--pi-selected") : cn && cn.reached ? judgeColour(cn.judgement) : css("--muted");
     g.stroke();
     g.fillStyle = css("--text");
     g.font = `600 ${Math.max(10, R * 0.55)}px sans-serif`;
@@ -898,7 +900,7 @@ function playTick(stamp: number) {
 
 function showPlayButton() {
   const b = maybe("#pi-play");
-  if (b) b.textContent = playing ? "❚❚ Pause" : "▶ Play";
+  if (b) labelWith(b, playing ? "pause" : "play", playing ? " Pause" : " Play");
 }
 
 function startPlaying() {
@@ -1420,8 +1422,8 @@ function summary(): HTMLElement {
   const cards: [string, (Node | string)[]][] = [
     ["Mods", [modList(p).join(" ") || "None"]],
     ["BPM", [p.bpm === null ? "—" : String(Math.round(p.bpm * rate()))]],
-    ["Grade", [grade(p) || "—"]],
-    ["Accuracy", [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`]],
+    ["Grade", [el("span", { class: toneClass(p) }, [grade(p) || "—"])]], // grade colours as on Plays (iyc 2026-12-05)
+    ["Accuracy", [el("span", { class: toneClass(p) }, [p.accuracy === null ? "—" : `${(p.accuracy * 100).toFixed(2)}%`])]],
     ["Combo", [p.max_combo === null ? "—" : `${p.max_combo}x`]],
     [
       "300 / 100 / 50 / miss",
@@ -1505,8 +1507,8 @@ function playView(): Node[] {
       el("div", { class: "pi-nav" }, [
         el("h2", {}, ["The whole play"]),
         el("span", { class: "pi-buttons" }, [
-          button("◀", () => panTimeline(-0.5), "Move earlier in the play"),
-          button("▶", () => panTimeline(0.5), "Move later in the play"),
+          labelWith(button("", () => panTimeline(-0.5), "Move earlier in the play"), "left", ""),
+          labelWith(button("", () => panTimeline(0.5), "Move later in the play"), "right", ""),
           button("−", () => zoomTimeline(0.5), "Zoom out"),
           button("+", () => zoomTimeline(2), "Zoom in on the selected note"),
           button("Whole play", () => zoomTimeline(1 / TL_ZOOM_MAX), "Show the whole play again"),
@@ -1514,9 +1516,6 @@ function playView(): Node[] {
         ]),
       ]),
       el("canvas", { id: "pi-tl" }),
-      el("p", { class: "hint" }, [
-        "One mark per note. Result: blue 300, green 100, orange 50, red miss. Early / late: a bar up is late, down is early. Sliders: red a break, orange a missed tick, white a dropped end. Click anywhere to go to that note. + zooms in on the selected note (or hold Shift and turn the mouse wheel over the strip); the strip then follows the note you select, and the orange bar under it drags like a scroll bar.",
-      ]),
     ]),
     el("section", { class: "ci-sub" }, [
       el("div", { class: "pi-nav" }, [
@@ -1533,9 +1532,9 @@ function playView(): Node[] {
         el("div", { class: "pi-main" }, [
           el("canvas", { id: "pi-pf" }),
           el("div", { class: "pi-transport" }, [
-            button("⏪ 5 s", () => skip(-5), "Back 5 seconds"),
-            Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play from the selected note, or pause (Space)"), { id: "pi-play" }),
-            button("5 s ⏩", () => skip(5), "Forward 5 seconds"),
+            labelWith(button("", () => skip(-5), "Back 5 seconds"), "back", " 5 s"),
+            Object.assign(labelWith(button("", () => (playing ? stopPlaying() : startPlaying()), "Play from the selected note, or pause (Space)"), "play", " Play"), { id: "pi-play" }),
+            labelWith(button("", () => skip(5), "Forward 5 seconds"), "forward", "5 s ", true),
             el("label", { class: "hint" }, ["Speed ", speedPicker()]),
           ]),
           el("p", { class: "pi-keyline" }, [
@@ -1544,12 +1543,6 @@ function playView(): Node[] {
             sample("next", "where it goes next"),
             sample("k1", "key 1 press"),
             sample("k2", "key 2 press"),
-          ]),
-          el("p", { class: "hint" }, [
-            "The orange-ringed note is the selected one; −1, +1 and so on are the notes before and after, ringed in the colour of their result. The larger press dot joined to the note is the press that was judged for it.",
-          ]),
-          el("p", { class: "hint" }, [
-            "Play runs the play from the selected note at the speed it was made (DT and HT included), or slower or faster. Approach circles close on each note, unless the play used Hidden, where notes fade out as they did in game. Each note flashes the colour of its result, the cursor fills while a key is down, and the key rows below fill in as it goes. There is no sound.",
           ]),
           el("div", { class: "pi-nav" }, [
             el("strong", {}, ["Key presses against the notes"]),
@@ -1560,9 +1553,6 @@ function playView(): Node[] {
             ]),
           ]),
           el("canvas", { id: "pi-keys" }),
-          el("p", { class: "hint" }, [
-            "Keys held around the selected note, in real milliseconds from it. Each note's exact time is a thin line down through the key rows; the short bar at the top of a key row runs from that line to the press that was judged for the note, so its length is how early or late the press was. The bands are where a press scores 300 (blue), 100 (green) or 50 (orange); a press outside the red lines is a miss. The bands follow the map's OD, and DT or HT. During playback they sit on the moving line instead: a note inside the blue band would score 300 if pressed at that moment. + zooms in (or Shift and the mouse wheel).",
-          ]),
         ]),
         el("div", { class: "pi-side" }, [
           el("h2", {}, ["What happened on this note"]),
@@ -1573,11 +1563,9 @@ function playView(): Node[] {
           el("h2", {}, ["Timing of every hit"]),
           el("canvas", { id: "pi-hist" }),
           el("p", { class: "pi-hist-line", id: "pi-hist-line" }),
-          el("p", { class: "hint" }, ["How many hits landed how early (left) or late (right), in milliseconds. The white line is exactly on time; the dot marks your average."]),
           el("h2", { class: "pi-gap" }, ["The cursor around this note"]),
           el("div", { id: "pi-cursor-rows" }),
           el("canvas", { id: "pi-cursor" }),
-          el("p", { class: "hint" }, ["The cursor's speed, its change of speed (above the middle line it is speeding up, below it braking) and how abruptly that changes (jerk), over the second before and after the selected note; during playback the graphs follow along. Thin lines are the notes' exact times; the bright one is the selected note. Each graph's scale is set by the 20 seconds around the note, so it stays steady as you step through. Speeds are in osu! pixels per second (the playfield is 512 by 384), acceleration in osu! pixels per second squared. Jerk is rough: a replay keeps about 60 to 120 cursor positions a second."]),
         ]),
       ]),
       el("p", { class: "hint" }, ["← and → on the keyboard step through notes; hold Shift to jump between mistakes. Space plays and pauses; the keys do the same while playing."]),
@@ -2022,29 +2010,17 @@ function modelSection(): HTMLElement {
   return el("section", { class: "ci-sub" }, [
     el("h2", {}, ["The map's level on each board"]),
     mapLevels(m),
-    el("p", { class: "hint" }, [
-      "In ",
-      termLink("oops-level", "oO!ps points"),
-      `, with this play's mods (${m.entry.key?.[1] ?? "NM"}${m.entry.key?.[2] ? `, ${m.entry.key[2]}` : ""}). A map's level is the value of a play that loses nothing on it. A dash means the board has too little on this map; "low confidence" means the level is above anything the model has seen played.`,
-    ]),
     el("h2", {}, ["What the model expects on each note"]),
     el("div", { class: "pi-nav" }, [levelPicker(), showPicker()]),
     ...(levelsLine ? [el("p", { class: "hint" }, [`Read at your levels: ${levelsLine}. Each kind of miss is read at your level on the board it mainly belongs to.`])] : []),
     el("canvas", { id: "pi-risk" }),
     el("p", { class: "hint", id: "pi-risk-sum" }),
-    el("p", { class: "hint" }, [
-      "Misses: one red mark per note and kind of miss, more solid as a miss gets likelier (fully solid from 30%). Timing: each note in the game's own colours, blue for 300, green for 100 and orange for 50, mixed by the share of each the model expects, and dimmed where a miss is the likelier result. On the playfield the note's fill is its timing and a red ring its chance of a miss. Click to go to a note. All of it is read clean, with no carry-over from earlier mistakes, and the accuracy leaves out slider ticks and ends.",
-    ]),
-    el("p", { class: "hint" }, ["What the model expects of a typical player at this level. Your own timing can sit a good deal off this on some kinds of note."]),
     ...(mapOnly
       ? []
       : [
           el("h2", {}, ["Your timing on this play against what was expected"]),
           el("canvas", { id: "pi-versus" }),
           el("p", { class: "hint", id: "pi-versus-sum" }),
-          el("p", { class: "hint" }, [
-            "Each dot is one of your hits: above the middle late, below early, in the colour of its result. The darker band is the spread the model expects on that note at the chosen level, the lighter band twice that. Dots far outside the band are where your timing was wider than expected. A steady early or late offset of yours is not part of what the model expects.",
-          ]),
         ]),
   ]);
 }
@@ -2059,8 +2035,8 @@ function mapView(): Node[] {
     const tr = el("tr", { tabIndex: 0, class: x.replay_hash === p.replay_hash ? "current" : "" }, [
       el("td", {}, [new Date(x.date * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })]),
       el("td", {}, [modList(x).join(" ")]),
-      el("td", {}, [grade(x)]),
-      el("td", { class: "n" }, [x.accuracy === null ? "" : `${(x.accuracy * 100).toFixed(2)}%`]),
+      el("td", { class: toneClass(x) }, [grade(x)]),
+      el("td", { class: `n ${toneClass(x)}` }, [x.accuracy === null ? "" : `${(x.accuracy * 100).toFixed(2)}%`]),
       el("td", { class: "n" }, [el("span", { class: hits(x).miss ? "sb-miss" : "" }, [String(hits(x).miss)])]),
       el("td", { class: "n" }, [ppText(x)]),
       el("td", { class: "n" }, [typeof st?.unstable_rate === "number" ? st.unstable_rate.toFixed(1) : ""]),
@@ -2087,19 +2063,13 @@ function mapView(): Node[] {
           seek,
           el("div", {}, [el("canvas", { id: "pi-map-pf" })]), // its own box, so the playfield is sized to the room inside the section
           el("div", { class: "pi-transport" }, [
-            button("⏪ 5 s", () => skip(-5), "Back 5 seconds"),
-            Object.assign(button("▶ Play", () => (playing ? stopPlaying() : startPlaying()), "Play the map from the selected note, or pause (Space)"), { id: "pi-play" }),
-            button("5 s ⏩", () => skip(5), "Forward 5 seconds"),
+            labelWith(button("", () => skip(-5), "Back 5 seconds"), "back", " 5 s"),
+            Object.assign(labelWith(button("", () => (playing ? stopPlaying() : startPlaying()), "Play the map from the selected note, or pause (Space)"), "play", " Play"), { id: "pi-play" }),
+            labelWith(button("", () => skip(5), "Forward 5 seconds"), "forward", "5 s ", true),
             el("label", { class: "hint" }, ["Speed ", speedPicker()]),
-          ]),
-          el("p", { class: "hint" }, [
-            `The map ${mapOnly ? "with these mods" : "as played with this play's mods"} (${modList(p).join(" ") || "none"}), without your cursor. The orange-ringed note is the selected one. Play runs the map at the speed ${mapOnly ? "these mods give" : "of the play"}; each note leaves in the colour of its miss chance, with the chance written on it from 2% up.`,
           ]),
           el("h2", {}, ["This note, as the model sees it"]),
           el("div", { id: "pi-model-note" }),
-          el("p", { class: "hint" }, [
-            "For each kind of miss: the chance at the level chosen above, then the level at which the miss would be even odds. For a single note that level is far below the map's own, often below zero: a whole map is hard because it has many notes. \"Whose note it is\" is the share of the note each board claims.",
-          ]),
           el("details", {}, [el("summary", { class: "hint" }, ["Every number the model has for this note (raw)"]), el("div", { id: "pi-model-all" })]),
           el("details", {}, [el("summary", { class: "hint" }, ["Every measured value of this note"]), el("div", { id: "pi-facts" })]),
         ]),
