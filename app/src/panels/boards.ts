@@ -266,11 +266,6 @@ function paint() {
       rows.length
         ? el("div", { class: "bd-list" }, rows)
         : el("p", { class: "empty" }, ["No counted plays on this board yet."]),
-      el("p", { class: "hint" }, [
-        "Your best play of each map, best first; a second play of the same map and mods is not listed. In each row: accuracy, then the play's ",
-        termLink("oops-level", "oO!ps value"),
-        " on the board in points, with its weight under it; the large number on the right is what the play adds to the sum (value times weight). Click a play to open it in the Play inspector.",
-      ]),
     ]),
   );
   root.replaceChildren(el("div", { class: "sk-layout" }, [side, el("div", { class: "sk-main" }, nodes)]));

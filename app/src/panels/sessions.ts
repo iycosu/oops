@@ -823,7 +823,7 @@ export function initSessions(panel: HTMLElement) {
     ppLine,
     el("div", { id: "sb-body" }),
     el("p", { class: "hint" }, [
-      "New plays appear here on their own within about 20 seconds of osu!lazer saving them. Click a column heading to sort, a play to open it in the Play inspector, or the pink O! beside a map's name to open the map in osu!. What the columns mean: ",
+      "What the columns mean: ",
       termLink("pp", "pp"), ", ", termLink("oops-level", "oO!ps"), ", ", termLink("ur", "UR"), ", ", termLink("hits", "300 / 100 / 50 / miss"), ", ", termLink("grade", "grade"), ", ", termLink("bpm-length", "BPM and length"), ", ", termLink("session", "session"), ".",
     ]),
     el("p", { class: "hint", id: "sb-count" }), // the totals, last on the page (iyc 2026-12-08)

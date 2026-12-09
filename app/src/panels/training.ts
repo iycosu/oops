@@ -435,7 +435,7 @@ function targetBox(): HTMLElement {
     paint();
   });
   const [low, high] = zone(ask());
-  return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}. Players the model was fitted on beat their level most often on maps ${ZONE.playable[0]} to ${ZONE.playable[1]} points above it; past that the misses pile up.`])]);
+  return el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`points above your level. Maps from ${low >= 0 ? "+" : ""}${low} to ${high >= 0 ? "+" : ""}${high} are taken${sore().length ? " (lowered today because of your check-in)" : ""}.`])]);
 }
 
 /** A map's name: a click opens it in the Play inspector's Map analysis under these mods; the O! opens it in osu!. */
@@ -536,7 +536,7 @@ function promptsBox(): HTMLElement {
   return el("section", { class: "ci-sub" }, [
     el("h2", {}, ["Prompts for an AI agent"]),
     el("p", { class: "hint" }, [
-      "To have an AI agent such as Claude build sessions for you, give it these two prompts, the first and then the second. They explain the app and its data, tell the agent to ask you for read access to the app's data folder and to ask what you want to improve, and tell it to answer with a block you can paste above. They contain nothing about you. An agent that can read files on this PC is needed; what it does with your data is between you and it.",
+      "Give these two prompts, in order, to an AI agent that can read files on this PC; it answers with a session to paste above. They contain nothing about you.",
     ]),
     promptField("1. The app and its data", "What oO!ps is, what it measures, and where its files and tables are.", PROMPT_APP),
     promptField("2. Building a training session", "What to ask you first, how to choose maps from your library, and exactly what to send back.", PROMPT_SESSION),
@@ -562,7 +562,7 @@ function pasteBox(): HTMLElement {
   return el("section", { class: "ci-sub tr-controls" }, [
     el("h2", {}, ["Paste a session"]),
     el("p", { class: "hint" }, [
-      "Paste a training session made for you, for example by Claude, and the app lists it here: every try in order, each with an O! button, ticked off as you play it. The app does not choose these maps or check them; it only reads the list.",
+      "A session made for you, for example by Claude: every try in order, ticked off as you play it.",
     ]),
     box,
     ...(pasteProblem ? [el("p", { class: "cs-warn" }, [pasteProblem])] : []),
@@ -699,7 +699,7 @@ function paint() {
   if (view === "session") return sessionView(head, player.user_id); // works without levels or a rated library
   if (problem) return root.replaceChildren(head, viewSeg(), el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
   const children: (Node | string)[] = [head];
-  children.push(el("p", { class: "hint" }, ["Maps from your own osu!lazer library, chosen by each map's level on a skill against your level on it, in ", termLink("oops-level", "oO!ps points"), ". Ranked maps only, and none you played or were shown here in the last ", String(TRAINER.no_repeat_days), " days. The rules are a first version: say what feels wrong."]));
+  children.push(el("p", { class: "hint" }, ["Ranked maps from your library, by their level against yours in ", termLink("oops-level", "oO!ps points"), ", none from the last ", String(TRAINER.no_repeat_days), " days."]));
   const high = sore();
   if (high.length) children.push(el("p", { class: "cs-warn" }, [`At 7 or above in today's check-in: ${high.join(", ")}. The trainer is choosing easier maps today. Keep it light, and stop if it gets worse.`]));
   children.push(libraryBox());
@@ -729,7 +729,7 @@ function paint() {
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Looks for the maps in your library worth about a pp you choose. It takes the maps of your ${TRAINER.pp_profile_maps} highest pp plays and looks for maps like them: ones that ask no more on any skill (Aim, Speed, Streams and so on, as the model rates the map) than one of those maps did. General level is not used. pp is for a full combo at the middle accuracy of your best pp plays, by osu!'s own formula. The target starts at your top play: a play close to your best is far likelier than a big jump past it. `,
+          `Maps in your library worth about the pp you choose, and no harder on any skill than your ${TRAINER.pp_profile_maps} best pp maps. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),

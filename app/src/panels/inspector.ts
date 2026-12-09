@@ -288,7 +288,7 @@ function drawTimeline() {
   }
   // the selected note
   const sx = X(targets[sel].t);
-  g.strokeStyle = css("--accent");
+  g.strokeStyle = css("--pi-selected");
   g.lineWidth = 1.5;
   g.beginPath();
   g.moveTo(sx, 0);
@@ -1034,7 +1034,7 @@ function drawKeys() {
     const t = targets[i];
     if (t.end < from || t.t > to) continue;
     const n = noteOf.get(t.i);
-    const colour = i === mark ? css("--accent") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
+    const colour = i === mark ? css("--pi-selected") : n && n.reached ? judgeColour(n.judgement) : css("--muted");
     g.fillStyle = colour;
     if (t.end > t.t) {
       g.globalAlpha = 0.45;
@@ -1310,7 +1310,7 @@ function drawCursor() {
     for (let k = 0; k < targets.length; k++) {
       const x = X(targets[k].t / r);
       if (x < lw || x > W - 4) continue;
-      g.strokeStyle = k === sel ? css("--accent") : css("--line");
+      g.strokeStyle = k === sel ? css("--pi-selected") : css("--line");
       g.lineWidth = k === sel ? 1.5 : 1;
       g.beginPath();
       g.moveTo(x, top);
@@ -1758,7 +1758,7 @@ function drawRisk() {
   }
   g.globalAlpha = 1;
   const sx = X(targets[sel].t);
-  g.strokeStyle = css("--accent");
+  g.strokeStyle = css("--pi-selected");
   g.lineWidth = 1.5;
   g.beginPath();
   g.moveTo(sx, 0);
@@ -1956,7 +1956,7 @@ function drawVersus() {
   }
   g.globalAlpha = 1;
   const sx = X(targets[sel].t);
-  g.strokeStyle = css("--accent");
+  g.strokeStyle = css("--pi-selected");
   g.lineWidth = 1.5;
   g.beginPath();
   g.moveTo(sx, 0);

@@ -104,3 +104,10 @@
   color: var(--bad, #ff6b6b);
   border-color: var(--bad, #ff6b6b);
 }
+
+/* Two columns in a wide window, so the right side isn't left empty (iyc 2026-12-09) */
+@media (min-width: 1100px) {
+  #settings { max-width: none; columns: 2; column-gap: 16px; }
+  #settings > h1 { column-span: all; }
+  #settings > section { break-inside: avoid; display: inline-block; width: 100%; margin-top: 0; margin-bottom: 16px; }
+}
