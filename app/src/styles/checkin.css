@@ -280,3 +280,6 @@ td[data-band] {
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* How to fill it in, at the bottom of the page (iyc 2026-12-08): as wide as Why check in */
+.ci-how { max-width: 75ch; }
