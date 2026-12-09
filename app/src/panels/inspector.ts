@@ -1432,17 +1432,41 @@ function summary(): HTMLElement {
     ["pp", [typeof p.pp === "number" ? p.pp.toFixed(1) : "—"]],
     ["UR", [num("unstable_rate")?.toFixed(1) ?? "—"]],
     ["Average timing", [num("offset_ms") === null ? "—" : `${Math.abs(num("offset_ms")!).toFixed(1)} ms ${num("offset_ms")! > 0 ? "late" : "early"}`]],
-    ["Hits that were early", [num("share_early") === null ? "—" : `${Math.round(num("share_early")! * 100)}%`]],
-    ["Press distance", [num("press_dist_mean_radii") === null ? "—" : `${Math.round(num("press_dist_mean_radii")! * 100)}% to the edge`]],
-    ["Slider breaks", [fmt(h.slider_breaks)]],
-    ["Slider ends dropped", [fmt(h.tails_dropped)]],
-    ["Slider ticks missed", [fmt(h.ticks_missed)]],
-    ["Wrong-note misses", [fmt(h.wrong_note_misses)]],
-    ["Extra presses", [fmt(h.extra_presses)]],
-    ["Notes reached", [`${fmt(h.notes_reached)} of ${fmt(h.notes)}`]],
-    ["Speed", [`${fmt(h.rate)}x`]],
+    // Hits that were early, press distance, slider breaks, ends and ticks, wrong-note misses,
+    // extra presses, notes reached and speed are no longer cards (iyc 2026-12-08)
   ];
   return el("div", { class: "pi-cards" }, cards.map(([k, v]) => el("div", { class: "pi-card" }, [el("span", { class: "pi-k" }, [k]), el("strong", {}, v)])));
+}
+
+/**
+ * Mistakes by kind (iyc 2026-12-08), under the key presses where the column had room: the misses
+ * counted by why they were missed, and the play's other mistakes. The totals are the
+ * core's; the misses by why are a count of the core's notes.
+ */
+function mistakeKinds(): HTMLElement {
+  const h = data!.header as Record<string, unknown>;
+  const row = (label: string, n: number | string) => el("div", { class: "pi-mk-row" }, [el("span", {}, [label]), el("strong", {}, [String(n)])]);
+  const why = new Map<string, number>();
+  for (const n of data!.notes) {
+    if (!n.reached || n.judgement !== 0) continue;
+    const kind = n.miss_type ? (MISS_KINDS[n.miss_type] ?? `kind "${n.miss_type}"`) : "not known";
+    why.set(kind, (why.get(kind) ?? 0) + 1);
+  }
+  const missRows = [...why].sort((a, b) => b[1] - a[1]).map(([k, n]) => row(k, n));
+  return el("div", { class: "pi-mk" }, [
+    el("h2", {}, ["Mistakes by kind"]),
+    el("div", { class: "pi-mk-cols" }, [
+      el("div", {}, [el("span", { class: "pi-mk-head" }, ["Misses, by why"]), ...(missRows.length ? missRows : [el("span", { class: "hint" }, ["No misses."])])]),
+      el("div", {}, [
+        el("span", { class: "pi-mk-head" }, ["Other mistakes"]),
+        row("Slider breaks", fmt(h.slider_breaks)),
+        row("Slider ends dropped", fmt(h.tails_dropped)),
+        row("Slider ticks missed", fmt(h.ticks_missed)),
+        row("Wrong-note misses", fmt(h.wrong_note_misses)),
+        row("Extra presses", fmt(h.extra_presses)),
+      ]),
+    ]),
+  ]);
 }
 
 function button(label: string, act: () => void, title = ""): HTMLButtonElement {
@@ -1553,6 +1577,7 @@ function playView(): Node[] {
             ]),
           ]),
           el("canvas", { id: "pi-keys" }),
+          mistakeKinds(),
         ]),
         el("div", { class: "pi-side" }, [
           el("h2", {}, ["What happened on this note"]),

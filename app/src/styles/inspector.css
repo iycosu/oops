@@ -322,3 +322,10 @@
 /* Buttons with a drawn symbol in place of ⏪ ⏩ ▶ (iyc 2026-12-08) */
 .has-icon { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .has-icon .icon { width: 1em; height: 1em; flex: none; }
+
+/* Mistakes by kind (iyc 2026-12-08): under the key presses */
+.pi-mk { margin-top: 18px; }
+.pi-mk-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 28px; }
+.pi-mk-head { display: block; margin-bottom: 2px; font-size: 12px; color: var(--muted); }
+.pi-mk-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+.pi-mk-row strong { font-variant-numeric: tabular-nums; }
