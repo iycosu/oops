@@ -865,6 +865,26 @@ export function drawArComfort(canvas: HTMLCanvasElement, height: number, curves:
     }
     g.restore();
   });
+  // with the pointer: an upright at the nearest AR step, and every plot's costs there (iyc 2026-12-09: every graph has this line)
+  const stepsAt = shown.flatMap((c) => c.steps.filter((st) => st.miss !== null || st.timing !== null).map((st) => xOf(st)));
+  const lastBottom = (shown.length - 1) * (head + room + gap) + head + room;
+  const cost = (v: number | null) => (v === null ? "too little play" : `${v.toFixed(2)}x`);
+  const arName = (v: number) => String(Number(v.toFixed(2)));
+  setProbe(canvas, (px) => {
+    if (!stepsAt.length || px < left || px > W - right) return null;
+    const ar = stepsAt.reduce((best, v) => (Math.abs(X(v) - px) < Math.abs(X(best) - px) ? v : best), stepsAt[0]);
+    if (Math.abs(X(ar) - px) > 40) return null;
+    const rows: { colour?: string; text: string }[] = [];
+    let title = `AR ${arName(ar)}`;
+    for (const c of shown) {
+      const st = c.steps.find((x) => xOf(x) === ar);
+      if (!st) continue;
+      title = st.low !== null && st.high !== null ? `AR ${arName(st.low)} to ${arName(st.high)}` : st.low !== null ? `AR ${arName(st.low)} and up` : `up to AR ${arName(st.high ?? ar)}`;
+      rows.push({ colour: missC, text: `${c.name}: misses ${cost(st.miss)}` });
+      rows.push({ colour: timeC, text: `${c.name}: timing ${cost(st.timing)}` });
+    }
+    return { x: X(ar), top: head, bottom: lastBottom, title, rows };
+  });
   // the AR scale under the last plot
   const yb = H - bottom;
   g.fillStyle = css("--muted");
