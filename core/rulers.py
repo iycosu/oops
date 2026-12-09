@@ -72,12 +72,13 @@ def read_map(map_result, skills_result, rel, tempo=None):
         gx_ = fcol('gap_prev_ms'); gx_ = np.where(np.isfinite(gx_) & (gx_ > 0), gx_, 1000.0); XV = {'jump distance (log)': np.log1p(np.clip(EX['dist'].astype(np.float64), 0, None)), 'time since the note before (log)': np.log(np.clip(gx_, 50.0, 1500.0) / 200.0)}
         for nm_ in MX:
             if nm_ not in XV: XV[nm_] = clean_state_value(nm_, Zm, IN_LOG, None)
+    AO_ = {}   # what approach rate itself adds to each reading (the low-AR term and the fast-side input; for timing the low-AR term and the visible-time input): the own comfort curve of the skill pages measures a player with these taken out (core 1.0.19)
     for kk in KINDS:   # misses: the five kind rulers, the 6 miss carry-over inputs at 0 (a constant per kind), the 5 timing-before inputs at their averages
         R = rel['miss'][kk]; w = np.array(R['w']); ck = float(sum(w[n0m + nm + q] * (0.0 - MCO[q]['mean']) / MCO[q]['sd'] for q in range(6)))
         eta = Zm @ w[:nz] + ssac * w[nz + len(CARRY)] + stl * R['stl'] + acl * R['acl'] + Nm @ w[n0m:n0m + nm] + ck
         for tm, sz in R['sizes'].items(): eta += TERM[tm] * sz
         for nm_, st_ in MX.items(): eta += R['wx'][st_['at']] * (XV[nm_] - st_['mean'])
-        out['eta'][kk] = eta.astype(np.float32)
+        out['eta'][kk] = eta.astype(np.float32); AO_[kk] = (TERM['lowar'] * R['sizes'].get('lowar', 0.0) + sum(Nm[:, jm_] * w[n0m + jm_] for nm_, jm_ in (rel.get('miss_added') or {}).items() if nm_ == 'visible time, fast side')).astype(np.float32)
         if any(nm_.startswith('state: ') for nm_ in MX): dc_, dr_ = state_parts(R['wx'], MX, Zm, IN_LOG); out.setdefault('state_clean', {})[kk] = dc_.astype(np.float32); out.setdefault('state_recent', {})[kk] = dr_.astype(np.float32)
     RT = rel['timing']; wt_ = np.array(RT['w']); wh_ = np.array(RT['wh']); we = lambda j: wt_[j] + hf * wh_[j]   # timing: the cut ruler, its 12 carry-over inputs clean, the knee's rate part apart
     Zt = Z.copy(); Zt[:, jfc] = EX['fc_timing']; BT = np.c_[Zt, ssac, np.log(80 - 6 * od), np.zeros((n, 3)), Nt].astype(np.float32)
@@ -121,6 +122,7 @@ def read_map(map_result, skills_result, rel, tempo=None):
     jr = [j for j, n_ in enumerate(NN) if not (n_.startswith('after a rest') or n_.startswith('first note after') or n_.startswith('slider speed change') or n_.startswith('rhythm surprise'))]; gp['Reading'] = gp['Reading'] + sum(np.clip(Nt[:, j], 0, None) * we(n0t + j) for j in jr)
     jf = [j for j, n_ in enumerate(NN) if n_.startswith('rhythm surprise')]; gp['Finger control'] = gp['Finger control'] + sum(np.clip(Nt[:, j], 0, None) * we(n0t + j) for j in jf)
     tsz = lambda tm: TERM[tm] * (RT['sizes'].get(tm, 0.0) + hf * RT['sizes'].get('h:' + tm, 0.0)); gp['Streams'] = gp['Streams'] + np.clip(tsz('stamina'), 0, None); gp['Reading'] = gp['Reading'] + np.clip(tsz('lowar'), 0, None)
+    AO_['timing'] = (tsz('lowar') + sum(Nt[:, j] * we(n0t + j) for j, n_ in enumerate(NN) if n_.startswith('visible time'))).astype(np.float32); out['ar_own'] = AO_
     TAC = rel.get('timing_added_claims') or {}; LREF = rel.get('limits') or {}   # fit v15: which board claims the timing an added input widens; a limit claims from where it starts at level 0
     for nm_, bd_ in TAC.items():
         if nm_ in LIMC: gp[bd_] = gp[bd_] + np.clip(LIMC[nm_], 0, None) * LREF['soft'] * np.logaddexp(0, (r10 - LREF['reference'][nm_]) / LREF['soft'])

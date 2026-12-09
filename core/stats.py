@@ -2,10 +2,11 @@
 play_stats: one small block per complete play, made of counts and sums only, so blocks can be added together over any set of plays.
 skill_stats: adds the blocks of each group of plays together and turns them into the numbers of each graph. Every definition lives here; the app only draws.
 A record R = [notes, misses, accuracy points (300 = 1, 100 = 1/3, 50 = 1/6), timed hits, sum of timing error ms, sum of its square, misses of the board's own kinds]."""
-import math
-V = 10; V_ACCEPTED = (9, 10); ACC = {300: 1.0, 100: 1.0 / 3, 50: 1.0 / 6, 0: 0.0}; LEN_CLASS = (5, 9, 21, 61); LEN_BINS = (3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+import math, bisect
+V = 11; V_ACCEPTED = (9, 10, 11); ACC = {300: 1.0, 100: 1.0 / 3, 50: 1.0 / 6, 0: 0.0}; LEN_CLASS = (5, 9, 21, 61); LEN_BINS = (3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 DEFAULTS = dict(run_min=3, run_gap_tol=0.15, run_gap_max_ms=115.0, run_gap_max_beats=0.345, spaced_radii=1.5, land=1.0 / 3, zone_factor=1.1, zone_floor_radii=1.5, funky_grid_tol=0.12, funky_gap_max_ms=600.0, overlap_min=0.2, comfort=0.85, spacing_classes=(0, 1, 2, 3, 4), spacing_rule='all_smaller_pass', spacing_from_radii=0.5, comfort_need=dict(bursts=100, streams=200, spaced=100, spacing=100), comfort_reach=dict(bpm=15, spacing=0.5), burst_classes=(1,), stream_classes=(2, 3, 4),
-                jump_gap_min_ms=60.0, jump_gap_max_ms=260.0, jump_gap_tol=0.2, limit_step_bpm=10, limit_from_bpm=140, limit_min_notes=150, limit_min_steps=4, limit_timing_drop=0.10, limit_miss_factor=2.0, alternating_share=0.8, timing_jump_radii=4.0)   # the last two lines: the single-tapped jumps and the limit numbers (core 1.0.13, iyc 2026-11-30)
+                jump_gap_min_ms=60.0, jump_gap_max_ms=260.0, jump_gap_tol=0.2, limit_step_bpm=10, limit_from_bpm=140, limit_min_notes=150, limit_min_steps=4, limit_timing_drop=0.10, limit_miss_factor=2.0, alternating_share=0.8, timing_jump_radii=4.0,
+                ar_comfort=dict(steps=(6.0, 7.0, 8.0, 8.4, 8.8, 9.0, 9.2, 9.4, 9.6, 9.8, 10.0, 10.3, 10.7), levels=tuple(-3.0 + 0.5 * i for i in range(15)), miss_bar=1.25, timing_bar=1.05, min_expected_misses=10.0, min_hits=2000, beyond_chance=2.0))   # the last two lines: the single-tapped jumps and the limit numbers (core 1.0.13, iyc 2026-11-30)
 def _add(d, k, r):
     o = d.get(k)
     if o is None: d[k] = list(r)
@@ -26,7 +27,7 @@ def _runs(N, S):
             first[i] = True
         i = j if j > i + 1 else i + 1
     return ln, bpm, first
-def play_stats(N, J, kind, order, header, mapf, S=DEFAULTS):
+def play_stats(N, J, kind, order, header, mapf, S=DEFAULTS, comfort=None):
     """N: the map entry's notes (records, in order); J: the judged notes by note_idx; kind: per note the five miss-kind shares; order: their names. Only notes the play reached."""
     K = {k: q for q, k in enumerate(order)}; ln, bpm, first = _runs(N, S); out = dict(v=V, plays=1, aim=dict(off=[0, 0], along=[0, 0], near=[0, 0, 0], on_circle=[0, 0]), aim_control=dict(by_change={}, by_angle={}, cursor=[0] * 10), runs={}, runs_key={}, jumps={}, by_len={}, peak_bpm=0.0, spaced=dict(runs={}, by_spacing={}, miss_zone={}, hit_landing={}, hit_grid={}), finger=dict(funky=[0] * 7, plain=[0] * 7), reading=dict(by_clutter={}, by_hard={}, by_ar={}, by_overlap={}, hd={}, wrong_note=0, notes=0), slider=dict(heads=[0] * 7, circles=[0] * 7, sliders=0, tails_dropped=0, ticks=0, ticks_missed=0))
     rk = [0] * len(N); j = 0   # per note of an alternating run, the key whose note it is (core 1.0.14, iyc 2026-11-30 18:30: the two keys inside streams are shown): a hit's own key; a missed note gets the key whose turn it was
@@ -89,6 +90,30 @@ def play_stats(N, J, kind, order, header, mapf, S=DEFAULTS):
     for i in range(len(hits) - 4):   # the fastest five hits in a row, by the times the keys went down
         hh = hits[i:i + 5]
         if None not in hh and hh[4] > hh[0]: out['peak_bpm'] = max(out['peak_bpm'], 60000.0 / (hh[4] - hh[0]))
+    ao = (mapf or {}).get('ar_own'); AC = S.get('ar_comfort')
+    if comfort and ao and AC:   # the own comfort curve (core 1.0.19): per play one record of counts and sums under the approach rate as played and Hidden on or off. What is expected of every reached note at each of a few levels, with what approach rate itself adds taken out of the reading; the level is chosen later, over all the plays looked at
+        LV = AC['levels']; nl = len(LV); ex = [0.0] * nl; tq = [0.0] * nl; nn = 0; mm = 0; th = []; LP = comfort.get('limit_positions') or {}; so = comfort.get('soft') or 0.75; A0 = comfort['intercept']; KA = comfort['kappa']
+        for r in N:
+            x = J.get(r['note_idx'])
+            if x is None or not x.get('reached', True): continue
+            nn += 1; miss = x['judgement'] == 0; mm += int(miss); hk = [r['hard_' + kk] - ao.get(kk, 0.0) for kk in comfort['kinds']]
+            for q, v in enumerate(LV):
+                p = 1.0
+                for h_ in hk: p *= 1.0 - 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, h_ - v))))
+                ex[q] += 1.0 - p
+            e = x.get('hit_err_ms')
+            if not miss and e is not None: th.append((r, e))
+        if th:
+            mu = sum(e for _, e in th) / len(th) if len(th) >= 20 else 0.0
+            for r, e in th:
+                base = r['timing_reading'] - (ao.get('timing_head', 0.0) if r.get('obj_type') == 1 else ao.get('timing', 0.0)) - A0; r10 = r.get('knee_r10') or 0.0
+                for q, v in enumerate(LV):
+                    ls = base - KA * v
+                    for nm_, lp in LP.items():
+                        lc = r.get('limit_' + nm_.split(' ')[0]) or 0.0
+                        if lc: z = (r10 - max(lp['low'], min(lp['high'], lp['mean'] + lp['slope'] * v))) / so; ls += lc * so * (z if z > 30 else math.log1p(math.exp(z)))
+                    tq[q] += (e - mu) ** 2 * math.exp(-2.0 * ls)
+        out['reading']['comfort'] = {'%s|%s' % (ar, hd): [nn, mm, len(th)] + ex + tq}
     return _round(out)
 def _round(o): return {k: _round(v) for k, v in o.items()} if isinstance(o, dict) else [_round(v) for v in o] if isinstance(o, list) else float('%.6g' % o) if isinstance(o, float) else o
 def _pool(a, b):
@@ -195,13 +220,58 @@ def skill_stats(groups, release, levels=None):
         spaced = dict(comfort_bpm=_comfort(_by_bpm(SP.get('runs', {}), (1, 2, 3, 4)), CN['spaced'], CR['bpm'], S), comfort_spacing_radii=(_comfort_up if S.get('spacing_rule') == 'all_smaller_pass' else _comfort)({k: v for k, v in bs.items() if k >= S.get('spacing_from_radii', 0.0)}, CN['spacing'], CR['spacing'], S), by_spacing=_bands(bs, 0.5, 'stream_aim_miss_rate'), miss_zone=None if not zn else {k: Z.get(k, 0) / zn for k in ('behind', 'ahead', 'side', 'outside', 'no_press')}, miss_zone_misses=zn, hit_landing=None if not hn else {k: Hl.get(k, 0) / hn for k in ('centre', 'behind', 'ahead', 'side')}, hit_landing_hits=hn, hit_grid=[dict(along=float(k.split('|')[0]), side=float(k.split('|')[1]), hits=v) for k, v in sorted(SP.get('hit_grid', {}).items(), key=lambda kv: tuple(float(z) for z in kv[0].split('|')))])
         F = P['finger']; finger = dict(funky=_show(F['funky'], 'tap_miss_rate'), plain=_show(F['plain'], 'tap_miss_rate'))
         R = P['reading']; rl = lambda d, key: [dict(key=k, notes=d[k][0], miss_rate=d[k][1] / d[k][0], reading_miss_rate=d[k][2] / d[k][0]) for k in sorted(d, key=key)]
-        reading = dict(by_approach_rate=rl(R['by_ar'], float), by_clutter=rl(R['by_clutter'], int), by_difficulty=[dict(low_points=PTS * (float(k) - REF), high_points=PTS * (float(k) + 0.5 - REF), notes=R['by_hard'][k][0], miss_rate=R['by_hard'][k][1] / R['by_hard'][k][0], reading_miss_rate=R['by_hard'][k][2] / R['by_hard'][k][0]) for k in sorted(R['by_hard'], key=float)], by_overlap=rl(R['by_overlap'], str), hidden=rl(R['hd'], str), wrong_note_misses_per_1000_notes=1000 * R['wrong_note'] / R['notes'] if R['notes'] else None)
+        reading = dict(by_approach_rate=rl(R['by_ar'], float), by_clutter=rl(R['by_clutter'], int), by_difficulty=[dict(low_points=PTS * (float(k) - REF), high_points=PTS * (float(k) + 0.5 - REF), notes=R['by_hard'][k][0], miss_rate=R['by_hard'][k][1] / R['by_hard'][k][0], reading_miss_rate=R['by_hard'][k][2] / R['by_hard'][k][0]) for k in sorted(R['by_hard'], key=float)], by_overlap=rl(R['by_overlap'], str), hidden=rl(R['hd'], str), wrong_note_misses_per_1000_notes=1000 * R['wrong_note'] / R['notes'] if R['notes'] else None, ar_comfort=_ar_comfort(R.get('comfort') or {}, S.get('ar_comfort')))
         Sl = P['slider']; hs = _show(Sl['heads']); cs = _show(Sl['circles']); d = lambda k: None if hs.get(k) is None or cs.get(k) is None else hs[k] - cs[k]
         slider = dict(tails_dropped_share=Sl['tails_dropped'] / Sl['sliders'] if Sl['sliders'] else None, ticks_missed_share=Sl['ticks_missed'] / Sl['ticks'] if Sl['ticks'] else None, heads=hs, circles=cs, head_minus_circle_unstable_rate=d('unstable_rate'), head_minus_circle_offset_ms=d('offset_ms'))
         TMG = P.get('timing') or {}; tsh = lambda R: {k_: v_ for k_, v_ in _show(R).items() if k_ != 'miss_rate_own'}; TK = ('streams', 'jumps', 'slider_heads', 'other')
         timing = None if not nt else dict(plays=nt, **{k_: tsh(TMG.get(k_) or [0] * 7) for k_ in TK}, all=tsh(_sum([TMG[k_] for k_ in TK if k_ in TMG]) if TMG else [0] * 7))   # plays: how many of the group's plays carry the timing block (stats v 10); older stored plays have none until they are judged again
         out.append(dict(id=g.get('id'), plays=n, boards=dict(aim=aim, aim_control=ac, speed=speed, streams=streams, spaced_streams=spaced, finger_control=finger, reading=reading, slider_tech=slider), timing=timing))
     return out
+def _ar_curve(C, AC):
+    """one comfort curve (plain plays, or plays under Hidden): C = {approach rate as text: the pooled record}"""
+    ED = [-99.0] + list(AC['steps']) + [99.0]; ns = len(ED) - 1; LV = list(AC['levels']); nl = len(LV); T = [[0.0] * (3 + 2 * nl) for _ in range(ns)]
+    for k, rec in C.items():
+        a = float(k); j = max(0, min(ns - 1, bisect.bisect_right(ED, a) - 1))
+        for q, x in enumerate(rec): T[j][q] += x
+    notes = [t[0] for t in T]; made = [t[1] for t in T]; hits = [t[2] for t in T]; tot = sum(notes); out = dict(by_ar=[], level=None, middle_low=None, middle_high=None, comfort_low=None, comfort_high=None, low_decided_by=None, high_decided_by=None, enough_low=False, enough_high=False, notes=tot)
+    if tot <= 0: return out
+    best = None   # the middle: the narrowest run of steps that holds half of the notes
+    for a in range(ns):
+        acc = 0.0
+        for b in range(a, ns):
+            acc += notes[b]
+            if acc >= 0.5 * tot:
+                if best is None or (b - a) < (best[1] - best[0]): best = (a, b)
+                break
+    a, b = best; M = sum(made); E = [sum(t[3 + q] for t in T) for q in range(nl)]; lev = None   # the level at which all these plays together are expected to hold the misses made
+    if M > 0:
+        for q in range(nl - 1):
+            if E[q] >= M >= E[q + 1] and E[q] > E[q + 1] > 0: f = (math.log(E[q]) - math.log(M)) / (math.log(E[q]) - math.log(E[q + 1])); lev = LV[q] + f * (LV[q + 1] - LV[q]); break
+    if lev is None: lev = LV[0] if (M > 0 and M >= E[0]) else LV[-1]
+    q = max(0, min(nl - 2, int((lev - LV[0]) / (LV[1] - LV[0])))); f = max(0.0, min(1.0, (lev - LV[q]) / (LV[q + 1] - LV[q]))); at = lambda t, o: math.exp(math.log(max(t[o + q], 1e-300)) * (1 - f) + math.log(max(t[o + q + 1], 1e-300)) * f)
+    ex = [at(t, 3) if t[0] else 0.0 for t in T]; tq = [at(t, 3 + nl) / t[2] if t[2] else None for t in T]; em = sum(ex[a:b + 1]); c = sum(made[a:b + 1]) / em if em > 0 else None; hm = sum(hits[a:b + 1]); tm = sum(tq[j] * hits[j] for j in range(a, b + 1) if tq[j] is not None) / hm if hm else None
+    okm = [c is not None and c > 0 and c * ex[j] >= AC['min_expected_misses'] for j in range(ns)]; okt = [tm is not None and tm > 0 and tq[j] is not None and hits[j] >= AC['min_hits'] for j in range(ns)]
+    cost = [made[j] / (c * ex[j]) if okm[j] else None for j in range(ns)]; tcost = [math.sqrt(tq[j] / tm) if okt[j] else None for j in range(ns)]; sm = [None] * ns; st = [None] * ns
+    def side(idx, vals, wts, ok, dst):   # going out from the middle the smooth curve never falls: steps that break the order are pooled, weighed by their play
+        js = [j for j in idx if ok[j]]
+        if js:
+            for j, v in zip(js, _oneway([vals[j] for j in js], [wts[j] for j in js], True)): dst[j] = max(1.0, v)
+    for idx in (list(range(a - 1, -1, -1)), list(range(b + 1, ns))): side(idx, cost, [c * e if c else 0.0 for e in ex], okm, sm); side(idx, tcost, hits, okt, st)
+    for j in range(a, b + 1): sm[j] = 1.0 if okm[j] else None; st[j] = 1.0 if okt[j] else None
+    def edge(idx, low):
+        for j in idx:
+            zm = (made[j] - c * ex[j]) / math.sqrt(c * ex[j]) if okm[j] else 0.0
+            by = 'misses' if (sm[j] is not None and sm[j] >= AC['miss_bar'] and zm >= AC['beyond_chance']) else 'timing' if (st[j] is not None and st[j] >= AC['timing_bar']) else None
+            if by: return (ED[j + 1] if low else ED[j]), by
+        return None, None
+    lo, lob = edge(range(a - 1, -1, -1), True); hi, hib = edge(range(b + 1, ns), False); fin = lambda x: None if abs(x) > 90 else x
+    out.update(level=lev, middle_low=fin(ED[a]), middle_high=fin(ED[b + 1]), comfort_low=lo, comfort_high=hi, low_decided_by=lob, high_decided_by=hib, enough_low=any(okm[j] or okt[j] for j in range(0, a)), enough_high=any(okm[j] or okt[j] for j in range(b + 1, ns)))
+    out['by_ar'] = [dict(low=fin(ED[j]), high=fin(ED[j + 1]), notes=notes[j], misses=made[j], expected_misses=(c * ex[j] if c else None), hits=hits[j], miss_cost=cost[j], miss_cost_smooth=sm[j], timing_cost=tcost[j], timing_cost_smooth=st[j], in_middle=a <= j <= b) for j in range(ns) if notes[j]]
+    return out
+def _ar_comfort(C, AC):
+    """the player's own approach-rate comfort (the app's round 5; iyc 2026-12-06 and 2026-12-07): against the player's own middle, plain plays and plays under Hidden apart. None when there is nothing to go by."""
+    if not C or not AC: return None
+    return dict(plain=_ar_curve({k.split('|')[0]: v for k, v in C.items() if k.endswith('|0')}, AC), hidden=_ar_curve({k.split('|')[0]: v for k, v in C.items() if k.endswith('|1')}, AC), miss_bar=AC['miss_bar'], timing_bar=AC['timing_bar'])
 def _spacing(d, least, classes=(0, 1, 2, 3, 4)):
     """notes in runs by spacing: only runs of the length classes given, and only moves at least this stream-like"""
     o = {}

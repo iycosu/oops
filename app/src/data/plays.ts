@@ -402,6 +402,87 @@ export interface SkillStats {
   settings?: Record<string, unknown>;
 }
 
+/** One approach-rate step of a comfort curve. A cost is null where the step has too little play: draw nothing there. */
+export interface ArStep {
+  /** the step's AR range; null at an open end */
+  low: number | null;
+  high: number | null;
+  notes: number;
+  misses: number;
+  expected_misses: number;
+  hits: number;
+  /** misses over what the same notes cost at the player's own middle: 1.25 is 25% more */
+  miss_cost: number | null;
+  miss_cost_smooth: number | null;
+  /** timing spread over expected: 1.05 is 5% wider */
+  timing_cost: number | null;
+  timing_cost_smooth: number | null;
+  in_middle: boolean;
+}
+
+/** A player's own approach-rate comfort, measured against where they play most (core 1.0.19). A measurement: it changes no value. */
+export interface ArCurve {
+  /** notes behind the curve; 0 means nothing to draw */
+  notes: number;
+  /** the comfortable range to shade; null at an open end */
+  middle_low: number | null;
+  middle_high: number | null;
+  /** "starts to cost you below AR x" / "above AR y"; null when no step passes a bar */
+  comfort_low: number | null;
+  comfort_high: number | null;
+  low_decided_by: "misses" | "timing" | null;
+  high_decided_by: "misses" | "timing" | null;
+  /** false: too little play on that side of the middle; draw nothing there and say so */
+  enough_low: boolean;
+  enough_high: boolean;
+  by_ar: ArStep[];
+}
+
+export interface ArComfort {
+  /** plays without Hidden, and plays with it: each has its own curve */
+  plain: ArCurve;
+  hidden: ArCurve;
+  /** the bars a cost has to pass to count as "starts to cost you" */
+  miss_bar: number;
+  timing_bar: number;
+}
+
+/** A group's approach-rate comfort from the skill pages' numbers; null when the group has none (draw nothing). */
+export function arComfort(group: SkillStats["groups"][number] | undefined): ArComfort | null {
+  const c = group?.boards?.reading?.ar_comfort as ArComfort | null | undefined;
+  return c && c.plain && c.hidden ? c : null;
+}
+
+/** A made-up comfort curve for the browser, so the graph can be looked at: comfortable from AR 9.2 to 9.6, costly either side. */
+function demoArComfort(): ArComfort {
+  const edges = [6, 7, 8, 8.4, 8.8, 9, 9.2, 9.4, 9.6, 9.8, 10, 10.3, 10.7];
+  const curve = (centre: number, thinBelow: number): ArCurve => {
+    const by_ar: ArStep[] = edges.map((low, i) => {
+      const high = i + 1 < edges.length ? edges[i + 1] : null;
+      const mid = high === null ? low + 0.2 : (low + high) / 2;
+      const far = Math.abs(mid - centre);
+      const notes = Math.round(60000 * Math.exp(-far * far * 2.2));
+      const thin = low < thinBelow || notes < 1500;
+      const cost = 1 + Math.max(0, far - 0.25) * (mid < centre ? 1.6 : 0.9);
+      return {
+        low,
+        high,
+        notes,
+        misses: Math.round(notes * 0.004 * cost),
+        expected_misses: Math.round(notes * 0.004),
+        hits: Math.round(notes * 0.97),
+        miss_cost: thin ? null : cost * (1 + 0.06 * Math.sin(i * 2.1)),
+        miss_cost_smooth: thin ? null : cost,
+        timing_cost: thin ? null : 1 + Math.max(0, far - 0.3) * 0.08,
+        timing_cost_smooth: thin ? null : 1 + Math.max(0, far - 0.3) * 0.08,
+        in_middle: far < 0.25,
+      };
+    });
+    return { notes: by_ar.reduce((n, r) => n + r.notes, 0), middle_low: centre - 0.2, middle_high: centre + 0.2, comfort_low: centre - 0.4, comfort_high: centre + 0.6, low_decided_by: "misses", high_decided_by: "misses", enough_low: true, enough_high: true, by_ar };
+  };
+  return { plain: curve(9.4, 8.4), hidden: { ...curve(10.15, 9.4), comfort_high: null, enough_high: false }, miss_bar: 1.25, timing_bar: 1.05 };
+}
+
 /** The skill pages' numbers for groups of plays (one per session and one for the whole range). */
 export async function loadSkillStats(player: Player, groups: { id: string; plays: string[] }[], levels: Record<string, Record<string, number>> | null): Promise<SkillStats> {
   if (isTauri()) return invoke("skill_stats", { userId: player.user_id, groups, levels });
@@ -409,6 +490,9 @@ export async function loadSkillStats(player: Player, groups: { id: string; plays
   const r = await fetch("/demo-skill-stats.json");
   if (!r.ok) throw new Error("The skill pages need the desktop app.");
   const demo = (await r.json()) as SkillStats;
+  // the made-up file predates the comfort curve: add a made-up one so the graph has something to draw
+  const reading = demo.groups[0]?.boards?.reading;
+  if (reading && !reading.ar_comfort) reading.ar_comfort = demoArComfort();
   const wobble = (o: unknown, k: number): unknown =>
     typeof o === "number" ? o * (1 + 0.12 * Math.sin(k * 1.7)) : Array.isArray(o) ? o : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([key, v]) => [key, wobble(v, k)])) : o;
   return { ...demo, groups: groups.map((g, i) => ({ id: g.id, plays: g.plays.length, boards: (i ? wobble(demo.groups[0].boards, i) : demo.groups[0].boards) as SkillStats["groups"][number]["boards"] })) };

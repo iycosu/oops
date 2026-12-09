@@ -17,7 +17,7 @@ import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.18'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.19'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -64,6 +64,11 @@ def not_modelled(osu_bytes):
             if not fin(o.get('length', 0), o.get('vel', 0)) or o.get('length', 0) > N['slider_length_px']: return 'a slider of %s px (at %d ms); the model reads sliders up to %d px' % ('{:,.0f}'.format(o.get('length', 0)) if fin(o.get('length', 0)) else 'no finite length', o['t'], N['slider_length_px'])
             if max(1, o.get('slides', 1)) > N['slider_events'] or len(judge.slider_events(o, mp['TR'], mp.get('ver', 14))[1]) > N['slider_events']: return 'a slider with more than %d ticks and repeats (at %d ms)' % (N['slider_events'], o['t'])
     return None
+def _ar_own(rd):
+    """per map and mods, what approach rate itself adds to each reading (one figure per kind of miss; for timing one for circles and one for slider heads): the skill pages' own comfort curve takes it out of what it expects (core 1.0.19)"""
+    ao = rd.get('ar_own') or {}; hd = np.asarray(rd['head'], bool); out = {k: _f(float(np.mean(v))) for k, v in ao.items() if k != 'timing'}
+    if 'timing' in ao: t = np.asarray(ao['timing'], float); out['timing'] = _f(float(t[~hd].mean()) if (~hd).any() else float(t.mean())); out['timing_head'] = _f(float(t[hd].mean()) if hd.any() else out['timing'])
+    return out
 def score_map(osu_bytes, mods='NM', mod_settings='', release=None, notes='scoring'):
     """One beatmap under one mod combination. The slow call; its result depends on the map file, the mods and the release only, so it is computed once and kept.
     mods: text ('HDDT', with mod_settings 'DT(speed_change=1.3)') or lazer's own list form (see mapnotes.mods_text).
@@ -104,7 +109,7 @@ def _score_map(osu_bytes, key, release, notes):
     floor = B.get('map_level_floor_points'); top = (B.get('operating_range_top') or {}).get('points', {}); ml = {_bid(B, b): (float(v) if floor is None else max(float(floor), float(v))) for b, v in lv.items()}
     low = {_bid(B, b): bool(float(v) > top[b]) for b, v in lv.items() if b in top}   # above anything a player of the fit has played: the model's expectation, with no play behind it
     eur = expect.expected_ur_table(out, REL, B, at_points=float(ml.get('general') or 0.0))   # core 1.0.17: the small table behind a play's "UR against expected"
-    return _stamp(release, key=key, scored=True, expected_unstable_rate=eur, map=A['map'], levels_grid=T['levels'], expected={_bid(B, b): [float(x) for x in v] for b, v in T['boards'].items()}, map_level=ml, map_level_low_confidence=low, claimed=claimed, counts=counts, notes_detail=notes, notes=_columns(out))
+    return _stamp(release, key=key, scored=True, expected_unstable_rate=eur, map=dict(A['map'], ar_own=_ar_own(rd)), levels_grid=T['levels'], expected={_bid(B, b): [float(x) for x in v] for b, v in T['boards'].items()}, map_level=ml, map_level_low_confidence=low, claimed=claimed, counts=counts, notes_detail=notes, notes=_columns(out))
 def _arrays(entry, B, REL):
     """the map side score_play needs, back from a (possibly JSON-stored) map entry"""
     N = _records(entry['notes']); SKB = B['skill_boards']; idx = [r['note_idx'] for r in N]; sl = [r for r in N if r.get('tail_reading') is not None]
@@ -125,7 +130,7 @@ def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True, keep_m
     rd, sl, sk, table = _arrays(map_entry, B, REL); V = playmod.play_values(J, sk, rd, sl, table, REL, B); complete = V['complete']
     if not complete and 'failed' not in h['reasons']: h['reasons'].append('incomplete')
     res['boards'] = {_bid(B, b): {k: _f(x) for k, x in v.items()} for b, v in V['boards'].items()} if complete else {}
-    if complete and not h.get('failed') and not h.get('no_fail'): res['stats'] = statsmod.play_stats(_records(map_entry['notes']), {x['note_idx']: x for x in J['notes']}, V['kind'], playmod.KIND_ORDER, h, map_entry.get('map') or {}, dict(statsmod.DEFAULTS, **(B.get('skill_stats') or {})))   # the skill pages' block: counts and sums only (1.0.7); none for a failed play or a No Fail play (iyc 2026-11-30)
+    if complete and not h.get('failed') and not h.get('no_fail'): res['stats'] = statsmod.play_stats(_records(map_entry['notes']), {x['note_idx']: x for x in J['notes']}, V['kind'], playmod.KIND_ORDER, h, map_entry.get('map') or {}, dict(statsmod.DEFAULTS, **(B.get('skill_stats') or {})), comfort=dict(kinds=list(REL['kinds']), intercept=B['timing_line']['intercept'], kappa=B['timing_line']['kappa'], limit_positions=B.get('limit_positions') or {}, soft=float((REL.get('limits') or {}).get('soft') or 0.75)))   # the skill pages' block: counts and sums only (1.0.7); none for a failed play or a No Fail play (iyc 2026-11-30)
     if notes:
         by = {x['note_idx']: x for x in J['notes']}
         rows = []

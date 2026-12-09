@@ -175,6 +175,14 @@ def test_plays_carry_a_stats_block_and_groups_of_them_become_graph_numbers(tmp_p
     assert "by_difficulty" not in boards["aim"]  # graph 3 was dropped at core 1.0.12
     assert {"top_speed", "press_speed", "press_share_of_top", "hardest_braking"} <= set(boards["aim_control"]["cursor"])
     assert boards["speed"]["by_bpm"] and boards["speed"]["peak_bpm_five_hits"] > 100
+    # the player's own approach-rate comfort (core 1.0.19): two curves, plain and Hidden, in the shape the screens draw
+    comfort = boards["reading"]["ar_comfort"]
+    assert {"plain", "hidden", "miss_bar", "timing_bar"} <= set(comfort)
+    for curve in (comfort["plain"], comfort["hidden"]):
+        assert {"notes", "middle_low", "middle_high", "comfort_low", "comfort_high", "enough_low", "enough_high", "by_ar"} <= set(curve)
+        assert all({"low", "high", "notes", "miss_cost", "miss_cost_smooth", "timing_cost_smooth", "in_middle"} <= set(row) for row in curve["by_ar"])
+    assert comfort["plain"]["notes"] + comfort["hidden"]["notes"] > 1000
+    assert (groups["none"]["boards"].get("reading") or {}).get("ar_comfort") is None  # no plays: nothing to draw
     # the limits of the Speed page (core 1.0.14): every kind of tapping, both keys together and each key, and the rule used
     limit = boards["speed"]["limit"]
     kinds = [k + key for k in ("bursts", "streams", "long_streams", "single_tap") for key in ("", "_key_1", "_key_2")]

@@ -291,3 +291,34 @@ Nothing a board, a level or a leaderboard shows changes. Three additions. Decide
 **C. Trend figures.** `trend(points, release, reference_time=None, lower_is_better=True)`: `points` is `[(unix seconds, value)]` in any order. Returns `points`, `days`, `enough`, `per_month` (the line's change over 30 days), `at_reference` (the line's value at `reference_time`; iyc: the start of the time range chosen on the page; left out: the first point's time), `latest` (the median of the last five points), `best` (the best median of five points in a row; iyc: "median of 5"), `best_time`, `settings`. `enough` needs at least 8 points over at least 14 days (iyc: "ok"); without it every figure is `None`. The line is the median of the slopes between all pairs of points, so one odd session does not tilt it. Settings can be overridden by a `trend` block in `boards.json`. For unstable rate lower is better; pass `lower_is_better=False` for a series where higher is better.
 
 Tests: `test_round10.py <release folder> <maps folder>`. `check_reference.py` now passes the timing tables to `levels`; the reference files of fit v14 are rewritten (only the additions and `core_version` differ).
+
+## Core 1.0.18 and release fit v15 (2026-12-09)
+
+- Release `release\fit-v15`. With release fit v14 the core gives the numbers of 1.0.17.
+- The board with id `aim_control` is named "Cursor control" in release fit v15 (the name comes from the release).
+- `levels(plays, tables, release, timing_tables=None, also_statuses=None)`: `also_statuses` is a list of map status names out of the release's `boards.addable_map_statuses`; plays on maps of those statuses then count in that call for the display level, its history and the leaderboard. With the argument, every series record and ranked leaderboard entry carries `map_status` and `outside_ranked`, and the result carries `counted_map_statuses`. A name the release does not list raises ValueError. `export_wanted` never follows it.
+- A map entry's notes carry `limit_stream`, `limit_jump`, `limit_burst`: how much timing widens per step of tap rate past each limit (0 where the limit does not apply).
+- `boards.miss_timing_floor` (release): a miss that is not of a board's kinds still loses that share of the note's timing claim on the board.
+
+## Core 1.0.19 (2026-12-09, the app session's round 5: the player's own approach-rate comfort)
+
+Decided by iyc 2026-12-06 and 2026-12-07: measured against the player's own middle; misses and timing both decide the edges; a smooth curve that only rises going out from the middle; steps without enough play show nothing; a measurement for the player, it changes no value.
+
+- A map entry's `map.ar_own`: per kind of miss, and for timing (`timing` for circles, `timing_head` for slider heads), what approach rate itself adds to the reading on this map under these mods (the low-AR term and the fast-side input; for timing the low-AR term and the visible-time input). **A cached map entry made before 1.0.19 lacks it; a play scored against such an entry gets no comfort record.**
+- A play's stats block (`stats.v` is now 11; blocks of 9 and 10 are still read) carries `reading.comfort`: one record under `"<AR as played>|<0 or 1 for Hidden>"`, made of counts and sums only: notes reached, misses, timed hits, then for each level of `ar_comfort.levels` the misses expected with approach rate's own part taken out, then for each level the sum of the squared timing error over the expected spread. A failed or No Fail play has no stats block, as before.
+- `skill_stats`: `boards.reading.ar_comfort`, per group of plays; `None` when no play of the group carries a comfort record. Otherwise `{'plain': curve, 'hidden': curve, 'miss_bar', 'timing_bar'}`: plays under Hidden have a curve of their own. A curve:
+
+| field | meaning |
+|---|---|
+| `notes` | notes behind the curve; 0 means nothing to draw |
+| `level` | the level at which these plays together are expected to hold the misses they made (the curve's own yardstick; not a board level to show) |
+| `middle_low`, `middle_high` | the player's middle: the narrowest run of AR steps that holds half of the notes (`None` at an open end) |
+| `comfort_low` | "starts to cost you below AR x": the upper end of the first step below the middle where the cost passes a bar; `None` when no step does |
+| `comfort_high` | "starts to cost you above AR y": the lower end of the first such step above the middle; `None` when no step does |
+| `low_decided_by`, `high_decided_by` | `'misses'` or `'timing'`: which bar was passed first going out |
+| `enough_low`, `enough_high` | is there any step with enough play on that side of the middle. False: draw nothing for that side and say there is too little play |
+| `by_ar` | one row per step with notes: `low`, `high` (AR; `None` at an open end), `notes`, `misses`, `expected_misses` (what the same notes cost at the player's middle), `hits`, `miss_cost` (misses over expected; 1.25 = 25% more than at the middle), `miss_cost_smooth`, `timing_cost` (timing spread over expected; 1.05 = 5% wider), `timing_cost_smooth`, `in_middle`. A cost is `None` where the step has too little play |
+
+- The rule, with its settings in `skill_stats.ar_comfort` (the code's own unless the release's `boards.skill_stats` carries others): steps at AR 6, 7, 8, 8.4, 8.8, 9, 9.2, 9.4, 9.6, 9.8, 10, 10.3, 10.7; a step counts for misses when the middle would expect at least 10 misses on it (`min_expected_misses`) and for timing with at least 2,000 timed hits (`min_hits`); steps with less are passed over. The smooth curve: going out from the middle, steps that would make it fall are pooled, weighed by their play, and it is never below 1. An edge by misses: the smooth cost at or above 1.25 (`miss_bar`) and the step's own misses beyond chance (`beyond_chance`: 2 standard deviations over what the middle expects). An edge by timing: the smooth timing cost at or above 1.05 (`timing_bar`). The first of the two going out decides.
+- Over time: call `skill_stats` with groups by time range, as for the other graphs; each group gets its own curve.
+- What it is not: it is measured across plays (a play has one approach rate), so it needs plays at several approach rates; a player who plays one approach rate has a middle and no edges. The middle says where the player plays most, which for most players is where they are best.
