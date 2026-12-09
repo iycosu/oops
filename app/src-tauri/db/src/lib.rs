@@ -1020,6 +1020,31 @@ pub fn judge_remaining(conn: &Connection, owner_id: i64, stamp: &str) -> Result<
     .map_err(|e| e.to_string())
 }
 
+/// Take away everything a different model or core worked out, so that no
+/// screen shows an old number beside a new one while plays are being valued
+/// again (iyc 2026-12-09: "the tables depopulate until updated data is
+/// availilbe"). `stamp` is the model and core the app runs now.
+///
+/// Cleared: each play's values on the boards and its skill-page counts (the
+/// play stays, with what the game itself recorded and how it was judged),
+/// the kept map levels, the trainer's map ratings and the stored levels.
+/// All of it is worked out again by the usual steps. Returns how many plays
+/// lost their values; 0 when there was nothing old.
+pub fn forget_other_models(conn: &Connection, stamp: &str) -> Result<usize, String> {
+    let e = |err: rusqlite::Error| format!("can't clear the old model's numbers: {err}");
+    let plays = conn
+        .execute(
+            "UPDATE judged SET scored = NULL, skill_stats = NULL
+             WHERE stamp != ?1 AND (scored IS NOT NULL OR skill_stats IS NOT NULL)",
+            [stamp],
+        )
+        .map_err(e)?;
+    conn.execute("DELETE FROM map_summaries WHERE stamp != ?1", [stamp]).map_err(e)?;
+    conn.execute("DELETE FROM trainer_maps WHERE stamp != ?1", [stamp]).map_err(e)?;
+    conn.execute("DELETE FROM levels WHERE stamp != ?1", [stamp]).map_err(e)?;
+    Ok(plays)
+}
+
 /// Store a play's judged header and, when it could be valued, its map key
 /// and board values. A newer result replaces an older one.
 pub fn save_judged(
@@ -1354,6 +1379,35 @@ mod tests {
             map_exists: None,
             scoreable: None,
         }
+    }
+
+    #[test]
+    fn a_new_model_takes_the_old_numbers_away_until_they_are_made_again() {
+        let dir = temp("forget");
+        let mut conn = open(&dir.join("oops.db")).unwrap();
+        sync_plays(&mut conn, 5, 5, &[score("aaaa", 100, Some("m1")), score("bbbb", 200, Some("m1"))], None, 1).unwrap();
+        let valued = r#"{"map_key":["m1","NM",""],"boards":{"aim":{"value":500.0,"counts":true}}}"#;
+        save_judged(&conn, "aaaa", "old", true, r#"{"judged":true,"unstable_rate":90}"#, Some(valued), Some(r#"{"v":3}"#), 2).unwrap();
+        save_judged(&conn, "bbbb", "new", true, r#"{"judged":true}"#, Some(valued), Some(r#"{"v":4}"#), 2).unwrap();
+        save_map_summary(&conn, r#"["m1","NM",""]"#, "m1", "old", r#"{"map_level":{"aim":700}}"#, 3).unwrap();
+        save_map_summary(&conn, r#"["m1","HD",""]"#, "m1", "new", r#"{"map_level":{"aim":800}}"#, 3).unwrap();
+        save_levels(&conn, 5, "old", 2, "{}", 4).unwrap();
+        conn.execute("INSERT INTO trainer_maps (map_hash, mods, stamp, summary, at) VALUES ('m1', '', 'old', '{}', 1), ('m1', 'HD', 'new', '{}', 1)", []).unwrap();
+        // the app now runs "new": the play valued by "old" loses its values and its map level, and waits to be valued again
+        assert_eq!(forget_other_models(&conn, "new").unwrap(), 1);
+        let listed = plays(&conn, 5).unwrap();
+        let of = |h: &str| listed.iter().find(|p| p.replay_hash == h).unwrap();
+        assert!(of("aaaa").scored.is_none() && of("aaaa").map_level.is_none());
+        // what the game recorded and how the play was judged stay
+        assert!(of("aaaa").stats.as_deref().is_some_and(|h| h.contains("unstable_rate")));
+        assert!(of("bbbb").scored.is_some());
+        assert_eq!(judge_remaining(&conn, 5, "new").unwrap(), 1);
+        assert!(skill_stats_blocks(&conn, 5, "old").unwrap().is_empty());
+        assert!(levels(&conn, 5).unwrap().is_none());
+        let left = |table: &str| conn.query_row(&format!("SELECT group_concat(stamp) FROM {table}"), [], |r| r.get::<_, Option<String>>(0)).unwrap();
+        assert_eq!((left("map_summaries").as_deref(), left("trainer_maps").as_deref()), (Some("new"), Some("new")));
+        // a second time there is nothing left to clear
+        assert_eq!(forget_other_models(&conn, "new").unwrap(), 0);
     }
 
     #[test]
