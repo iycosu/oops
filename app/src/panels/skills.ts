@@ -154,10 +154,14 @@ function evenSpacing(rows: Record<string, unknown>[]): { at: number; text: strin
   return { at, text: "even spacing" };
 }
 
-/** A skill's level after each counted play in the range. */
-function levelGraph(board: string, name: string): Graph {
+/**
+ * A skill's level after each counted play in the range. Titled by the skill's name alone
+ * on General's page, "Level" on the skill's own page (iyc 2026-12-09: ": current level" was
+ * on every graph).
+ */
+function levelGraph(board: string, name: string, title = "Level"): Graph {
   return {
-    id: "level", title: `${name}: current level`,
+    id: "level", title,
     note: "", // iyc: no text under these; it was the same on every skill's graph
     draw: (canvas, height, ctx) => {
       const pts = (ctx.levels.boards[board]?.series ?? []).filter((p) => p.played_at_unix >= ctx.from).map((p) => ({ t: p.played_at_unix, v: p.level }));
@@ -551,7 +555,7 @@ function paint() {
   }
   const graphs: { g: Graph; open?: () => void }[] =
     page === "general"
-      ? [{ g: levelGraph("general", "General") }, ...skills.map((b) => ({ g: { ...levelGraph(b.id, b.name), id: `level-${b.id}` }, open: () => open(b.id) }))]
+      ? [{ g: levelGraph("general", "General", "General") }, ...skills.map((b) => ({ g: { ...levelGraph(b.id, b.name, b.name), id: `level-${b.id}` }, open: () => open(b.id) }))]
       : graphsOf(page, name).map((g) => ({ g }));
   const away = hidden[page] ?? [];
   const shown = graphs.filter((x) => !away.includes(x.g.id));

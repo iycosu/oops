@@ -96,7 +96,7 @@ export function levelDots(plays: Play[], range?: LevelRange | null): HTMLCanvasE
         x: scale.level,
         y: [scale.floor, 1],
         across: "map's General level",
-        up: "General value, share of the map's level",
+        up: "share of the map's level",
         fmtX: (v) => String(Math.round(v)),
         fmtY: (v) => `${Math.round(v * 100)}%`,
       },
