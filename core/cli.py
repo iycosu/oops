@@ -93,6 +93,28 @@ def load_entry(cache, key):
         return None
 
 
+def forget_old_caches(cache):
+    """Remove the map entries other models and core versions left in the cache folder. They are kept under the
+    stamp that made them and never read again once the stamp moves, so without this every model update leaves
+    its whole folder behind (some 50 to 200 KB for each map played). Only folders named like a stamp
+    (<model>-<core version>-f<format>-np<numpy>) are touched. Returns how many went."""
+    import re
+    import shutil
+
+    root = Path(cache)
+    now = entry_file(cache, ["", "", ""]).parent.parent.name
+    gone = 0
+    try:
+        folders = [d for d in root.iterdir() if d.is_dir()]
+    except OSError:
+        return 0
+    for d in folders:
+        if d.name != now and re.fullmatch(r".+-\d+\.\d+\.\d+-f\d+-np\d+", d.name):
+            shutil.rmtree(d, ignore_errors=True)
+            gone += 0 if d.exists() else 1
+    return gone
+
+
 def tables_file(cache):
     """One file with every cached map's 'expected' table (what levels needs of a map), under the same stamp as the entries."""
     return entry_file(cache, ["", "", ""]).parent.parent / "levels-tables.json.gz"
@@ -603,7 +625,10 @@ def run(argv):
         return {"ok": True, **score_many(json.loads(Path(args.list).read_text(encoding="utf-8")), args.cache)}
 
     if args.command == "levels":
-        return {"ok": True, **levels_now(json.loads(Path(args.plays).read_text(encoding="utf-8")), args.cache)}
+        out = {"ok": True, **levels_now(json.loads(Path(args.plays).read_text(encoding="utf-8")), args.cache)}
+        # levels are worked out after every sync, so this is where the folders an older model left behind go
+        out["old_caches_removed"] = forget_old_caches(args.cache)
+        return out
 
     if args.command == "map":
         import oops

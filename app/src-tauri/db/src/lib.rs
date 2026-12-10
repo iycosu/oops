@@ -789,7 +789,8 @@ pub fn forget_plays(conn: &mut Connection, replay_hashes: &[String]) -> Result<i
     if replay_hashes.is_empty() {
         return Ok(0);
     }
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    // reads before it writes: take the write lock at the start, so it waits for another writer and is not refused
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     // every table that keeps something by replay, whatever tables later versions add
     let tables: Vec<String> = {
         let mut find = tx
@@ -1353,30 +1354,31 @@ pub fn archive_step(
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?
     };
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    // The files are copied first, with the database free: copying can be slow (a full or slow disk, an
+    // antivirus), and a write lock held meanwhile makes every other part of the app wait or fail.
+    let mut copied: Vec<(&String, i64, Option<(&String, i64)>)> = Vec::with_capacity(todo.len());
+    let mut maps_done: std::collections::HashMap<&String, i64> = std::collections::HashMap::new();
     for (replay, map) in &todo {
         let state = keep_copy(osu_folder, archive_folder, replay)?;
-        tx.execute(
-            "UPDATE plays SET archived = ?1 WHERE replay_hash = ?2",
-            params![state, replay],
-        )
-        .map_err(|e| e.to_string())?;
+        let mut map_state = None;
         if let Some(map) = map {
-            let have: i64 = tx
-                .query_row(
-                    "SELECT archived FROM maps WHERE map_hash = ?1",
-                    [map],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
+            let have = match maps_done.get(map) {
+                Some(have) => *have,
+                None => conn.query_row("SELECT archived FROM maps WHERE map_hash = ?1", [map], |r| r.get(0)).map_err(|e| e.to_string())?,
+            };
             if have != 1 {
                 let state = keep_copy(osu_folder, archive_folder, map)?;
-                tx.execute(
-                    "UPDATE maps SET archived = ?1 WHERE map_hash = ?2",
-                    params![state, map],
-                )
-                .map_err(|e| e.to_string())?;
+                maps_done.insert(map, state);
+                map_state = Some((map, state));
             }
+        }
+        copied.push((replay, state, map_state));
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    for (replay, state, map_state) in &copied {
+        tx.execute("UPDATE plays SET archived = ?1 WHERE replay_hash = ?2", params![state, replay]).map_err(|e| e.to_string())?;
+        if let Some((map, state)) = map_state {
+            tx.execute("UPDATE maps SET archived = ?1 WHERE map_hash = ?2", params![state, map]).map_err(|e| e.to_string())?;
         }
     }
     tx.commit().map_err(|e| e.to_string())?;

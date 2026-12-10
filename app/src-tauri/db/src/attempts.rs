@@ -37,7 +37,9 @@ pub struct AttemptRow {
 pub fn sync_attempts(conn: &mut Connection, osu_folder: &Path) -> Result<usize, String> {
     let e = |err: rusqlite::Error| format!("can't keep the plays started: {err}");
     let mut added = 0;
-    let tx = conn.transaction().map_err(e)?;
+    // it reads before it writes, so the write lock is taken at the start: a transaction that begins by reading
+    // is refused at once ("database is locked") when another part of the app is writing, where this one waits
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(e)?;
     for file in runtime_logs(osu_folder) {
         let seen: Option<(i64, i64)> = tx
             .query_row("SELECT size, changed FROM attempt_logs WHERE name = ?1", [&file.name], |r| Ok((r.get(0)?, r.get(1)?)))
