@@ -1600,7 +1600,10 @@ function playView(): Node[] {
 
 // ---- Map analysis: the map as the model sees it ---------------------------------
 
-const KIND_NAMES: Record<string, string> = { aim: "Aim", ssaim: "Spaced-stream aim", tap: "Tapping", stream: "Stream", read: "Reading" };
+const KIND_NAMES: Record<string, string> = { aim: "Aim", ssaim: "Spaced-stream aim", tap: "Tapping", stream: "Stream", read: "Reading", any: "Miss" };
+
+/** One ruler for all misses (core 1.0.21, iyc 2026-12-09): then a note has one miss chance and no per-kind rows. */
+const oneRuler = () => (model?.kinds.length ?? 0) <= 1;
 // Whose level a kind of miss is read at when "my levels" is chosen: the board whose main subject it is.
 const KIND_BOARD: Record<string, string> = { aim: "aim", ssaim: "spaced_streams", tap: "speed", stream: "streams", read: "reading" };
 
@@ -1716,8 +1719,8 @@ function drawRisk() {
   if (!canvas || !model?.entry.notes || !targets.length) return;
   wantTiming(true);
   const kinds = model.kinds;
-  const missRows = showMiss() ? kinds.length + 1 : 0;
-  const rows = [...(showMiss() ? [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"] : []), ...(showTiming() ? ["Timing"] : [])];
+  const missRows = showMiss() ? (oneRuler() ? 1 : kinds.length + 1) : 0;
+  const rows = [...(showMiss() ? (oneRuler() ? ["Miss"] : [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"]) : []), ...(showTiming() ? ["Timing"] : [])];
   const rh = 20;
   const lw = 132;
   const { g, W } = fit(canvas, rows.length * rh + 20);
@@ -1739,7 +1742,7 @@ function drawRisk() {
     expected += c.any;
     if (!showMiss()) return;
     const x = X(o.t);
-    [...kinds.map((k) => c.kinds[k]), c.any].forEach((p, r) => {
+    (oneRuler() ? [c.any] : [...kinds.map((k) => c.kinds[k]), c.any]).forEach((p, r) => {
       if (p === null || p < 0.003) return;
       g.globalAlpha = riskSolid(p); // one red, fully solid from a 30% chance up
       g.fillStyle = riskColour();
@@ -1786,7 +1789,7 @@ function drawRisk() {
     if (x < lw || x > W - 4) return null;
     const i = nearestNote(t0 + ((x - lw) / (W - lw - 4)) * (t1 - t0));
     const c = noteChances(i);
-    const said = c ? [`Any miss ${percent(c.any)}`, ...kinds.flatMap((k) => { const p = c.kinds[k]; return typeof p === "number" && p >= 0.003 ? [`${KIND_NAMES[k] ?? k} ${percent(p)}`] : []; })] : ["no chances for this note"];
+    const said = c && oneRuler() ? [`Miss ${percent(c.any)}`] : c ? [`Any miss ${percent(c.any)}`, ...kinds.flatMap((k) => { const p = c.kinds[k]; return typeof p === "number" && p >= 0.003 ? [`${KIND_NAMES[k] ?? k} ${percent(p)}`] : []; })] : ["no chances for this note"];
     const tm = timing?.notes ? noteTiming(i) : null;
     if (tm) said.push(`Timing spread ${tm.spread.toFixed(1)} ms`, `300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)}`);
     return { x: X(targets[i].t), top: 0, bottom: rows.length * rh, title: `Note ${i + 1} of ${targets.length} · ${clockAt(targets[i].t)}`, rows: said.map((text) => ({ text })) };
@@ -1818,11 +1821,11 @@ function drawModelNote() {
     const at = levelFor(k);
     const p = c?.kinds[k];
     rows.push([
-      `${KIND_NAMES[k] ?? k} miss`,
+      oneRuler() ? "Miss" : `${KIND_NAMES[k] ?? k} miss`,
       `${typeof p === "number" ? percent(p) : "—"}${at === null ? "" : ` at ${Math.round(at)} points`} · even odds at ${Math.round(toPoints(hard, m))}`,
     ]);
   }
-  if (c) rows.push(["Any miss", percent(c.any)]);
+  if (c && !oneRuler()) rows.push(["Any miss", percent(c.any)]);
   const tm = noteTiming(sel);
   if (tm) rows.push(["Timing expected", `spread ${tm.spread.toFixed(1)} ms · 300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)} · read at ${Math.round(tm.level)} points`]);
   const reading = modelValue(sel, "timing_reading");
@@ -2029,15 +2032,17 @@ function modelSection(): HTMLElement {
     return el("section", { class: "ci-sub" }, [el("h2", {}, ["The map as the model sees it"]), el("p", { class: "empty" }, [`The model can't score this map (${why}).`])]);
   }
   const mine = levelFrom === "mine" && myLevels;
-  const levelsLine = mine
-    ? m.kinds.map((k) => `${KIND_NAMES[k] ?? k} ${levelFor(k) === null ? "—" : Math.round(levelFor(k)!)}`).join(" · ")
-    : "";
+  const levelsLine = !mine
+    ? ""
+    : oneRuler()
+      ? `General ${levelFor(m.kinds[0] ?? "any") === null ? "—" : Math.round(levelFor(m.kinds[0] ?? "any")!)}` // one ruler: no board of its own, so General
+      : m.kinds.map((k) => `${KIND_NAMES[k] ?? k} ${levelFor(k) === null ? "—" : Math.round(levelFor(k)!)}`).join(" · ");
   return el("section", { class: "ci-sub" }, [
     el("h2", {}, ["The map's level on each board"]),
     mapLevels(m),
     el("h2", {}, ["What the model expects on each note"]),
     el("div", { class: "pi-nav" }, [levelPicker(), showPicker()]),
-    ...(levelsLine ? [el("p", { class: "hint" }, [`Read at your levels: ${levelsLine}. Each kind of miss is read at your level on the board it mainly belongs to.`])] : []),
+    ...(levelsLine ? [el("p", { class: "hint" }, [oneRuler() ? `Read at your level: ${levelsLine}.` : `Read at your levels: ${levelsLine}. Each kind of miss is read at your level on the board it mainly belongs to.`])] : []),
     el("canvas", { id: "pi-risk" }),
     el("p", { class: "hint", id: "pi-risk-sum" }),
     ...(mapOnly
