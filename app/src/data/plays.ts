@@ -293,16 +293,106 @@ export interface MapTiming {
   map?: { notes: number; expected_misses: number; expected_100s: number; expected_50s: number; expected_accuracy: number; expected_unstable_rate: number };
 }
 
+/** One skill board's row of `MapBySkill`: per note under `notes`, summed over the map under `map`. */
+export interface SkillRow<T> {
+  /** the player's level on this board, in points: the level the row is read at */
+  level: number;
+  /** the weight the board puts on a miss on the note, and on its timing, as the board uses it */
+  weight_miss: T;
+  weight_timing: T;
+  /** per note only: the chance of a miss at `level`, read clean (no miss before it) */
+  p_miss?: T;
+  /** the misses this board expects to count on the note; the timing marks it expects to lose on it */
+  misses: T;
+  timing: T;
+}
+
+/**
+ * What each skill board expects to count on every note of a map, for misses and for timing, at given levels
+ * (the core's `expected_by_skill`, core 1.0.22; iyc 2026-12-10 "the core should do it"). Every number a row
+ * needs is here, per note and summed over the map: a screen adds, multiplies and sums none of it.
+ * Per-note lists are in the order of `notes.note_idx`. Board ids: aim, aim_control, speed, streams,
+ * spaced_streams, finger_control, reading.
+ */
+export interface MapBySkill {
+  scored?: boolean;
+  reasons?: string[];
+  notes?: {
+    note_idx: number[];
+    boards: Record<string, SkillRow<number[]>>;
+    /** the whole slider; null on circles. The head is one mark, the tail half, each tick or repeat a tenth. */
+    slider_tech: {
+      level: number;
+      weight_head: number;
+      weight_tail: number;
+      weight_tick: number;
+      ticks_and_repeats: (number | null)[];
+      p_miss: (number | null)[];
+      head_misses: (number | null)[];
+      head_timing: (number | null)[];
+      /** marks expected lost on the tail, and on the ticks and repeats; `marks` is the four together */
+      tail: (number | null)[];
+      ticks: (number | null)[];
+      marks: (number | null)[];
+      share_of_the_head: (number | null)[];
+    };
+    /** what no skill board holds, read at General. A weight can be negative on a fast note: not clamped. */
+    leftover: SkillRow<number[]> & {
+      miss_part_tap_rate: number[];
+      miss_part_floor: number[];
+      timing_part_plain: number[];
+      timing_part_tap_rate: number[];
+      timing_part_floor: number[];
+      /** Aim's second copy of Spaced streams' share */
+      aim_also_holds_miss: number[];
+      aim_also_holds_timing: number[];
+      /** the share of a slider's head that is the slider's own */
+      held_by_slider_tech_miss: number[];
+    };
+    /** what earlier misses add to the chance of a miss on the note, read at General */
+    earlier_misses: {
+      level: number;
+      p_miss_clean: number[];
+      /** for a player at this level playing from the start */
+      p_miss_carried: number[];
+      added_map: number[];
+      /** given what really happened before the note in this play; null without a play */
+      p_miss_given: number[] | null;
+      added_play: number[] | null;
+    };
+  };
+  /** the same, summed over the map; a board's `notes` is how many notes it holds */
+  map?: Record<string, Partial<SkillRow<number>> & Record<string, number | null>>;
+}
+
+/** What the core expects on a map at given levels: the timing, and (from core 1.0.22) the rows by skill. */
+export interface MapExpected {
+  timing: MapTiming;
+  /** null from a core without the call, and outside the desktop app */
+  bySkill: MapBySkill | null;
+}
+
+/**
+ * Ask the core what it expects on a play's map (or on a map alone, under mods) at `levels`: one number of
+ * points for everything, or the player's own points per board. One question to the core gives both the
+ * timing and the rows by skill. With a play, the rows include "earlier misses, this play".
+ */
+export async function loadMapExpected(target: { replayHash: string } | { mapHash: string; mods: string }, levels: number | Record<string, number>): Promise<MapExpected> {
+  if (isTauri()) {
+    type Got = { timing: MapTiming; by_skill?: MapBySkill };
+    const text = JSON.stringify(levels);
+    const got = "replayHash" in target ? await invoke<Got>("play_map_model", { replayHash: target.replayHash, levels: text }) : await invoke<Got>("map_alone", { mapHash: target.mapHash, mods: target.mods, model: true, levels: text });
+    return { timing: got.timing, bySkill: got.by_skill ?? null };
+  }
+  return { timing: await loadMapTiming(target, levels), bySkill: null };
+}
+
 /**
  * Ask the core what timing it expects on a play's map (or on a map alone, under mods) at `levels`:
  * one number of points for everything, or the player's own points per board.
  */
 export async function loadMapTiming(target: { replayHash: string } | { mapHash: string; mods: string }, levels: number | Record<string, number>): Promise<MapTiming> {
-  if (isTauri()) {
-    const text = JSON.stringify(levels);
-    const got = "replayHash" in target ? await invoke<{ timing: MapTiming }>("play_map_model", { replayHash: target.replayHash, levels: text }) : await invoke<{ timing: MapTiming }>("map_alone", { mapHash: target.mapHash, mods: target.mods, model: true, levels: text });
-    return got.timing;
-  }
+  if (isTauri()) return (await loadMapExpected(target, levels)).timing;
   // outside the app: made-up numbers in the right shape, so the screens can be looked at
   const res = await fetch("/demo-map-model.json");
   if (!res.ok) throw new Error("Map analysis needs the desktop app.");

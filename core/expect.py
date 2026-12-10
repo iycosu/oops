@@ -182,6 +182,109 @@ def expected_timing(N, levels, rel, B):
     ok = np.isfinite(var) & np.isfinite(pm); H = float(hit[ok].sum())
     whole = dict(notes=int(ok.sum()), expected_misses=float(pm[ok].sum()), expected_100s=float((hit * p100)[ok].sum()), expected_50s=float((hit * p50)[ok].sum()), expected_accuracy=float((hit * q)[ok].sum() / max(int(ok.sum()), 1)), expected_unstable_rate=float(10 * math.sqrt((hit * var)[ok].sum() / H)) if H > 0 else None)
     return dict(notes=notes, map=whole)
+def note_chances(N, v, rel, B, play=None):
+    """One map's notes at ONE level v (in levels, not points): the chance of a miss on each note read three ways, and the timing marks expected lost on a hit.
+    clean: the note on its own, no miss before it (what the skill rows of expected_by_skill use).
+    carried: the standing chance for a player at this level playing the map from its start, with what earlier misses and earlier timing are EXPECTED to add (the same
+        arithmetic as expected_marks' own loop; a board's expected total is built from this).
+    given (only with play): the chance given what actually happened before the note in this play: play = dict(missed=[bool per note], err_ms=[the hit error in real ms,
+        None or nan where there was no hit]). A note read after a real miss reads higher; after a clean stretch it reads as the note alone.
+    Works from a stored map entry's notes. A release whose rulers read the state of the play apart (state inputs) is not served: returns carried None."""
+    KINDS = rel['kinds']; KP = B['knee_fast_position']; KN = rel['knee']; MIX = B['timing_mix']; A0T = B['timing_line']['intercept']; KAP = B['timing_line']['kappa']; n = len(N); R2PI = math.sqrt(2 / math.pi)
+    f = lambda k: np.array([np.nan if r.get(k) is None else float(r[k]) for r in N], float)
+    od = f('od_eff'); w3 = 80 - 6 * od; w1 = 140 - 8 * od; w5 = 200 - 10 * od; c65 = 0.65 * w3; u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); ETA = np.stack([f('hard_' + k) for k in KINDS], 1)
+    pos = np.clip(KP['mean'] + KP['slope'] * v, KP['low'], KP['high']); lim = 0.0
+    for nm_, lp_ in (B.get('limit_positions') or {}).items(): lim = lim + np.nan_to_num(f(LIMIT_KEYS[nm_])) * LSOFT * np.logaddexp(0, (r10 - np.clip(lp_['mean'] + lp_['slope'] * v, lp_['low'], lp_['high'])) / LSOFT)
+    sd = np.exp(f('timing_reading') + f('knee_cf') * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + f('knee_cd') * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * v); Zc = 0.0; M1 = 0.0; H1 = 0.0
+    for p_, g_ in MIX: s2 = g_ * sd; ew = np.exp(-0.5 * (w5 / s2) ** 2); Zc = Zc + p_ * (2 * _ndtr(w5 / s2) - 1); M1 = M1 + p_ * s2 * R2PI * (1 - ew); H1 = H1 + p_ * (s2 * R2PI * (np.exp(-0.5 * (c65 / s2) ** 2) - ew) - c65 * 2 * (_ndtr(w5 / s2) - _ndtr(c65 / s2)))
+    Ea = M1 / (Zc + 1e-300) / w3; Eh = np.maximum(H1, 0) / (Zc + 1e-300) / w3; tmarks = 1 - _stepc(sd, 0.0, w3, w1, w5, MIX); clean = 1 - np.prod(1 - _sig(ETA - v), 1); out = dict(clean=clean, timing_marks=tmarks, carried=None, given=None)
+    if any(str(x).startswith('state: ') for x in (rel.get('miss_new_inputs') or {})) or B.get('state_reading'): return out
+    MCO = rel['miss_carry_over']; MM = np.array([m['mean'] for m in MCO]); MS = np.array([m['sd'] for m in MCO]); WC = np.array([np.array(rel['miss'][k]['w'])[-11:] for k in KINDS]); CMR = bool(B.get('carried_misses_read')); NZC = len(rel['inputs']['in_log']) + len(rel['inputs']['in_raw']); WMC = np.array([np.array(rel['miss'][k]['w'])[NZC:NZC + 3] for k in KINDS])
+    t_ms = f('t_real_ms'); st = np.zeros(n, bool); st[0] = True; fresh = st | np.r_[True, (t_ms[1:] - t_ms[:-1]) > 2000]; ix = np.arange(n); s0 = np.zeros(n, int)
+    def band(cs, lo, hi): a_ = np.maximum(s0, ix - hi) if hi else s0; b_ = np.maximum(s0, ix - lo + 1); return cs[b_] - cs[a_], b_ - a_
+    def logits(hitw, ea, eh, pa):   # the miss logits of every note given, for the notes before it, how much each was hit (hitw), its timing error over the 300 window (ea, eh) and how much it was missed (pa): expected shares for 'carried', the real play for 'given'
+        cA = np.r_[0.0, np.cumsum(hitw * ea)]; cH = np.r_[0.0, np.cumsum(hitw)]; cP = np.r_[0.0, np.cumsum(pa)]
+        t1 = np.r_[0.0, (hitw * ea)[:-1]]; th1 = np.r_[0.0, (hitw * eh)[:-1]]; t1[fresh] = 0; th1[fresh] = 0; X = np.zeros((n, 5)); X[:, 0] = (t1 - MM[6]) / MS[6]; X[:, 1] = (th1 - MM[7]) / MS[7]
+        for c_, (lo, hi, wipe) in enumerate(((2, 4, True), (5, 16, True), (17, 50, False))):
+            if c_ < 2: a_ = np.maximum(s0, ix - hi); b_ = np.maximum(s0, ix - lo + 1)
+            else: a_ = np.maximum(s0, ix - 50); b_ = np.maximum(s0, ix - 16)
+            num = cA[b_] - cA[a_]; den = cH[b_] - cH[a_]; ok = den > 1e-6
+            if wipe: ok &= ~fresh
+            X[:, 2 + c_] = np.where(ok, (num / np.maximum(den, 1e-6) - MM[8 + c_]) / MS[8 + c_], 0.0)
+        m1 = np.r_[0.0, pa[:-1]]; m1[fresh] = 0; Mx = np.zeros((n, 5))
+        for c_, (lo, hi, wipe) in enumerate(((2, 4, True), (5, 16, True), (17, 50, False), (51, 200, False), (201, 0, False))):
+            num, cnt = band(cP, lo, hi); x = np.where(cnt > 0, num / np.maximum(cnt, 1), 0.0) if not wipe else num / (hi - lo + 1)
+            if wipe: x[fresh] = 0
+            Mx[:, c_] = x / MS[1 + c_]
+        E2 = ETA - v + X @ WC[:, 6:].T + Mx @ WC[:, 1:6].T
+        if CMR:
+            p1 = np.r_[0.0, pa[:-1]]; p2 = np.r_[0.0, 0.0, pa[:-2]][:n]; p3 = np.r_[0.0, 0.0, 0.0, pa[:-3]][:n]; E2 = E2 + p2[:, None] * WMC[:, 1][None, :] + p3[:, None] * WMC[:, 2][None, :]
+            return (1 - p1)[:, None] * _sig(E2) + p1[:, None] * _sig(E2 + WMC[:, 0][None, :] + (~fresh).astype(float)[:, None] * (WC[:, 0] / MS[0])[None, :])
+        return (1 - m1)[:, None] * _sig(E2) + m1[:, None] * _sig(E2 + WC[:, 0] / MS[0])
+    pa = np.zeros(n)
+    for _ in range(3): P = logits(1 - pa, Ea, Eh, pa); pa = 1 - np.prod(1 - P, 1)
+    out['carried'] = 1 - np.prod(1 - P, 1)
+    if play is not None:
+        y = np.asarray(play['missed'], bool).astype(float); e = np.array([np.nan if x is None else float(x) for x in play['err_ms']], float); hitw = (np.isfinite(e) & (y == 0)).astype(float); ae = np.where(hitw > 0, np.abs(np.nan_to_num(e)), 0.0)
+        out['given'] = 1 - np.prod(1 - logits(hitw, ae / w3, np.maximum(ae - c65, 0.0) / w3, y), 1)
+    return out
+def expected_by_skill(N, levels, rel, B, play=None):
+    """What each skill board expects to count on every note of one map, at the player's levels (asked by iyc 2026-12-10 through the app session, round 14: with one miss
+    ruler the notes are still typed by skill, for misses and for timing). N: the map entry's scoring notes as records. levels: one level in points for everything, or
+    {board id: points} (boards left out or None fall back to General's, and if General is missing too, to the average of those given).
+    A skill board's two weights on a note, as the board uses them (expected_marks, play.play_values): the miss weight = its miss claim, plus the miss claims of the boards
+    in claims_added (Aim takes Spaced streams'), times the speed factor on Speed; the timing weight = the same with the timing claims. A note counts for the board when
+    either weight is over claim_floor, and then both count in full.
+    Each board is read at the player's level ON THAT BOARD (that is what the board does; it is not the blended level expected_timing gives a note). Read clean: no
+    carry-over from earlier misses, so a board's numbers summed over the map come out a little under the board's own expected total.
+    Per note and skill board: weight_miss, weight_timing; p_miss = the chance of a miss at the board's level; misses = weight_miss x p_miss (misses the board expects to
+    count); timing = weight_timing x (p_miss + (1 - p_miss) x the timing marks expected lost on a hit): a miss loses the whole timing weight. misses + timing = what the
+    board expects to lose on the note.
+    Slider tech (iyc 2026-12-10 09:55: "I want slider tech to be (the whole slider)"; the board has counted the whole slider since fit v14): on sliders only, at the
+    player's Slider tech level, read clean: head_misses = the head's mark x the chance of a miss; head_timing = the head's mark x the chance of a hit x the timing marks
+    lost on a hit (the head is read as General reads a note: a miss loses the mark once); tail and ticks = the marks expected lost on the tail and on the ticks and
+    repeats (the slider rulers); marks = the four together. share_of_the_head = the share of the head's demand that is the slider's own (the slider tech score): the part
+    of the head's miss weight the seven skill boards do not hold. The head is so counted by Slider tech in full AND by the skill boards for their shares: the boards are
+    separate scales.
+    Leftover, read at General's level: what of the note neither a skill board nor Slider tech holds when every claim is counted once (Aim's copy of Spaced streams'
+    claims left out). For misses: leftover weight = 1 - the skill boards' weights counted once - held_by_slider_tech_miss (the share_of_the_head above; 0 on a circle)
+    = miss_part_tap_rate (what the speed factor takes off Speed's claim on notes tapped under the pivot rate; negative on faster notes, where Speed counts more than its
+    claim) + miss_part_floor (claims under the floor). For timing: leftover weight = 1 - the skill boards' timing weights counted once = timing_part_plain (the timing
+    every note has, which no skill claims: the release's timing_nobodys_share) + timing_part_tap_rate + timing_part_floor. A leftover weight can be negative on a fast
+    note. aim_also_holds = the weight Aim holds a second time (Spaced streams' claims).
+    Earlier misses (iyc 2026-12-10 10:02: the map side stays clean; what earlier misses add is a row of its own, for the map and for the play: "both"), read at General's
+    level, not split by skill (it is what a miss does to the notes after it, whatever they are; no skill owns it): p_miss_clean = the note on its own; p_miss_carried =
+    the standing chance for a player at that level playing from the start, with what earlier misses and timing are expected to add (the boards' own totals are built from
+    this); added_map = the difference. With play (dict(missed=[...], err_ms=[...]) per note, in the notes' order): p_miss_given = the chance given what really happened
+    before the note in that play; added_play = its difference from clean. See note_chances."""
+    KINDS = rel['kinds']; SK = B['skill_boards']; KP = B['knee_fast_position']; KN = rel['knee']; MIX = B['timing_mix']; PTS = B['points']['per_level']; REF = B['points']['reference_level']; A0T = B['timing_line']['intercept']; KAP = B['timing_line']['kappa']; ids = {b['name']: b['id'] for b in B['boards']}; n = len(N); floor = B['claim_floor']
+    f = lambda k: np.array([np.nan if r.get(k) is None else float(r[k]) for r in N], float); g = B['level_grid']; lv = lambda p: float(np.clip(p / PTS + REF, g['low'], g['high']))
+    if isinstance(levels, dict): given = {k: lv(v) for k, v in levels.items() if v is not None}; base = given.get(ids['General'], float(np.mean(list(given.values()))) if given else 0.0)
+    else: given = {}; base = lv(float(levels))
+    od = f('od_eff'); w3 = 80 - 6 * od; w1 = 140 - 8 * od; w5 = 200 - 10 * od; u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); HARD = np.stack([f('hard_' + k) for k in KINDS], 1); TR = f('timing_reading'); CF = f('knee_cf'); CD = f('knee_cd'); LIM = {nm_: np.nan_to_num(f(LIMIT_KEYS[nm_])) for nm_ in (B.get('limit_positions') or {})}
+    def at(v):   # the note's miss chance and the timing marks expected lost on a hit, clean, at one level (the same arithmetic as expected_timing)
+        pos = np.clip(KP['mean'] + KP['slope'] * v, KP['low'], KP['high']); lim = 0.0
+        for nm_, lp_ in (B.get('limit_positions') or {}).items(): lim = lim + LIM[nm_] * LSOFT * np.logaddexp(0, (r10 - np.clip(lp_['mean'] + lp_['slope'] * v, lp_['low'], lp_['high'])) / LSOFT)
+        sd = np.exp(TR + CF * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + CD * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * v)
+        return 1 - np.prod(1 - _sig(HARD - v), 1), 1 - _stepc(sd, 0.0, w3, w1, w5, MIX)
+    fac = np.nan_to_num(f('speed_claim_factor'), nan=1.0); CM = np.stack([np.nan_to_num(f('claim_miss_' + ids[b])) for b in SK], 1); CT = np.stack([np.nan_to_num(f('claim_timing_' + ids[b])) for b in SK], 1); jS = SK.index('Speed'); ADD = B.get('claims_added') or {}
+    W1m = CM.copy(); W1t = CT.copy(); W1m[:, jS] *= fac; W1t[:, jS] *= fac; Wm = W1m.copy(); Wt = W1t.copy()   # W1: every claim once; W: as the board uses them (with the claims a board takes from another)
+    for name, others in ADD.items(): j = SK.index(name); Wm[:, j] = Wm[:, j] + sum(CM[:, SK.index(o)] * (fac if o == 'Speed' else 1.0) for o in others) * (fac if name == 'Speed' else 1.0); Wt[:, j] = Wt[:, j] + sum(CT[:, SK.index(o)] * (fac if o == 'Speed' else 1.0) for o in others) * (fac if name == 'Speed' else 1.0)
+    on = (Wm > floor) | (Wt > floor); r4 = lambda x: [None if v != v else round(float(v), 4) for v in x]; boards = {}; total = {}
+    for j, b in enumerate(SK):
+        v = given.get(ids[b], base); p, t = at(v); wm = Wm[:, j] * on[:, j]; wt = Wt[:, j] * on[:, j]; ms = wm * p; tm = wt * (p + (1 - p) * t)
+        boards[ids[b]] = dict(level=round(float(PTS * (v - REF)), 1), weight_miss=r4(wm), weight_timing=r4(wt), p_miss=r4(p), misses=r4(ms), timing=r4(tm)); total[ids[b]] = dict(level=round(float(PTS * (v - REF)), 1), notes=int(on[:, j].sum()), weight_miss=float(np.nansum(wm)), weight_timing=float(np.nansum(wt)), misses=float(np.nansum(ms)), timing=float(np.nansum(tm)))
+    p0, t0 = at(base); once_m = (W1m * on).sum(1); once_t = (W1t * on).sum(1); sl_ = 1 - CM.sum(1); pl_ = 1 - CT.sum(1); tr_m = CM[:, jS] * (1 - fac); tr_t = CT[:, jS] * (1 - fac); fl_m = (W1m * ~on).sum(1); fl_t = (W1t * ~on).sum(1); lm = 1 - once_m - sl_; lt = 1 - once_t; dup_m = ((Wm - W1m) * on).sum(1); dup_t = ((Wt - W1t) * on).sum(1); cell_t = p0 + (1 - p0) * t0
+    left = dict(level=round(float(PTS * (base - REF)), 1), p_miss=r4(p0), weight_miss=r4(lm), weight_timing=r4(lt), misses=r4(lm * p0), timing=r4(lt * cell_t), miss_part_tap_rate=r4(tr_m), miss_part_floor=r4(fl_m), timing_part_plain=r4(pl_), timing_part_tap_rate=r4(tr_t), timing_part_floor=r4(fl_t), aim_also_holds_miss=r4(dup_m), aim_also_holds_timing=r4(dup_t))
+    total['leftover'] = dict(level=left['level'], weight_miss=float(np.nansum(lm)), weight_timing=float(np.nansum(lt)), misses=float(np.nansum(lm * p0)), timing=float(np.nansum(lt * cell_t)), miss_part_tap_rate=float(np.nansum(tr_m)), miss_part_floor=float(np.nansum(fl_m)), timing_part_plain=float(np.nansum(pl_)), timing_part_tap_rate=float(np.nansum(tr_t)), timing_part_floor=float(np.nansum(fl_t)), held_twice_miss=float(np.nansum(dup_m)), held_twice_timing=float(np.nansum(dup_t)), expected_misses=float(np.nansum(p0)), expected_timing_marks=float(np.nansum(cell_t)))
+    SL = B['slider_lines']; MK = B['slider_marks']; MKH = float(MK.get('head') or 0.0); vs = given.get(ids['Slider tech'], base) if 'Slider tech' in ids else base; ps, ts = at(vs); te = f('tail_reading'); ke = f('tick_reading'); nt = np.nan_to_num(f('ticks_and_repeats')); isl = np.isfinite(te)
+    tailm = np.where(isl, MK['tail'] * _sig(np.nan_to_num(te) + SL['tails']['mean'] + SL['tails']['slope'] * vs), np.nan); tickm = np.where(isl, MK['tick'] * nt * _sig(np.nan_to_num(ke) + SL['ticks']['mean'] + SL['ticks']['slope'] * vs), np.nan); hm = np.where(isl, MKH * ps, np.nan); ht = np.where(isl, MKH * (1 - ps) * ts, np.nan)
+    slider = dict(level=round(float(PTS * (vs - REF)), 1), weight_head=MKH, weight_tail=float(MK['tail']), weight_tick=float(MK['tick']), ticks_and_repeats=[None if not k_ else float(x_) for k_, x_ in zip(isl, nt)], p_miss=r4(np.where(isl, ps, np.nan)), head_misses=r4(hm), head_timing=r4(ht), tail=r4(tailm), ticks=r4(tickm), marks=r4(hm + ht + tailm + tickm), share_of_the_head=r4(np.where(isl, sl_, np.nan)))
+    total[ids.get('Slider tech', 'slider_tech')] = dict(level=slider['level'], sliders=int(isl.sum()), head_misses=float(np.nansum(hm)), head_timing=float(np.nansum(ht)), tail=float(np.nansum(tailm)), ticks=float(np.nansum(tickm)), marks=float(np.nansum(hm + ht + tailm + tickm)), share_of_the_heads=float(np.nansum(np.where(isl, sl_, 0.0))))
+    left['held_by_slider_tech_miss'] = r4(sl_); total['leftover']['held_by_slider_tech_miss'] = float(np.nansum(sl_))
+    C = note_chances(N, base, rel, B, play=play); cl = C['clean']; earlier = dict(level=left['level'], p_miss_clean=r4(cl), p_miss_carried=None if C['carried'] is None else r4(C['carried']), added_map=None if C['carried'] is None else r4(C['carried'] - cl), p_miss_given=None if C['given'] is None else r4(C['given']), added_play=None if C['given'] is None else r4(C['given'] - cl))
+    total['earlier_misses'] = dict(level=left['level'], expected_misses_clean=float(np.nansum(cl)), expected_misses_carried=None if C['carried'] is None else float(np.nansum(C['carried'])), expected_misses_given=None if C['given'] is None else float(np.nansum(C['given'])))
+    return dict(notes=dict(note_idx=[r['note_idx'] for r in N], boards=boards, slider_tech=slider, leftover=left, earlier_misses=earlier), map=total)
 def value_from_table(expected, lost, f, B):
     """the level, in points, at which a player is as likely as not to lose more than `lost` marks, every mark counted as f of a piece (f = the board's evidence fraction):
     gammaincc(f x lost + 1, f x expected(level)) = 0.5, read off the table (log-straight between grid levels). Before the 1% per miss rule."""

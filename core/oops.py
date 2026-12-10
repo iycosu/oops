@@ -17,7 +17,7 @@ import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.21'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.22'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -182,6 +182,18 @@ def expected_timing(map_entry, levels, release):
     if not map_entry.get('scored'): return _stamp(release, key=map_entry.get('key'), scored=False, reasons=list(map_entry.get('reasons') or []))
     if list(map_entry.get('key') or []) and (map_entry.get('model') != release['model'] or map_entry.get('core_version') != CORE_VERSION): raise ValueError('the map entry is for another model release or code version')
     out = expect.expected_timing(_records(map_entry['notes']), levels, release['rulers'], release['boards']); return _stamp(release, key=map_entry['key'], scored=True, levels=levels, **out)
+def expected_by_skill(map_entry, levels, release, play=None):
+    """What each skill board expects to count on every note of a map, for misses and for timing, at given levels, and what no skill board holds (round 14, iyc
+    2026-12-10: "the core should do it"). map_entry: a score_map result (notes='scoring' is enough). levels: one number of points for every board, or {board id: points}
+    (a player's own levels). play: a score_play result of a play of this map (with its notes), for the row 'what the misses really made before this note add'; without it
+    that row is left empty. See expect.expected_by_skill for the fields. Works from fields the map entry already holds; nothing in score_map changes."""
+    if not map_entry.get('scored'): return _stamp(release, key=map_entry.get('key'), scored=False, reasons=list(map_entry.get('reasons') or []))
+    if list(map_entry.get('key') or []) and (map_entry.get('model') != release['model'] or map_entry.get('core_version') != CORE_VERSION): raise ValueError('the map entry is for another model release or code version')
+    N = _records(map_entry['notes']); pl = None
+    if play is not None and play.get('notes'):
+        if list(play.get('map_key') or []) != list(map_entry.get('key') or []): raise ValueError('the play is of another map or mod combination')
+        by = {r['note_idx']: r for r in _records(play['notes'])}; pl = dict(missed=[bool(by.get(r['note_idx'], {}).get('judgement') == 0) for r in N], err_ms=[by.get(r['note_idx'], {}).get('hit_err_ms') if by.get(r['note_idx'], {}).get('judgement') not in (0, None) else None for r in N])
+    out = expect.expected_by_skill(N, levels, release['rulers'], release['boards'], play=pl); return _stamp(release, key=map_entry['key'], scored=True, levels=levels, **out)
 FIT_WANTS = dict(rule_version=1, map_statuses=['ranked', 'approved'], signed_in_needed=True, header_reasons_allowed=[], harmless_mods_left_out=['NF'], read_mods_left_out=['DA'], standard_mod_settings_only=True, map_file_travels=False)   # used when the release has no 'fit_wants' block
 def export_wanted(header, facts, release):
     """Can the fit use this play (asked by iyc 2026-11-30 03:44: the app's exporter sends only what the fit will use, and the rule lives in the core and the release).
