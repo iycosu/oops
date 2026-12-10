@@ -288,6 +288,10 @@ fn plays_are_listed_and_their_files_copied_without_touching_the_installation() {
     let got = scores(&folder, &work, &store, me).unwrap();
     assert_eq!(got.iter().map(|s| s.date).collect::<Vec<_>>(), [1_600_000_000, 1_700_000_000, 1_700_000_500]);
     let (gone, good, replaced) = (&got[0], &got[1], &got[2]);
+    // read beside osu!lazer, the plays are taken by the names the player ticked, capitals aside
+    let named = |names: &[&str]| scores_named(&folder, &work, &store, &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(named(&[" SOME one "]).iter().map(|s| s.replay_hash.clone()).collect::<Vec<_>>(), got.iter().map(|s| s.replay_hash.clone()).collect::<Vec<_>>());
+    assert_eq!((named(&["Some One", "another"]).len(), named(&["Another"]).len(), named(&[]).len(), named(&["Nobody"]).len()), (4, 1, 0, 0));
     // the play whose beatmap stable still has as played: everything is there, and both files are in the app's store
     assert_eq!(good.replay_hash, sha256_hex(&files[0].1));
     assert_eq!(good.map_hash.as_deref(), Some(sha256_hex(&played).as_str()));
@@ -362,4 +366,68 @@ fn the_source_setting_is_lazer_unless_a_stable_folder_was_chosen() {
     assert_eq!(chosen_folder(&set(serde_json::json!({ "kind": "stable" }))), None);
     assert_eq!(chosen_folder(&set(serde_json::json!("stable"))), None);
     assert_eq!(chosen_folder(&set(serde_json::json!({ "kind": "stable", "folder": " D:\\Games\\osu! " }))), Some(PathBuf::from("D:\\Games\\osu!")));
+    // "both": osu!lazer stays the main source, and the stable folder is read as well
+    let both = set(serde_json::json!({ "kind": "both", "folder": " D:\\Games\\osu! ", "names": ["Some One", " old name ", "", 7] }));
+    assert_eq!(chosen_folder(&both), None);
+    assert_eq!(also_folder(&both), Some(Also { folder: PathBuf::from("D:\\Games\\osu!"), names: Some(vec!["Some One".into(), "old name".into()]) }));
+    // no names chosen yet is not the same as none ticked
+    assert_eq!(also_folder(&set(serde_json::json!({ "kind": "both", "folder": "D:\\osu!" }))).unwrap().names, None);
+    assert_eq!(also_folder(&set(serde_json::json!({ "kind": "both", "folder": "D:\\osu!", "names": [] }))).unwrap().names, Some(vec![]));
+    assert_eq!(also_folder(&set(serde_json::json!({ "kind": "both", "folder": " " }))), None);
+    assert_eq!(also_folder(&set(serde_json::json!({ "kind": "stable", "folder": "D:\\osu!" }))), None);
+    assert!(same_name(" Some One", "some one ") && !same_name("Some One", "SomeOne"));
+}
+
+#[test]
+fn a_play_osu_lazer_also_has_is_not_kept_twice() {
+    let play = |replay: &str, md5: Option<&str>, date: i64, combo: i64, stats: &str| Score {
+        online_id: -1,
+        date,
+        rank: 4,
+        accuracy: 0.98,
+        max_combo: combo,
+        mods: None,
+        statistics: Some(stats.to_string()),
+        replay_hash: replay.to_string(),
+        replay_file: String::new(),
+        map_hash: None,
+        map_file: None,
+        beatmap_in_database: true,
+        beatmap_id: None,
+        difficulty_name: None,
+        map_md5: md5.map(str::to_string),
+        map_status: Some(1),
+        bpm: None,
+        length_ms: None,
+        artist: None,
+        title: None,
+        ar: None,
+        cs: None,
+        od: None,
+        replay_exists: None,
+        map_exists: None,
+        scoreable: None,
+    };
+    let stats = r#"{"great":95,"meh":0,"miss":1,"ok":5}"#;
+    // lazer writes more into its statistics than the four counts, in its own order
+    let lazer_stats = r#"{"miss":1,"ok":5,"great":95,"large_tick_hit":12,"slider_tail_hit":7}"#;
+    let lazer = [
+        play("same-file", Some("aa"), 100, 300, lazer_stats),
+        play("lazer-copy", Some("BB"), 2000, 410, lazer_stats),
+        play("lazer-only", Some("cc"), 3000, 500, lazer_stats),
+    ];
+    let stable = vec![
+        play("same-file", Some("aa"), 100, 300, stats),                                // lazer kept the very file
+        play("stable-copy", Some("bb"), 2001, 410, stats),                             // lazer wrote the play out again: same map, second, counts, combo
+        play("later-try", Some("bb"), 2400, 410, stats),                               // the same map another time
+        play("other-combo", Some("bb"), 2000, 409, stats),                             // the same second, not the same play
+        play("other-counts", Some("bb"), 2000, 410, r#"{"great":96,"meh":0,"miss":0,"ok":5}"#),
+        play("no-map", None, 2000, 410, stats),                                        // nothing to match it by: kept
+        play("stable-only", Some("dd"), 5000, 100, stats),
+    ];
+    let (kept, repeats) = split_repeats(stable, &lazer);
+    assert_eq!(kept.iter().map(|s| s.replay_hash.as_str()).collect::<Vec<_>>(), ["later-try", "other-combo", "other-counts", "no-map", "stable-only"]);
+    assert_eq!(repeats.iter().map(|s| s.replay_hash.as_str()).collect::<Vec<_>>(), ["same-file", "stable-copy"]);
+    // with nothing from lazer every play is kept
+    assert_eq!(split_repeats(vec![play("x", Some("aa"), 1, 1, stats)], &[]).0.len(), 1);
 }

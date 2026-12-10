@@ -765,6 +765,37 @@ pub struct SyncSummary {
     pub to_archive: i64,
 }
 
+/// The id plays read from osu!stable are stored under when their owner is an osu!lazer account ("both" in
+/// Settings). Stable's own players have ids of -2 and below, so -1 is no player's.
+pub const FROM_STABLE: i64 = -1;
+
+/// Take plays out of the app's record altogether, with everything worked out for them. Only for a play
+/// that turned out to be a second copy of one osu!lazer has (the stable reader's `split_repeats`): any other play is kept
+/// for good. Returns how many were there.
+pub fn forget_plays(conn: &mut Connection, replay_hashes: &[String]) -> Result<i64, String> {
+    if replay_hashes.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    // every table that keeps something by replay, whatever tables later versions add
+    let tables: Vec<String> = {
+        let mut find = tx
+            .prepare("SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'replay_hash' WHERE m.type = 'table' AND m.name != 'plays'")
+            .map_err(|e| e.to_string())?;
+        let rows = find.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    let mut gone = 0;
+    for hash in replay_hashes {
+        for table in &tables {
+            tx.execute(&format!("DELETE FROM \"{table}\" WHERE replay_hash = ?1"), [hash]).map_err(|e| e.to_string())?;
+        }
+        gone += tx.execute("DELETE FROM plays WHERE replay_hash = ?1", [hash]).map_err(|e| e.to_string())? as i64;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(gone)
+}
+
 /// Record the scores lazer currently has under one user ID, for the chosen
 /// player `owner_id`. The two are the same except for plays made while signed
 /// out, which lazer saves under its own ID.
@@ -820,6 +851,7 @@ pub fn sync_plays(
                    online_id = excluded.online_id, rank = excluded.rank, accuracy = excluded.accuracy,
                    max_combo = excluded.max_combo, mods = excluded.mods, statistics = excluded.statistics,
                    map_hash = coalesce(excluded.map_hash, map_hash), owner_id = excluded.owner_id,
+                   user_id = excluded.user_id,
                    in_lazer = 1, last_seen = excluded.last_seen",
             )
             .map_err(|e| e.to_string())?;
@@ -1467,6 +1499,34 @@ mod tests {
         // it comes back if lazer lists it again
         sync_plays(&mut conn, 5, 5, &both, None, 1003).unwrap();
         assert_eq!(summary(&conn, 5, 0).unwrap().gone_from_lazer, 0);
+    }
+
+    #[test]
+    fn stable_plays_join_a_lazer_players_and_a_second_copy_can_be_taken_out() {
+        let mut conn = open(&temp("both").join("oops.db")).unwrap();
+        // the player's osu!lazer plays, then the osu!stable ones filed under the same player
+        sync_plays(&mut conn, 7, 7, &[score("lazer-a", 100, Some("m1"))], None, 1).unwrap();
+        assert_eq!(sync_plays(&mut conn, 7, FROM_STABLE, &[score("stable-a", 50, Some("m1")), score("stable-b", 60, Some("m2"))], None, 1).unwrap(), 2);
+        assert_eq!(summary(&conn, 7, 0).unwrap().total, 3);
+        // a later look at lazer alone leaves the stable plays as they are, and the other way round
+        sync_plays(&mut conn, 7, 7, &[score("lazer-a", 100, Some("m1"))], None, 2).unwrap();
+        sync_plays(&mut conn, 7, FROM_STABLE, &[score("stable-a", 50, Some("m1")), score("stable-b", 60, Some("m2"))], None, 2).unwrap();
+        assert_eq!(summary(&conn, 7, 0).unwrap().total, 3);
+        // stable-b turns out to be a play lazer has too: it goes, with what was worked out for it
+        save_judged(&conn, "stable-b", "s1", true, r#"{"judged":true}"#, None, None, 3).unwrap();
+        save_judged(&conn, "stable-a", "s1", true, r#"{"judged":true}"#, None, None, 3).unwrap();
+        assert_eq!(forget_plays(&mut conn, &["stable-b".to_string(), "never-seen".to_string()]).unwrap(), 1);
+        assert_eq!(forget_plays(&mut conn, &[]).unwrap(), 0);
+        // stable-a is then found in lazer as the very same file: it becomes lazer's play, and stays listed
+        // when stable's reading no longer brings it
+        sync_plays(&mut conn, 7, 7, &[score("lazer-a", 100, Some("m1")), score("stable-a", 50, Some("m1"))], None, 4).unwrap();
+        sync_plays(&mut conn, 7, FROM_STABLE, &[], None, 4).unwrap();
+        assert_eq!(summary(&conn, 7, 0).unwrap().gone_from_lazer, 0);
+        assert_eq!(summary(&conn, 7, 0).unwrap().total, 2);
+        let judged: i64 = conn.query_row("SELECT count(*) FROM judged", [], |r| r.get(0)).unwrap();
+        assert_eq!(judged, 1);
+        let left: Vec<String> = conn.prepare("SELECT replay_hash FROM plays ORDER BY date").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(left, ["stable-a", "lazer-a"]);
     }
 
     #[test]

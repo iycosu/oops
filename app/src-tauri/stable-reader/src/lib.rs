@@ -132,6 +132,35 @@ pub fn chosen_folder(settings: &[serde_json::Value]) -> Option<PathBuf> {
     (!folder.is_empty()).then(|| PathBuf::from(folder))
 }
 
+/// An osu!stable folder read beside osu!lazer (iyc, 2026-12-10: one player, both games' plays, no play twice).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Also {
+    pub folder: PathBuf,
+    /// The names in stable's replays the player ticked as theirs. None: nothing was chosen yet, and the
+    /// caller uses the player's osu!lazer name.
+    pub names: Option<Vec<String>>,
+}
+
+/// The osu!stable folder to read as well as osu!lazer, when the player chose "both" in Settings.
+/// None with osu!lazer alone, and with osu!stable alone (that is `chosen_folder`).
+pub fn also_folder(settings: &[serde_json::Value]) -> Option<Also> {
+    let value = &settings.iter().find(|s| s["id"] == SOURCE_SETTING)?["value"];
+    if value["kind"] != "both" {
+        return None;
+    }
+    let folder = value["folder"].as_str()?.trim();
+    if folder.is_empty() {
+        return None;
+    }
+    let names = value["names"].as_array().map(|list| list.iter().filter_map(|n| n.as_str()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect());
+    Some(Also { folder: PathBuf::from(folder), names })
+}
+
+/// Whether two player names are the same player's: capitals and outer spaces aside, as `player_id` reads them.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
 /// What a folder holds, for the Settings screen to say before it is used.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Found {
@@ -648,8 +677,18 @@ fn keep(src: &Path, store_folder: &Path, hash: &str) -> Result<(), String> {
 /// store of files, named by hash). A beatmap that was updated or deleted
 /// since leaves the play without a beatmap file, and it can't be judged.
 pub fn scores(folder: &Path, work_folder: &Path, store_folder: &Path, player: i64) -> Result<Vec<Score>, String> {
+    scores_where(folder, work_folder, store_folder, |name| player_id(name) == player)
+}
+
+/// The same for every replay saved under one of `names` (capitals aside): the plays of a player who is
+/// known by an osu!lazer account and reads osu!stable as well.
+pub fn scores_named(folder: &Path, work_folder: &Path, store_folder: &Path, names: &[String]) -> Result<Vec<Score>, String> {
+    scores_where(folder, work_folder, store_folder, |name| names.iter().any(|n| same_name(n, name)))
+}
+
+fn scores_where(folder: &Path, work_folder: &Path, store_folder: &Path, theirs: impl Fn(&str) -> bool) -> Result<Vec<Score>, String> {
     let (replays, mut memory) = index(folder, work_folder)?;
-    let mine: Vec<_> = replays.into_iter().filter(|(_, _, h)| h.mode == 0 && player_id(&h.player) == player).collect();
+    let mine: Vec<_> = replays.into_iter().filter(|(_, _, h)| h.mode == 0 && theirs(&h.player)).collect();
     if mine.is_empty() {
         return Ok(Vec::new());
     }
@@ -715,6 +754,45 @@ pub fn scores(folder: &Path, work_folder: &Path, store_folder: &Path, player: i6
     }
     out.sort_by_key(|s| s.date);
     Ok(out)
+}
+
+/// The four hit counts of a play, from the statistics as the readers write them.
+fn hit_counts(statistics: Option<&str>) -> Option<[i64; 4]> {
+    let v: serde_json::Value = serde_json::from_str(statistics?).ok()?;
+    let n = |k: &str| v[k].as_i64().unwrap_or(0);
+    Some([n("great"), n("ok"), n("meh"), n("miss")])
+}
+
+/// Whether two records are the same play: the same replay file, or the same map played at the same second
+/// (two seconds' slack) with the same hit counts and the same longest combo. The second test is for a play
+/// osu!lazer imported from osu!stable and wrote out again as a file of its own.
+pub fn same_play(a: &Score, b: &Score) -> bool {
+    if a.replay_hash == b.replay_hash {
+        return true;
+    }
+    let same_map = match (&a.map_md5, &b.map_md5) {
+        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
+        _ => false,
+    };
+    let counts = hit_counts(a.statistics.as_deref());
+    same_map && (a.date - b.date).abs() <= 2 && a.max_combo == b.max_combo && counts.is_some() && counts == hit_counts(b.statistics.as_deref())
+}
+
+/// Split the plays read from osu!stable into those to keep and those osu!lazer already has (`from_lazer`),
+/// so that no play is counted twice. osu!lazer's copy is the one kept. Returns (kept, repeats).
+pub fn split_repeats(from_stable: Vec<Score>, from_lazer: &[Score]) -> (Vec<Score>, Vec<Score>) {
+    let mut on_map: HashMap<String, Vec<&Score>> = HashMap::new();
+    for s in from_lazer {
+        if let Some(md5) = &s.map_md5 {
+            on_map.entry(md5.to_lowercase()).or_default().push(s);
+        }
+    }
+    let files: std::collections::HashSet<&str> = from_lazer.iter().map(|s| s.replay_hash.as_str()).collect();
+    from_stable.into_iter().partition(|s| {
+        let twin = files.contains(s.replay_hash.as_str())
+            || s.map_md5.as_ref().and_then(|md5| on_map.get(&md5.to_lowercase())).is_some_and(|list| list.iter().any(|l| same_play(s, l)));
+        !twin
+    })
 }
 
 #[cfg(test)]
