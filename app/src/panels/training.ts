@@ -6,7 +6,7 @@ import { osuButton, osuLegend } from "../osu-link";
 import { checkCore, hits, loadLevels, type Levels } from "../data/plays";
 import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
 import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
-import { cancelOpen, nextMap, openWhenFree, tryToOpen } from "../data/autonext";
+import { cancelOpen, nextMap, openWhenFree, setQuickWatch, tryToOpen } from "../data/autonext";
 import { onHotkey } from "../data/hotkey";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
@@ -665,9 +665,11 @@ function sessionView(head: HTMLElement, player: number) {
     if (next !== null) openTry(plan.tries, next);
   }
   autoSeen = byPlay;
+  setQuickWatch(autoNext); // while it is on, the app asks osu! for new plays every second
   const auto = el("input", { type: "checkbox", checked: autoNext });
   auto.addEventListener("change", () => {
     autoNext = auto.checked;
+    setQuickWatch(autoNext);
     if (autoNext) {
       // switched on: bring up the first try still to do, so the player can go to osu! and stay there
       const first = plan.tries.findIndex((_, i) => !isDone(i));
@@ -730,6 +732,7 @@ function sessionView(head: HTMLElement, player: number) {
     [pasteText, pasteProblem] = ["", ""]; // iyc: the paste box starts empty, ready for the next session
     cancelOpen();
     [autoNext, autoFor, autoSeen, autoNote] = [false, null, null, ""];
+    setQuickWatch(false);
     held = null;
     saveHeld();
     paint();

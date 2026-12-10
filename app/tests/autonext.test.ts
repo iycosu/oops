@@ -55,3 +55,18 @@ describe("opening the next map by itself", () => {
     expect(opened).toEqual([]);
   });
 });
+
+describe("how often the app asks osu! for new plays", () => {
+  it("asks every 20 seconds, and every second while a session opens its next map by itself", async () => {
+    const { askDue, readDue, quickWatch, setQuickWatch } = await import("../src/data/autonext");
+    expect(quickWatch()).toBe(false);
+    expect([askDue(1000), askDue(19_999), askDue(20_000)]).toEqual([false, false, true]);
+    expect(readDue(0)).toBe(true); // at the slow pace every change is read
+    setQuickWatch(true);
+    expect([askDue(999), askDue(1000)]).toEqual([false, true]);
+    // reading the plays again is the heavier part: two readings stay five seconds apart
+    expect([readDue(1000), readDue(4999), readDue(5000)]).toEqual([false, false, true]);
+    setQuickWatch(false);
+    expect(askDue(1000)).toBe(false);
+  });
+});

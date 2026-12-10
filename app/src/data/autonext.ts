@@ -103,3 +103,28 @@ export async function openWhenFree(
   }
   return "gave_up";
 }
+
+/**
+ * How often the app asks whether osu! saved a play. Usually every 20 seconds; while a pasted session opens
+ * its next map by itself the player is waiting on the answer, so it asks every second (iyc 2026-12-09).
+ * The question looks at a few bytes of one file. Reading the plays again is the heavier part, so in the
+ * quick mode two readings are kept at least `QUICK_READ_GAP_MS` apart.
+ */
+export const WATCH_MS = 20_000;
+export const QUICK_WATCH_MS = 1000;
+export const QUICK_READ_GAP_MS = 5000;
+
+let quick = false;
+
+/** The Training tab says whether a session is opening its next map by itself. */
+export function setQuickWatch(on: boolean) {
+  quick = on;
+}
+
+export const quickWatch = () => quick;
+
+/** Whether it is time to ask osu! again, `sinceAsked` milliseconds after the last time. */
+export const askDue = (sinceAsked: number, isQuick = quick) => sinceAsked >= (isQuick ? QUICK_WATCH_MS : WATCH_MS);
+
+/** Whether the plays may be read again, `sinceRead` milliseconds after the last reading ended. */
+export const readDue = (sinceRead: number, isQuick = quick) => !isQuick || sinceRead >= QUICK_READ_GAP_MS;
