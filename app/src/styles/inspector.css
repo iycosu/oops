@@ -329,3 +329,7 @@
 .pi-mk-head { display: block; margin-bottom: 2px; font-size: 12px; color: var(--muted); }
 .pi-mk-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 2px 0; border-bottom: 1px solid var(--line); }
 .pi-mk-row strong { font-variant-numeric: tabular-nums; }
+
+/* Map analysis: the By skill switch (iyc 2026-12-10) */
+.pi-byskill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.pi-byskill input { margin: 0; accent-color: var(--accent); }

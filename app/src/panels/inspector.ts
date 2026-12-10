@@ -17,7 +17,8 @@ import {
   inspectPlay,
   loadLevels,
   loadMapModel,
-  loadMapTiming,
+  loadMapExpected,
+  type MapBySkill,
   loadCursorTrace,
   type CursorTrace,
   loadMapModelAlone,
@@ -36,6 +37,7 @@ import { allPlays } from "./sessions";
 import { osuButton } from "../osu-link";
 import { recordPlace } from "../nav";
 import { labelWith } from "./icons";
+import { ADDING_UP, bySkillOn, bySkillSwitch, noteRows as skillNoteRows, stripRows } from "./by-skill";
 import { toneClass } from "./grade-tone";
 
 let root: HTMLElement;
@@ -67,6 +69,8 @@ let refLevel = 500; // the reference level, in points
 let showWhat: "miss" | "timing" | "both" = "both"; // what Map analysis draws on the notes and the strip
 let timing: MapTiming | null = null; // the timing the model expects on each note at the chosen levels
 let timingRow = new Map<number, number>(); // an object's index in the map -> its row in the timing lists
+let bySkill: MapBySkill | null = null; // misses and timing by skill (core 1.0.22), with the timing
+let bySkillRow = new Map<number, number>(); // an object's index in the map -> its row in the by-skill lists
 let timingKey = ""; // which map and levels `timing` is for (or is being asked for)
 let timingProblem = "";
 let timingTimer: number | null = null;
@@ -1661,14 +1665,16 @@ function wantTiming(soon = false) {
   timingTimer = window.setTimeout(async () => {
     timingTimer = null;
     try {
-      const got = await loadMapTiming(target, levels);
+      const got = await loadMapExpected(target, levels);
       if (key !== timingKey) return;
-      timing = got;
-      timingRow = new Map((got.notes?.note_idx ?? []).map((idx, row) => [idx, row]));
+      timing = got.timing;
+      timingRow = new Map((got.timing.notes?.note_idx ?? []).map((idx, row) => [idx, row]));
+      bySkill = got.bySkill?.notes ? got.bySkill : null;
+      bySkillRow = new Map((bySkill?.notes?.note_idx ?? []).map((idx, row) => [idx, row]));
       timingProblem = "";
     } catch (err) {
       if (key !== timingKey) return;
-      [timing, timingRow, timingProblem] = [null, new Map(), String(err)];
+      [timing, timingRow, timingProblem, bySkill, bySkillRow] = [null, new Map(), String(err), null, new Map()];
     }
     if (sub !== "map") return;
     drawRisk();
@@ -1720,18 +1726,30 @@ function drawRisk() {
   wantTiming(true);
   const kinds = model.kinds;
   const missRows = showMiss() ? (oneRuler() ? 1 : kinds.length + 1) : 0;
-  const rows = [...(showMiss() ? (oneRuler() ? ["Miss"] : [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"]) : []), ...(showTiming() ? ["Timing"] : [])];
+  // by skill (iyc 2026-12-10): the skills' miss rows under the Miss row, their timing rows under Timing
+  const names = Object.fromEntries(model.board_list.map((b) => [b.id, b.name]));
+  const skill = bySkillOn() && bySkill ? stripRows(bySkill, names, showMiss(), showTiming()) : [];
+  const skillMiss = skill.filter((r) => r.group === "miss");
+  const skillTiming = skill.filter((r) => r.group === "timing");
+  const timingAt = missRows + skillMiss.length; // the Timing row's place
+  const rows = [
+    ...(showMiss() ? (oneRuler() ? ["Miss"] : [...kinds.map((k) => KIND_NAMES[k] ?? k), "Any miss"]) : []),
+    ...skillMiss.map((r) => r.name),
+    ...(showTiming() ? ["Timing"] : []),
+    ...skillTiming.map((r) => r.name),
+  ];
+  const indented = new Set([...skillMiss.map((_, i) => missRows + i), ...skillTiming.map((_, i) => timingAt + (showTiming() ? 1 : 0) + i)]);
   const rh = 20;
   const lw = 132;
   const { g, W } = fit(canvas, rows.length * rh + 20);
   const [t0, t1] = playSpan();
   const X = (t: number) => lw + ((t - t0) / (t1 - t0)) * (W - lw - 4);
   const cell = Math.max(1.5, Math.min(12, (W - lw) / targets.length));
-  g.font = "12px sans-serif";
   g.textBaseline = "middle";
   rows.forEach((name, r) => {
     g.fillStyle = css("--muted");
-    g.fillText(name, 4, r * rh + rh / 2);
+    g.font = indented.has(r) ? "11px sans-serif" : "12px sans-serif";
+    g.fillText(name, indented.has(r) ? 14 : 4, r * rh + rh / 2);
     g.fillStyle = css("--hover");
     g.fillRect(lw, r * rh + 2, W - lw - 4, rh - 4);
   });
@@ -1756,9 +1774,24 @@ function drawRisk() {
       if (!t) return;
       g.globalAlpha = t.miss > 0.5 ? 0.3 : 1; // dimmed where a miss is the likely result
       g.fillStyle = timingColour(t);
-      g.fillRect(X(o.t) - cell / 2, missRows * rh + 3, cell, rh - 6);
+      g.fillRect(X(o.t) - cell / 2, timingAt * rh + 3, cell, rh - 6);
     });
   }
+  // the rows by skill: how solid says how much (misses in the miss red, timing marks in the 50 orange);
+  // a row that reads below zero on a note (the leftover on a fast note, a play's earlier misses) in blue
+  const skillAt = (rowsOf: typeof skill, first: number) =>
+    rowsOf.forEach((row, k) => {
+      targets.forEach((o) => {
+        const at = bySkillRow.get(o.i);
+        const v = at === undefined ? null : row.at(at);
+        if (v === null || Math.abs(v) < 0.003) return;
+        g.globalAlpha = riskSolid(Math.abs(v));
+        g.fillStyle = v < 0 ? css("--hit-300") : row.group === "miss" ? riskColour() : css("--hit-50");
+        g.fillRect(X(o.t) - cell / 2, (first + k) * rh + 3, cell, rh - 6);
+      });
+    });
+  skillAt(skillMiss, missRows);
+  skillAt(skillTiming, timingAt + (showTiming() ? 1 : 0));
   g.globalAlpha = 1;
   const sx = X(targets[sel].t);
   g.strokeStyle = css("--pi-selected");
@@ -1792,6 +1825,12 @@ function drawRisk() {
     const said = c && oneRuler() ? [`Miss ${percent(c.any)}`] : c ? [`Any miss ${percent(c.any)}`, ...kinds.flatMap((k) => { const p = c.kinds[k]; return typeof p === "number" && p >= 0.003 ? [`${KIND_NAMES[k] ?? k} ${percent(p)}`] : []; })] : ["no chances for this note"];
     const tm = timing?.notes ? noteTiming(i) : null;
     if (tm) said.push(`Timing spread ${tm.spread.toFixed(1)} ms`, `300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)}`);
+    const at = bySkillRow.get(targets[i].i);
+    if (skill.length && at !== undefined)
+      for (const row of skill) {
+        const v = row.at(at);
+        if (v !== null && Math.abs(v) >= 0.0005) said.push(`${row.name}: ${v.toFixed(3)} ${row.group === "miss" ? "misses" : "timing marks"}`);
+      }
     return { x: X(targets[i].t), top: 0, bottom: rows.length * rh, title: `Note ${i + 1} of ${targets.length} · ${clockAt(targets[i].t)}`, rows: said.map((text) => ({ text })) };
   });
   const sum = maybe("#pi-risk-sum");
@@ -1826,6 +1865,9 @@ function drawModelNote() {
     ]);
   }
   if (c && !oneRuler()) rows.push(["Any miss", percent(c.any)]);
+  // by skill: each skill's numbers for this note, with how each is made (the core's weight and chance)
+  const skillAt = bySkillRow.get(targets[sel].i);
+  if (bySkillOn() && bySkill && skillAt !== undefined) rows.push(...skillNoteRows(bySkill, Object.fromEntries(m.board_list.map((b) => [b.id, b.name])), skillAt));
   const tm = noteTiming(sel);
   if (tm) rows.push(["Timing expected", `spread ${tm.spread.toFixed(1)} ms · 300 ${percent(tm.p300)} · 100 ${percent(tm.p100)} · 50 ${percent(tm.p50)} · read at ${Math.round(tm.level)} points`]);
   const reading = modelValue(sel, "timing_reading");
@@ -2041,10 +2083,11 @@ function modelSection(): HTMLElement {
     el("h2", {}, ["The map's level on each board"]),
     mapLevels(m),
     el("h2", {}, ["What the model expects on each note"]),
-    el("div", { class: "pi-nav" }, [levelPicker(), showPicker()]),
+    el("div", { class: "pi-nav" }, [levelPicker(), showPicker(), bySkillSwitch(() => build())]),
     ...(levelsLine ? [el("p", { class: "hint" }, [oneRuler() ? `Read at your level: ${levelsLine}.` : `Read at your levels: ${levelsLine}. Each kind of miss is read at your level on the board it mainly belongs to.`])] : []),
     el("canvas", { id: "pi-risk" }),
     el("p", { class: "hint", id: "pi-risk-sum" }),
+    ...(bySkillOn() ? [el("p", { class: "hint" }, [ADDING_UP])] : []),
     ...(mapOnly
       ? []
       : [
