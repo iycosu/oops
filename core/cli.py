@@ -628,7 +628,14 @@ def run(argv):
                 levels = float(levels)
             else:
                 raise ValueError("the levels must be a number of points or one per board")
-            return {"ok": True, "stamp": stamp(), "timing": oops.expected_timing(entry, levels, rel)}
+            out = {"ok": True, "stamp": stamp(), "timing": oops.expected_timing(entry, levels, rel)}
+            if hasattr(oops, "expected_by_skill"):
+                # what each skill board expects to count on every note, for misses and for timing (core 1.0.22,
+                # round 14). Finished numbers from the core: the app and the screens add, multiply and sum nothing.
+                # With a replay the play is judged too (a tenth of a second), for the row "earlier misses, this play".
+                play = oops.score_play(Path(args.replay).read_bytes(), osu_bytes, rel, map_entry=entry, notes=True) if args.replay else None
+                out["by_skill"] = oops.expected_by_skill(entry, levels, rel, play=play)
+            return out
         boards = rel["boards"]
         # what the screens need to turn the entry's levels into points and chances; all of it from the release
         return {"ok": True, "stamp": stamp(), "entry": entry, "points": boards["points"], "kinds": list(rel["rulers"]["kinds"]),

@@ -348,3 +348,34 @@ Fields that change with release fit v15 reduced:
 | `score_play` `stats`, `reading.comfort` and `skill_stats` `reading.ar_comfort` | | worked out on the one ruler |
 
 Values: every board value changes a little (the boards were sized again). A play with many misses can fall a lot on a skill board, because every miss on a note the board claims now counts there.
+
+## Core 1.0.22 (2026-12-10): misses and timing by skill on a map (the app's round 14)
+
+Nothing `score_map`, `score_play` or `levels` returns changes. One new call, which works from a stored map entry.
+
+**`oops.expected_by_skill(map_entry, levels, release, play=None)`**: what each board expects to count on every note of a map, for misses and for timing, what no board holds, and what earlier misses add. `levels`: one number of points for every board, or `{board id: points}` (a player's own; a board left out or None falls back to General's). `play`: a `score_play` result of a play of this map, with its notes; without it the row "given the play" is empty. About 25 ms a call.
+
+Decided by iyc 2026-12-10: the core returns finished numbers, the screen multiplies nothing (09:51); the skill rows stay clean and what earlier misses add is a row of its own, for the map and for the play (10:02); Slider tech is the whole slider (09:55).
+
+`notes` (lists, one value per note, in the order of `note_idx`):
+
+| Field | Meaning |
+|---|---|
+| `boards[<skill board id>].weight_miss`, `.weight_timing` | the weight the board puts on a miss on the note and on its timing, as the board uses them: the claim, plus the claims of the boards in `claims_added` (Aim takes Spaced streams'), times the speed factor on Speed; both 0 unless one of them is over `claim_floor` |
+| `boards[...].level` | the level the row is read at, points: the player's level on that board |
+| `boards[...].p_miss` | the chance of a miss on the note at that level, read clean (the note on its own, no miss before it) |
+| `boards[...].misses` | `weight_miss` x `p_miss`: the misses the board expects to count on the note |
+| `boards[...].timing` | `weight_timing` x (`p_miss` + the chance of a hit x the timing marks expected lost on a hit): a miss loses the whole timing weight. `misses` + `timing` = what the board expects to lose on the note, read clean |
+| `slider_tech.*` | sliders only (null on circles), at the player's Slider tech level: `head_misses`, `head_timing` (the head's mark, read as General reads a note), `tail`, `ticks` (marks expected lost), `marks` (the four together), `ticks_and_repeats`, `p_miss`, and `share_of_the_head` (the share of the head's demand that is the slider's own). `weight_head`, `weight_tail`, `weight_tick` are the release's marks (1, 0.5, 0.1) |
+| `leftover.*` | read at General's level: what neither a skill board nor Slider tech holds, with every claim counted once. `weight_miss` = `miss_part_tap_rate` + `miss_part_floor`; `weight_timing` = `timing_part_plain` + `timing_part_tap_rate` + `timing_part_floor`; `misses`, `timing` as for a board; `held_by_slider_tech_miss`; `aim_also_holds_miss`, `aim_also_holds_timing` (what Aim holds a second time). A weight can be negative on a fast note (Speed counts more than its claim there) |
+| `earlier_misses.p_miss_clean` | the note on its own, at General's level |
+| `earlier_misses.p_miss_carried`, `.added_map` | the standing chance for a player at that level playing the map from its start, with what earlier misses and earlier timing are expected to add (the boards' own totals are built from it), and its difference from clean |
+| `earlier_misses.p_miss_given`, `.added_play` | only with `play`: the chance given what really happened before the note in that play, and its difference from clean |
+
+`map`: per board id, `leftover` and `earlier_misses`, the sums over the map of the same fields.
+
+What adds up. With every level equal, on every note: the seven skill rows' `misses` counted once (Aim's second copy taken off) + `held_by_slider_tech_miss` x the miss chance + the leftover's `misses` = the note's one miss chance. A board's own expected total (the map entry's `expected` table) is the sum over the notes of `weight_miss` x carried chance + `weight_timing` x (carried chance + (1 - carried chance) x timing marks): the clean rows sum to less, by what earlier misses add. The rows of different boards do not add up to one note: the boards are separate scales (a slider's head is counted by Slider tech in full and by the skill boards for their shares; Aim and Spaced streams both hold Spaced streams' claims).
+
+A release with five miss rulers (fit v15 and before): the rows are returned, read with the any-miss chance; the sums above hold only for a release with one miss ruler. A release whose rulers read the state of the play apart returns `p_miss_carried` null.
+
+Test: `test_by_skill.py <folder with the reference maps> [release]`.
