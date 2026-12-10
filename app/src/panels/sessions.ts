@@ -1,6 +1,7 @@
 // The Plays tab: every play of the chosen player, as one list or by session.
 // Clicking a play opens it in the Play inspector.
 
+import { askDue, QUICK_WATCH_MS, readDue, WATCH_MS } from "../data/autonext";
 import { keepPlace, recordPlace } from "../nav";
 import type { Player } from "../data/player";
 import {
@@ -44,7 +45,6 @@ type SortKey = "date" | "map" | "mods" | "grade" | "acc" | "combo" | "miss" | "p
 const PAGE = 200; // rows shown at a time in the all-plays list
 const KEEP_BATCH = 50; // plays whose files are copied per step
 const KEEP_PAUSE_MS = 150; // rest between steps, to stay light on the disk
-const WATCH_MS = 20_000; // how often to ask whether osu!lazer saved anything new
 const JUDGE_BATCH = 15; // plays judged per step (a second or two of one processor core)
 const JUDGE_PAUSE_MS = 250; // rest between steps
 const PP_BATCH = 40; // plays whose pp is worked out per step
@@ -664,16 +664,33 @@ function regroup() {
 function watchLazer() {
   if (watching) return;
   watching = true;
+  let asked = Date.now();
+  let slow = Date.now();
+  let read = 0;
+  let asking = false;
+  // the timer runs every second; it asks every 20 seconds, or every second while a pasted session is
+  // opening its next map by itself (the Training tab says so through setQuickWatch)
   setInterval(async () => {
-    if (syncing || !currentPlayer()) return;
-    if (showingAttempts()) reloadAttempts(); // retries leave no save, so osu!lazer's database doesn't change for them
+    const now = Date.now();
+    if (asking || syncing || !currentPlayer() || !askDue(now - asked)) return;
+    asking = true;
+    asked = now;
+    if (now - slow >= WATCH_MS) {
+      slow = now;
+      if (showingAttempts()) reloadAttempts(); // retries leave no save, so osu!lazer's database doesn't change for them
+    }
     try {
       const stamp = await lazerStamp();
-      if (stamp !== null && stamp !== seenStamp) await refreshPlays();
+      if (stamp !== null && stamp !== seenStamp && readDue(Date.now() - read)) {
+        await refreshPlays();
+        read = Date.now();
+      }
     } catch {
       // not being able to look is not worth a message; Refresh will say why
+    } finally {
+      asking = false;
     }
-  }, WATCH_MS);
+  }, QUICK_WATCH_MS);
 }
 
 /** Tell the other screens that the list of plays was read again. */
