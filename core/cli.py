@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `judge` is found when run as a plain script
 
 CLI_VERSION = 2
-PINNED_RELEASE = "fit-v15"  # the model release this build of the app uses: a folder name under release/
+PINNED_RELEASE = "fit-v15-reduced"  # the model release this build of the app uses: a folder name under release/
 
 
 def release_folder():
@@ -185,17 +185,21 @@ def score_many(items, cache):
 
 def trainer_summary(entry):
     """The few numbers of a map entry the trainer chooses by: the map's level on each board, the boards a full play
-    would not count on, and the boards whose level is marked low confidence."""
+    would not count on, the boards whose level is marked low confidence, and (when the release gives them) the
+    numbers for how alike two maps are, as the core gives them."""
     if not entry.get("scored"):
         return {"scored": False, "reasons": list(entry.get("reasons") or [])}
     counts = entry.get("counts") or {}
     low = entry.get("map_level_low_confidence") or {}
-    return {
+    out = {
         "scored": True,
         "lv": {b: round(float(v), 1) for b, v in (entry.get("map_level") or {}).items() if v is not None},
         "no": sorted(b for b, c in counts.items() if not c),
         "lc": sorted(b for b, c in low.items() if c),
     }
+    if entry.get("alike"):
+        out["alike"] = entry["alike"]  # kept unchanged: the release's rule (boards.json map_alike) is applied to exactly these
+    return out
 
 
 def score_maps(items):

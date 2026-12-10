@@ -17,7 +17,7 @@ import json, os, re, hashlib
 import numpy as np
 import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.20'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.21'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -25,6 +25,25 @@ def load_release(folder):
     if not (P['read_by_model'] == judge.MODELLED_MODS == mapnotes.MAP_MOD_ORDER == judge.MAP_MOD_ORDER): raise ValueError('the release lists other mods as read by the model than this code reads')
     return dict(model=R['model'], core_version=CORE_VERSION, rulers=R, boards=B, skills=skills.load_skill_params(S), mods=P)
 def _stamp(release, **more): return dict(format_version=FORMAT_VERSION, model=release['model'], core_version=CORE_VERSION, **more)
+def _alike_numbers(B, ml, claimed, counts, n, tap_bpm):
+    """round 13, the small fixed set of numbers per map the app keeps with the map's rating, to work out how alike two maps are by the release's rule (boards.json map_alike)"""
+    R = B['map_alike']; sp = _bid(B, 'Speed')
+    return dict(levels={b: (None if ml.get(b) is None else round(float(ml[b]), 1)) for b in R['level_boards']}, shares={b: round(float(claimed.get(b, 0.0)) / max(n, 1), 4) for b in R['share_boards']},
+                speed_tap_bpm=(None if tap_bpm is None else round(tap_bpm, 1)), speed_counts=bool(counts.get(sp, False)), notes=int(n))
+def alike_distance(a, b, release):
+    """round 13: how far apart two maps are, from their 'alike' numbers (score_map) and the release's rule. Smaller = more alike. The app applies the same rule itself (iyc 2026-12-09 20:22); this is the core's own working of it, to test against.
+    The square root of: for every level board ((a - b) / level_spread)^2, or missing_one when one map has no level there, or 0 when neither has; plus share_weight x ((a - b) / that board's share spread)^2 for every share board;
+    plus the Speed tap rate part: ((a - b) / tap_spread)^2 when Speed counts on both maps, tap_one_only when on one, 0 when on neither; plus notes_weight x ((ln a - ln b) / notes_log_spread)^2."""
+    import math
+    R = release['boards']['map_alike']; d = 0.0
+    for q in R['level_boards']:
+        x, y = a['levels'].get(q), b['levels'].get(q)
+        d += 0.0 if (x is None and y is None) else (R['level_missing_one'] if (x is None or y is None) else ((x - y) / R['level_spread']) ** 2)
+    for q in R['share_boards']: d += R['share_weight'] * ((a['shares'][q] - b['shares'][q]) / R['share_spread'][q]) ** 2
+    if a['speed_counts'] and b['speed_counts'] and a['speed_tap_bpm'] is not None and b['speed_tap_bpm'] is not None: d += ((a['speed_tap_bpm'] - b['speed_tap_bpm']) / R['tap_spread']) ** 2
+    elif a['speed_counts'] or b['speed_counts']: d += R['tap_one_only']
+    d += R['notes_weight'] * ((math.log(max(a['notes'], 1)) - math.log(max(b['notes'], 1))) / R['notes_log_spread']) ** 2
+    return math.sqrt(d)
 def _bid(B, name): return next(b['id'] for b in B['boards'] if b['name'] == name)
 def _f(x):
     if x is None: return None
@@ -99,17 +118,19 @@ def _score_map(osu_bytes, key, release, notes):
         if i in slp: r.update(tail_reading=_f(sl['tail_eta'][slp[i]]), tick_reading=_f(sl['tick_eta'][slp[i]]), ticks_and_repeats=_f(sl['ticks'][slp[i]]))
         out.append(r)
     # would a full play of this map count on each board? (the same rule as for a play: 20 claimed notes; Slider tech 10 slider marks on 20 sliders)
+    tap_bpm = None
     fac, _b3 = expect.speed_factor(rd['r10'], np.arange(len(rd['note_idx'])) == 0, B['speed_claim']); cfl = B['claim_floor']; MKS = B['slider_marks']; claimed = {}; counts = {}
     ADD = B.get('claims_added') or {}
     for q, b in enumerate(SKB):
         wm = (np.asarray(rd['claim_miss'][:, q], float) + sum(np.asarray(rd['claim_miss'][:, SKB.index(o)], float) for o in ADD.get(b, []))) * (fac if b == 'Speed' else 1.0); wt = (np.asarray(rd['claim_timing'][:, q], float) + sum(np.asarray(rd['claim_timing'][:, SKB.index(o)], float) for o in ADD.get(b, []))) * (fac if b == 'Speed' else 1.0); on = (wm > cfl) | (wt > cfl)
         if b in T['boards']: claimed[_bid(B, b)] = float(wm[on].sum()); counts[_bid(B, b)] = bool(int(on.sum()) >= 3 and wm[on].sum() >= B['min_claims']['default'])
+        if b == 'Speed': tap_bpm = float((wm[on] * _b3[on]).sum() / wm[on].sum()) if float(wm[on].sum()) > 0 else None   # the tap rate of the notes Speed claims, in BPM as 1/4 notes (round 13)
     if 'General' in T['boards']: claimed[_bid(B, 'General')] = float(len(rd['note_idx'])); counts[_bid(B, 'General')] = bool(len(rd['note_idx']) >= B['min_claims']['default'])
     if 'Slider tech' in T['boards']: sm = float((MKS['tail'] + MKS['tick'] * np.asarray(sl['ticks'], float)).sum()) + float(MKS.get('head') or 0.0) * len(sl['note_idx']); claimed[_bid(B, 'Slider tech')] = sm; counts[_bid(B, 'Slider tech')] = bool(len(sl['note_idx']) >= 20 and sm >= B['min_claims']['slider_tech'])
     floor = B.get('map_level_floor_points'); top = (B.get('operating_range_top') or {}).get('points', {}); ml = {_bid(B, b): (float(v) if floor is None else max(float(floor), float(v))) for b, v in lv.items()}
     low = {_bid(B, b): bool(float(v) > top[b]) for b, v in lv.items() if b in top}   # above anything a player of the fit has played: the model's expectation, with no play behind it
     eur = expect.expected_ur_table(out, REL, B, at_points=float(ml.get('general') or 0.0))   # core 1.0.17: the small table behind a play's "UR against expected"
-    return _stamp(release, key=key, scored=True, expected_unstable_rate=eur, map=dict(A['map'], ar_own=_ar_own(rd)), levels_grid=T['levels'], expected={_bid(B, b): [float(x) for x in v] for b, v in T['boards'].items()}, map_level=ml, map_level_low_confidence=low, claimed=claimed, counts=counts, notes_detail=notes, notes=_columns(out))
+    return _stamp(release, key=key, scored=True, expected_unstable_rate=eur, map=dict(A['map'], ar_own=_ar_own(rd)), levels_grid=T['levels'], expected={_bid(B, b): [float(x) for x in v] for b, v in T['boards'].items()}, map_level=ml, map_level_low_confidence=low, claimed=claimed, counts=counts, notes_detail=notes, notes=_columns(out), **({'alike': _alike_numbers(B, ml, claimed, counts, len(rd['note_idx']), tap_bpm)} if B.get('map_alike') else {}))
 def _arrays(entry, B, REL):
     """the map side score_play needs, back from a (possibly JSON-stored) map entry"""
     N = _records(entry['notes']); SKB = B['skill_boards']; idx = [r['note_idx'] for r in N]; sl = [r for r in N if r.get('tail_reading') is not None]
