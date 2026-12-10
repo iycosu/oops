@@ -130,3 +130,22 @@
   gap: 0.35rem;
   cursor: pointer;
 }
+
+/* The "next map" hotkey */
+.set-hotkey {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.set-hotkey-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.set-hotkey-now {
+  margin: 0;
+  min-width: 9rem;
+  font-weight: 600;
+}

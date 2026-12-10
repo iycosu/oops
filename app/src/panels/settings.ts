@@ -21,6 +21,7 @@ import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untri
 import { loadTrainerData } from "../data/trainer";
 import { sourceChooser } from "./source";
 import { statusChooser } from "./statuses";
+import { hotkeyChooser } from "./hotkey";
 
 export async function initSettings(panel: HTMLElement) {
   const status = document.createElement("p");
@@ -135,6 +136,13 @@ export async function initSettings(panel: HTMLElement) {
   sourceNote.textContent = "After a change, oO!ps asks which player you are again.";
   // a new source has its own players: the player must be chosen again, with no way round it
   sourceBox.append(sourceHead, sourceNote, sourceChooser(() => void openPlayerPicker(false)));
+
+  // The "next map" hotkey for a pasted training session
+  const hotkeyBox = document.createElement("section");
+  hotkeyBox.className = "ci-sub";
+  const hotkeyHead = document.createElement("h2");
+  hotkeyHead.textContent = "Next map hotkey";
+  hotkeyBox.append(hotkeyHead, hotkeyChooser());
 
   // Which maps count beyond ranked and approved: off unless ticked, with the disclaimer always in view
   const alsoBox = document.createElement("section");
@@ -513,7 +521,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, hotkeyBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());

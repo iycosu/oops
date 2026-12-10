@@ -22,3 +22,5 @@
 
 # The scoring core packed into a program; made by the build, not kept
 /core-dist/
+/hotkey/target/
+/hotkey/Cargo.lock

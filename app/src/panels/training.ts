@@ -6,6 +6,8 @@ import { osuButton, osuLegend } from "../osu-link";
 import { checkCore, hits, loadLevels, type Levels } from "../data/plays";
 import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
 import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
+import { cancelOpen, nextMap, openWhenFree, tryToOpen } from "../data/autonext";
+import { onHotkey } from "../data/hotkey";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppPool, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -491,6 +493,53 @@ interface Held {
 
 let held: Held | null = null;
 let heldFor: number | null = null;
+// Opening the next map in osu! by itself (data/autonext.ts). Off unless switched on, and only for the session it
+// was switched on for: a new session starts with it off.
+let autoNext = false;
+let autoFor: number | null = null; // the session (its loaded_at) the switch belongs to
+let autoSeen: boolean[] | null = null; // which tries a play had ticked off at the last look
+let autoNote = "";
+
+/**
+ * The "next map" hotkey was pressed (it works with or without the switch above): the tries left on the current
+ * map are ticked off by hand and the next map is opened. With no session held, or every try done, nothing happens.
+ */
+function hotkeyNext() {
+  const who = currentPlayer();
+  if (!who) return;
+  loadHeld(who.user_id);
+  if (!held) return;
+  const tries = held.plan.tries;
+  const mine = matchPlays(tries, allPlays(), held.loaded_at);
+  const step = nextMap(tries, tries.map((_, i) => held!.ticks[i] ?? mine[i] !== null));
+  if (!step.tick.length) return;
+  for (const i of step.tick) held.ticks[i] = true;
+  saveHeld();
+  if (step.open !== null) openTry(tries, step.open);
+  else {
+    cancelOpen();
+    autoNote = "That was the last map of the session.";
+  }
+  paint();
+}
+
+/** Ask for a try's map to be opened in osu! once no play is going on, and say what became of it. */
+function openTry(tries: { map: number }[], i: number) {
+  autoNote = `Try ${i + 1} will open in osu! as soon as no play is going on.`;
+  void openWhenFree(tries[i].map).then((what) => {
+    if (what === "cancelled") return;
+    autoNote =
+      what === "opened"
+        ? `Try ${i + 1} was opened in osu!.`
+        : what === "gave_up"
+          ? `Try ${i + 1} was not opened: a play was still going on after half an hour. Use its O! when you are ready.`
+          : `Try ${i + 1} has no map number to open it by.`;
+    paint();
+  }).catch((err) => {
+    autoNote = `Try ${i + 1} could not be opened in osu!: ${err}`;
+    paint();
+  });
+}
 let pasteText = "";
 let pasteProblem = "";
 const heldKey = (player: number) => `oops.session.${player}`;
@@ -605,6 +654,38 @@ function sessionView(head: HTMLElement, player: number) {
   const byId = new Map((data?.library ?? []).filter((m) => m.beatmap_id !== null).map((m) => [m.beatmap_id as number, m]));
   const isDone = (i: number) => held!.ticks[i] ?? mine[i] !== null;
   const done = plan.tries.filter((_, i) => isDone(i)).length;
+  // the switch belongs to one session: another session starts with it off
+  if (autoFor !== held.loaded_at) {
+    if (autoNext) cancelOpen();
+    [autoNext, autoFor, autoSeen, autoNote] = [false, held.loaded_at, null, ""];
+  }
+  const byPlay = mine.map((p) => p !== null);
+  if (autoNext && autoSeen && autoSeen.length === byPlay.length) {
+    const next = tryToOpen(plan.tries, autoSeen, byPlay, plan.tries.map((_, i) => isDone(i)));
+    if (next !== null) openTry(plan.tries, next);
+  }
+  autoSeen = byPlay;
+  const auto = el("input", { type: "checkbox", checked: autoNext });
+  auto.addEventListener("change", () => {
+    autoNext = auto.checked;
+    if (autoNext) {
+      // switched on: bring up the first try still to do, so the player can go to osu! and stay there
+      const first = plan.tries.findIndex((_, i) => !isDone(i));
+      if (first >= 0) openTry(plan.tries, first);
+      else autoNote = "Every try is done.";
+    } else {
+      cancelOpen();
+      autoNote = "";
+    }
+    paint();
+  });
+  const autoBox = el("div", { class: "tr-auto" }, [
+    el("label", { class: "tr-auto-switch" }, [auto, " Open the next map in osu! by itself"]),
+    el("p", { class: "hint" }, [
+      "When a play ticks a try off and the next try is a different map, that map is opened in osu! for you, between plays only, so you don't have to tab out. It selects the map; you still choose mods and start it. Off again for the next session.",
+    ]),
+    ...(autoNote ? [el("p", { class: "hint", role: "status" }, [autoNote])] : []),
+  ]);
   const rows = plan.tries.map((t, i) => {
     const m = byId.get(t.map);
     const play = mine[i];
@@ -647,6 +728,8 @@ function sessionView(head: HTMLElement, player: number) {
   const remove = el("button", { type: "button", class: "set-button", textContent: "Remove session", title: "Take this session away and empty the paste box, ready for the next one" });
   remove.addEventListener("click", () => {
     [pasteText, pasteProblem] = ["", ""]; // iyc: the paste box starts empty, ready for the next session
+    cancelOpen();
+    [autoNext, autoFor, autoSeen, autoNote] = [false, null, null, ""];
     held = null;
     saveHeld();
     paint();
@@ -656,6 +739,7 @@ function sessionView(head: HTMLElement, player: number) {
       el("div", { class: "tr-planhead" }, [el("h2", {}, [plan.title]), el("span", { class: "tr-progress" }, [`${done} / ${plan.tries.length} done`])]),
       ...(plan.note ? [el("p", {}, [plan.note])] : []),
       ...(pasteProblem ? [el("p", { class: "cs-warn" }, [pasteProblem])] : []),
+      autoBox,
       el("ol", { class: "tr-plan" }, rows),
       el("div", { class: "tr-planfoot" }, [clear, remove]),
       el("p", { class: "hint" }, [
@@ -867,6 +951,7 @@ export function initTraining(panel: HTMLElement) {
     estimates = new Map();
     if (!root.hidden) refresh();
   });
+  void onHotkey(hotkeyNext); // the bound key, pressed anywhere (also inside osu!)
   document.addEventListener("oops:plays-updated", () => {
     if (!root.hidden && view === "session") paint(); // a try just played gets its tick
   });

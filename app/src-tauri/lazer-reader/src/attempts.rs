@@ -166,6 +166,37 @@ pub fn read_log(file: &LogFile) -> Option<String> {
     fs::read(&file.path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
+/// Whether a play is going on right now, as far as lazer's newest log says.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Playing {
+    /// false when there is no log to go by (no logs, or the newest can't be read now): nothing is known
+    pub known: bool,
+    /// the play screen was entered and has not been left (a paused play counts: the screen is still up)
+    pub in_play: bool,
+    /// when that play started, unix seconds
+    pub since: Option<i64>,
+    /// the beatmap of that play, as the log names it
+    pub map_text: Option<String>,
+}
+
+/// Is a play going on? Read from the newest runtime log: the last play in it
+/// is going on if the log has not shown its end. The log trails the game by a
+/// few seconds. If lazer closed without logging the end (a crash), this says
+/// "in a play" until lazer is started again and writes a new log.
+pub fn playing(osu_folder: &Path) -> Playing {
+    let nothing = Playing { known: false, in_play: false, since: None, map_text: None };
+    let Some(newest) = runtime_logs(osu_folder).pop() else {
+        return nothing;
+    };
+    let Some(text) = read_log(&newest) else {
+        return nothing;
+    };
+    match attempts_in(&text).pop() {
+        Some(a) if !a.closed => Playing { known: true, in_play: true, since: Some(a.started_at), map_text: a.map_text },
+        _ => Playing { known: true, in_play: false, since: None, map_text: None },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +252,27 @@ a line with no time at all
         );
         assert!(attempts_in("").is_empty());
         assert!(attempts_in("nothing\nlike a log\n2026-13-40 99:99:99 [verbose]: entered SoloPlayer#1").is_empty());
+    }
+
+    #[test]
+    fn the_newest_log_says_whether_a_play_is_going_on() {
+        let root = std::env::temp_dir().join(format!("oops-playing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // no logs: nothing is known, and that is not "in a play"
+        assert_eq!(playing(&root), Playing { known: false, in_play: false, since: None, map_text: None });
+        fs::create_dir_all(root.join("logs")).unwrap();
+        // the whole sample ends inside a multiplayer play
+        fs::write(root.join("logs").join("1796729547.runtime.log"), LOG).unwrap();
+        let now = playing(&root);
+        assert!(now.known && now.in_play && now.map_text.as_deref().is_some_and(|m| m.starts_with("TUYU")));
+        assert_eq!(now.since, Some(days(2026, 12, 8) * 86_400 + 11 * 3600 + 42 * 60));
+        // a newer log (lazer was started again): the old unfinished play no longer counts
+        fs::write(root.join("logs").join("1796800000.runtime.log"), "2026-12-09 07:00:00 [verbose]: X OsuScreenStack#1(depth:6) entered SoloPlayer#1\n2026-12-09 07:01:00 [verbose]: X OsuScreenStack#1(depth:5) exit from SoloPlayer#1\n").unwrap();
+        assert_eq!(playing(&root), Playing { known: true, in_play: false, since: None, map_text: None });
+        // on the results screen after a play: not in a play
+        fs::write(root.join("logs").join("1796800001.runtime.log"), "2026-12-09 07:00:00 [verbose]: X OsuScreenStack#1(depth:6) entered SoloPlayer#1\n2026-12-09 07:01:00 [verbose]: X OsuScreenStack#1(depth:6) suspended SoloPlayer#1 (waiting on SoloResultsScreen#2)\n").unwrap();
+        assert!(!playing(&root).in_play);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
