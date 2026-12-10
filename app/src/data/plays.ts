@@ -641,6 +641,8 @@ export interface SyncSummary {
   new: number;
   gone_from_lazer: number;
   to_archive: number;
+  /** with "both" as the source: what was read from osu!stable beside osu!lazer */
+  from_stable?: { plays: number; also_in_lazer: number; problem: string | null };
 }
 
 /** A new session starts after this long without a play. */

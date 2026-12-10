@@ -87,7 +87,7 @@ export async function openPlayerPicker(canCancel: boolean) {
   // the other game: a player who only has osu!stable can't get past this window without it
   const other = el("details", { class: "src-details" }, [
     el("summary", {}, ["Playing on osu!stable? Read from it instead of osu!lazer"]),
-    sourceChooser(() => void openPlayerPicker(canCancel)),
+    sourceChooser(() => void openPlayerPicker(canCancel), () => current?.username ?? null),
   ]);
   const box = el("div", { class: "pl-box" }, [
     el("h1", { id: "pl-title" }, ["Which player are you?"]),

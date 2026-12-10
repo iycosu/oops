@@ -70,7 +70,20 @@ fn lazer_stamp(app: tauri::AppHandle) -> Result<Option<String>, String> {
     if let Some(folder) = stable_folder(&app)? {
         return Ok(oops_stable_reader::stamp(&folder));
     }
-    Ok(oops_lazer_reader::stamp(&lazer::osu_folder(&app)?))
+    let lazer_now = oops_lazer_reader::stamp(&lazer::osu_folder(&app)?);
+    // "both": a new replay in osu!stable counts as a change too. Its fingerprint lists a folder of files,
+    // so it is taken at most every 20 seconds however often the screens ask.
+    if let Some(also) = also_stable(&app)? {
+        static LAST: std::sync::Mutex<Option<(std::time::Instant, std::path::PathBuf, Option<String>)>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().map_err(|e| e.to_string())?;
+        let fresh = matches!(&*last, Some((at, folder, _)) if at.elapsed().as_secs() < 20 && *folder == also.folder);
+        if !fresh {
+            *last = Some((std::time::Instant::now(), also.folder.clone(), oops_stable_reader::stamp(&also.folder)));
+        }
+        let stable = last.as_ref().and_then(|(_, _, s)| s.clone()).unwrap_or_default();
+        return Ok(lazer_now.map(|l| format!("{l}|{stable}")));
+    }
+    Ok(lazer_now)
 }
 
 /// Open a web address in the player's browser. Only the short list of
@@ -85,6 +98,20 @@ fn open_link(url: String) -> Result<(), String> {
 fn stable_folder(app: &tauri::AppHandle) -> Result<Option<std::path::PathBuf>, String> {
     let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
     Ok(oops_stable_reader::chosen_folder(&settings))
+}
+
+/// The osu!stable folder read beside osu!lazer, when "both" was chosen in Settings.
+fn also_stable(app: &tauri::AppHandle) -> Result<Option<oops_stable_reader::Also>, String> {
+    let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
+    Ok(oops_stable_reader::also_folder(&settings))
+}
+
+/// The player names found in an osu!stable folder's saved replays, most replays first, for the player to
+/// tick the ones that are theirs. Reads only. The first look reads every saved replay once.
+#[tauri::command]
+async fn stable_names(app: tauri::AppHandle, folder: String) -> Result<Value, String> {
+    let folder = std::path::PathBuf::from(folder.trim());
+    serde_json::to_value(oops_stable_reader::users(&folder, &store::data_dir(&app)?.join("stable"))?).map_err(|e| e.to_string())
 }
 
 /// Look at a folder (or, with none given, the usual place) and say whether
@@ -208,6 +235,7 @@ async fn plays_sync(
     let at = now();
     let scores = lazer_data::scores(&copy, user_id, None)?;
     let mut new = oops_db::sync_plays(&mut conn, user_id, user_id, &scores, None, at)?;
+    let mut from_lazer = scores; // every play lazer gave for this player, to tell second copies in osu!stable by
     if user_id != SIGNED_OUT_ID && username.is_some() {
         let same_name = lazer_data::users(&copy)?
             .iter()
@@ -222,6 +250,7 @@ async fn plays_sync(
                 Some(oops_db::SIGNED_OUT),
                 at,
             )?;
+            from_lazer.extend(signed_out);
         }
     }
     // Guest plays (Settings): every play of lazer's guest account, whatever name it carries, when the player
@@ -231,13 +260,39 @@ async fn plays_sync(
         if !same_name {
             let guest = lazer_data::scores(&copy, SIGNED_OUT_ID, None)?;
             new += oops_db::sync_plays(&mut conn, user_id, SIGNED_OUT_ID, &guest, Some(oops_db::GUEST), at)?;
+            from_lazer.extend(guest);
         }
     }
     // Every play started, from lazer's own logs, whether or not it left a replay. Lazer deletes its logs after
     // about a week, so they are read on every look. It never stops the plays being read: a log that can't be
     // read now is read next time.
     let _ = oops_db::sync_attempts(&mut conn, &osu);
-    serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string())
+    // "Both" in Settings: the plays osu!stable saved under this player's names are read as well and filed
+    // under the same player. A play osu!lazer has too is kept once, as lazer's. A stable folder that can't
+    // be read never stops lazer's plays being read: the screens are told what went wrong.
+    let mut stable_note: Option<(i64, i64, Option<String>)> = None;
+    if let Some(also) = also_stable(&app)? {
+        let names = also.names.unwrap_or_else(|| username.iter().cloned().collect());
+        let data = store::data_dir(&app)?;
+        stable_note = Some(match oops_stable_reader::scores_named(&also.folder, &data.join("stable"), &data.join("archive"), &names) {
+            Ok(found) => {
+                let (keep, repeats) = oops_stable_reader::split_repeats(found, &from_lazer);
+                // a second copy the app took in earlier, before lazer had the play: taken out again
+                // (never a file lazer itself lists: that row is lazer's play)
+                let lazer_files: std::collections::HashSet<&str> = from_lazer.iter().map(|s| s.replay_hash.as_str()).collect();
+                let twins: Vec<String> = repeats.iter().filter(|s| !lazer_files.contains(s.replay_hash.as_str())).map(|s| s.replay_hash.clone()).collect();
+                oops_db::forget_plays(&mut conn, &twins)?;
+                new += oops_db::sync_plays(&mut conn, user_id, oops_db::FROM_STABLE, &keep, None, at)?;
+                (keep.len() as i64, repeats.len() as i64, None)
+            }
+            Err(e) => (0, 0, Some(e)),
+        });
+    }
+    let mut out = serde_json::to_value(oops_db::summary(&conn, user_id, new)?).map_err(|e| e.to_string())?;
+    if let Some((kept, repeats, problem)) = stable_note {
+        out["from_stable"] = serde_json::json!({ "plays": kept, "also_in_lazer": repeats, "problem": problem });
+    }
+    Ok(out)
 }
 
 /// Every play the app has for the chosen player, newest first.
@@ -644,6 +699,7 @@ pub fn run() {
             lazer_players,
             lazer_stamp,
             stable_check,
+            stable_names,
             attempts_list,
             lazer_playing,
             hotkey_reload,

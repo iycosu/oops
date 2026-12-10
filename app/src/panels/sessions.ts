@@ -733,6 +733,8 @@ export async function refreshPlays() {
     if (fingerprint(plays) !== before || !q("#sb-body").hasChildNodes() || !plays.length) paint();
     summarise();
     if (result.new) status(`${num(result.new)} new ${result.new === 1 ? "play" : "plays"}`);
+    // "both" as the source: osu!stable not being readable never stops osu!lazer's plays, so say it here
+    if (result.from_stable?.problem) status(`osu!stable could not be read, so its plays may be missing: ${result.from_stable.problem}`);
     reloadAttempts(); // a saved play turns its attempt into a play
   } catch (err) {
     // osu!lazer couldn't be read: still show what the app already has
@@ -847,6 +849,8 @@ export function initSessions(panel: HTMLElement) {
   );
   sortDown = true; // the list of all plays starts newest first
   paint();
+  // the source changed without the player changing (osu!lazer to both, or the names ticked for osu!stable)
+  document.addEventListener("oops:source-changed", () => void refreshPlays());
   document.addEventListener("oops:player-changed", () => {
     judgeRun++; // judging belongs to the player it was started for
     ppRun++;

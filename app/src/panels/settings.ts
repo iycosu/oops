@@ -135,7 +135,7 @@ export async function initSettings(panel: HTMLElement) {
   sourceNote.className = "hint";
   sourceNote.textContent = "After a change, oO!ps asks which player you are again.";
   // a new source has its own players: the player must be chosen again, with no way round it
-  sourceBox.append(sourceHead, sourceNote, sourceChooser(() => void openPlayerPicker(false)));
+  sourceBox.append(sourceHead, sourceNote, sourceChooser(() => void openPlayerPicker(false), () => currentPlayer()?.username ?? null));
 
   // The "next map" hotkey for a pasted training session
   const hotkeyBox = document.createElement("section");
