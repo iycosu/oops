@@ -35,6 +35,8 @@ export interface LibraryMap {
   artist: string | null;
   title: string | null;
   difficulty_name: string | null;
+  /** who made the map; missing or null until the library was read again after app 0.3.1, and from a lazer database that does not say */
+  mapper?: string | null;
   bpm: number | null;
   length_ms: number | null;
   status: number | null;

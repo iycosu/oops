@@ -12,7 +12,7 @@ import { PLAN_FORMAT } from "./plan";
 /** What the prompts were last checked against. Change these only after reading the prompts again. */
 export const DESCRIBES = {
   /** the database's format number (PRAGMA user_version in src-tauri/db) */
-  data_format: 15,
+  data_format: 16,
   /** the pasted-session format number */
   session_format: 1,
   /** the core's own version (core/oops.py) */
@@ -154,7 +154,8 @@ levels: the player's levels now and their history.
   expectation resting on an early level.
 
 library: every beatmap in the player's osu!lazer library, played or not.
-  map_hash (key), beatmap_id, artist, title, difficulty_name, bpm, length_ms,
+  map_hash (key), beatmap_id, artist, title, difficulty_name, mapper (who made
+  the map; NULL where the app has not read it yet), bpm, length_ms,
   status (lazer's number for the map's state on the website: 1 ranked,
   2 approved, 4 loved, others unranked), stars (without mods),
   bpm_min and bpm_max (the lowest and highest tempo between the map's first
@@ -216,9 +217,9 @@ READING THE DATA
   gives a rough idea of how far a failed or quit try got. Rough only: pauses
   count as time played, and attempts carry no mods, so a try under a rate mod
   (Double Time, Half Time) does not compare with the listed length.
-- Mappers. The mapper's name is in attempts.map_text ("Artist - Title (Mapper)
-  [Difficulty]"), so only for maps the player has started. The library table
-  has artist, title and difficulty only.
+- Mappers. library.mapper has the mapper of every map in the library, played
+  or not. attempts.map_text also names it ("Artist - Title (Mapper)
+  [Difficulty]") for maps the player has started.
 - One release at a time. Before using levels and map ratings together, check
   that levels.stamp, trainer_maps.stamp and judged.stamp name the same release.
   After a model update the app clears the old numbers, so the usual sign is

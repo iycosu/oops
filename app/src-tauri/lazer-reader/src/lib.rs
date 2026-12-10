@@ -353,6 +353,8 @@ pub struct Beatmap {
     pub difficulty_name: Option<String>,
     pub artist: Option<String>,
     pub title: Option<String>,
+    /// who made the map, as lazer names them; None when this database does not say
+    pub mapper: Option<String>,
     pub bpm: Option<f64>,
     pub length_ms: Option<f64>,
     /// lazer's own number for the map's status on the osu! website (1 ranked, 2 approved, 4 loved ...)
@@ -389,6 +391,7 @@ pub fn beatmaps(realm_copy: &Path) -> Result<Vec<Beatmap>, String> {
                 difficulty_name: t.beatmap.str(m, "DifficultyName"),
                 artist: None,
                 title: None,
+                mapper: None,
                 bpm: Some(t.beatmap.dbl(m, "BPM")),
                 length_ms: Some(t.beatmap.dbl(m, "Length")),
                 status: t.beatmap.has("Status").then(|| t.beatmap.int(m, "Status")),
@@ -398,6 +401,14 @@ pub fn beatmaps(realm_copy: &Path) -> Result<Vec<Beatmap>, String> {
             if let Some(r) = t.meta.linked(meta_link) {
                 b.artist = t.meta.str(r, "Artist");
                 b.title = t.meta.str(r, "Title");
+                // the mapper is a user record of its own that the map's details point at. Not asked for
+                // in COLUMNS: a database without it still reads, and the mapper is then not known.
+                if t.meta.has("Author") && t.user.has("Username") {
+                    let author = t.meta.int(r, "Author");
+                    if let Some(u) = t.user.linked(author) {
+                        b.mapper = t.user.str(u, "Username").filter(|n| !n.is_empty());
+                    }
+                }
             }
             out.push(b);
         }
@@ -742,6 +753,21 @@ mod tests {
         assert!(found * 100 >= linked * 95, "{found} of {linked}");
         assert!(maps.iter().filter(|m| m.status == Some(1)).count() > 100, "ranked maps carry their status");
         assert!(maps.iter().any(|m| m.stars.is_some() && m.title.is_some()));
+        // the mapper of nearly every map is known, and there are many different ones
+        let with_mapper = maps.iter().filter(|m| m.mapper.is_some()).count();
+        assert!(with_mapper * 100 >= maps.len() * 95, "{with_mapper} of {} maps have a mapper", maps.len());
+        let mappers: std::collections::HashSet<_> = maps.iter().filter_map(|m| m.mapper.as_deref()).collect();
+        assert!(mappers.len() > 50, "only {} mappers", mappers.len());
+        // lazer's own log names a map "Artist - Title (mapper) [difficulty]": the library gives the same
+        // mapper for maps the test data's logs name
+        let logged = ["Doxx & Feint - The Pink Fields (Bearizm) [Divine]", "Yooh - LegenD. (Flask) [ReoLen's InfinitE.]", "Thaehan - Ohayou ! (azamaki) [Glorious Morning]"];
+        let named: std::collections::HashSet<String> = maps
+            .iter()
+            .filter(|m| m.mapper.is_some())
+            .map(|m| format!("{} - {} ({}) [{}]", m.artist.clone().unwrap_or_default(), m.title.clone().unwrap_or_default(), m.mapper.clone().unwrap(), m.difficulty_name.clone().unwrap_or_default()))
+            .collect();
+        let found = logged.iter().filter(|l| named.contains(**l)).count();
+        assert!(found >= 2, "{found} of the logged names were found in the library");
     }
 
     #[test]

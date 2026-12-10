@@ -1486,6 +1486,7 @@ mod tests {
             difficulty_name: None,
             artist: None,
             title: None,
+            mapper: None,
             bpm: None,
             length_ms: None,
             status: Some(1),

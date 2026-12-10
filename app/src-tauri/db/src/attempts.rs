@@ -261,6 +261,7 @@ mod tests {
             map_hash: hash.into(),
             artist: Some(artist.into()),
             title: Some(title.into()),
+            mapper: None,
             difficulty_name: Some(difficulty.into()),
             map_md5: None,
             beatmap_id: Some(if hash == "other" { 4242 } else { 0 }),
