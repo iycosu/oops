@@ -25,7 +25,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -372,6 +372,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 16 {
+        // Who made each library map (iyc, 2026-12-10: "the mapper for every map"). NULL until the
+        // library is next read from lazer, and for a map whose lazer database does not say.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE library ADD COLUMN mapper TEXT;
+             PRAGMA user_version = 16;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -383,6 +393,8 @@ pub struct LibraryRow {
     pub artist: Option<String>,
     pub title: Option<String>,
     pub difficulty_name: Option<String>,
+    /// who made the map; None until the library was read again after the update that added it
+    pub mapper: Option<String>,
     pub bpm: Option<f64>,
     pub length_ms: Option<f64>,
     pub status: Option<i64>,
@@ -407,14 +419,14 @@ pub fn sync_library(conn: &mut Connection, maps: &[oops_lazer_reader::Beatmap]) 
     {
         let mut put = tx
             .prepare(
-                "INSERT INTO library (map_hash, map_md5, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars, in_lazer)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)
+                "INSERT INTO library (map_hash, map_md5, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars, mapper, in_lazer)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)
                  ON CONFLICT(map_hash) DO UPDATE SET map_md5 = ?2, beatmap_id = ?3, artist = ?4, title = ?5, difficulty_name = ?6,
-                   bpm = ?7, length_ms = ?8, status = ?9, stars = ?10, in_lazer = 1",
+                   bpm = ?7, length_ms = ?8, status = ?9, stars = ?10, mapper = coalesce(?11, mapper), in_lazer = 1",
             )
             .map_err(|e| e.to_string())?;
         for m in maps {
-            put.execute(rusqlite::params![m.map_hash, m.map_md5, m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.status, m.stars])
+            put.execute(rusqlite::params![m.map_hash, m.map_md5, m.beatmap_id, m.artist, m.title, m.difficulty_name, m.bpm, m.length_ms, m.status, m.stars, m.mapper])
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -542,7 +554,7 @@ pub fn trainer_rows(conn: &Connection, stamp: &str, statuses: &[i64]) -> Result<
     let trainer_statuses = status_list(statuses);
     let mut q = conn
         .prepare(&format!(
-            "SELECT map_hash, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars FROM library
+            "SELECT map_hash, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars, mapper FROM library
              WHERE in_lazer = 1 AND trimmed = 0 AND status IN {trainer_statuses}"
         ))
         .map_err(|e| e.to_string())?;
@@ -558,6 +570,7 @@ pub fn trainer_rows(conn: &Connection, stamp: &str, statuses: &[i64]) -> Result<
                 length_ms: r.get(6)?,
                 status: r.get(7)?,
                 stars: r.get(8)?,
+                mapper: r.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1832,12 +1845,21 @@ mod tests {
             difficulty_name: Some("Insane".into()),
             artist: Some("a".into()),
             title: Some("t".into()),
+            mapper: None,
             bpm: Some(180.0),
             length_ms: Some(90000.0),
             status: Some(status),
             stars: Some(5.1),
         };
         assert_eq!(sync_library(&mut conn, &[map("aa", 1), map("bb", 2), map("cc", 4)]).unwrap(), 3);
+        // the mapper comes with the library, and a later reading that does not know it keeps it
+        let by = |name: Option<&str>| oops_lazer_reader::Beatmap { mapper: name.map(str::to_string), ..map("aa", 1) };
+        let mapper_of_aa = |conn: &Connection| trainer_rows(conn, "s1", &COUNTING_STATUSES).unwrap().0.into_iter().find(|m| m.map_hash == "aa").unwrap().mapper;
+        assert_eq!(mapper_of_aa(&conn), None);
+        sync_library(&mut conn, &[by(Some("Sotarks")), map("bb", 2), map("cc", 4)]).unwrap();
+        assert_eq!(mapper_of_aa(&conn).as_deref(), Some("Sotarks"));
+        sync_library(&mut conn, &[by(None), map("bb", 2), map("cc", 4)]).unwrap();
+        assert_eq!(mapper_of_aa(&conn).as_deref(), Some("Sotarks"));
         let mods = vec!["".to_string(), "HD".to_string()];
         // the loved map is not scored; no mod comes before HD
         let ranked = COUNTING_STATUSES;
