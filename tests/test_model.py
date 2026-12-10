@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "core" / "cli.py"
 DATA = os.environ.get("OOPS_TEST_DATA")
-REFERENCE = Path(DATA) / "reference" / "fit-v15" if DATA else None
+REFERENCE = Path(DATA) / "reference" / "fit-v15-reduced" if DATA else None
 HAVE_REFERENCE = bool(REFERENCE) and (REFERENCE / "reference.json").is_file()
 
 
@@ -22,12 +22,12 @@ def call(*args):
 
 
 def test_the_release_is_plain_data_and_the_core_names_it():
-    folder = ROOT / "core" / "release" / "fit-v15"
+    folder = ROOT / "core" / "release" / "fit-v15-reduced"
     assert sorted(f.name for f in folder.iterdir()) == ["boards.json", "mods.json", "rulers.json", "skills.json"]
     for f in folder.iterdir():
         json.loads(f.read_text(encoding="utf-8"))
     code, out = call("version")
-    assert code == 0 and out["stamp"]["model"] == "fit v15"
+    assert code == 0 and out["stamp"]["model"] == "fit v15 reduced"
     assert out["stamp"]["core_version"].count(".") == 2
     assert "fit v15" in out["stamp_text"] and "numpy" in out["stamp_text"]
 
@@ -37,14 +37,14 @@ def test_no_replay_or_beatmap_is_in_the_repository():
     assert not [f for f in tracked if f.lower().endswith((".osr", ".osu", ".realm"))]
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15 is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15-reduced is not set")
 def test_the_reference_check_passes():
     code, out = call("reference-check", "--reference", str(REFERENCE), "--maps", str(REFERENCE / "maps"))
     assert code == 0 and out["passed"] is True, out
     assert out["log"][-1] == "REFERENCE CHECK PASSED"
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15 is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15-reduced is not set")
 def test_the_reference_check_fails_when_a_number_is_changed(tmp_path):
     import shutil
 
@@ -141,7 +141,7 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert general["enough"] is False and lv["min_plays"] == 20
     # the leaderboard number (the decaying sum) is the core's own, with its settings from the release
     board = general["leaderboard"]
-    rule = json.loads((ROOT / "core" / "release" / "fit-v15" / "boards.json").read_text())["leaderboard"]
+    rule = json.loads((ROOT / "core" / "release" / "fit-v15-reduced" / "boards.json").read_text())["leaderboard"]
     assert (board["decay"], board["best_play_per"], board["value_field"]) == (rule["decay"], rule["best_play_per"], rule["value_field"])
     # a play enters the list with its own value (core 1.0.20: the 1% per miss rule is cut from the lists, iyc 2026-12-09)
     assert board["value_field"] == "value"
@@ -210,11 +210,12 @@ def test_a_map_can_be_scored_on_its_own_with_every_field():
     entry = out["entry"]
     assert code == 0 and entry["scored"] and entry["key"][1] == "HDDT" and "1.25" in entry["key"][2]
     assert entry["notes_detail"] == "all" and len(entry["notes"]) > 100
-    assert len(entry["notes"]["hard_aim"]) == len(entry["notes"]["note_idx"])
+    # fit v15 reduced has one ruler for all misses: one number per note, not five
+    assert len(entry["notes"]["hard_any"]) == len(entry["notes"]["note_idx"]) and "hard_aim" not in entry["notes"]
     # what the screens need for points and miss chances comes with it, from the release
     assert out["points"]["per_level"] > 100 and out["points"]["reference_level"] < 0
-    assert out["kinds"] == ["aim", "ssaim", "tap", "stream", "read"]
-    assert out["kinds_of_board"]["aim"] == ["aim", "ssaim"] and len(out["board_list"]) == 9
+    assert out["kinds"] == ["any"]
+    assert out["kinds_of_board"]["aim"] == ["any"] and len(out["board_list"]) == 9
     # the same map from a replay's own mods
     code, same = call("map", "--map", str(data / pick["map_file"]), "--replay", str(data / pick["replay_file"]), "--cache", "unused")
     assert code == 0 and same["entry"]["scored"] and same["entry"]["key"][0] == entry["key"][0]
@@ -259,3 +260,23 @@ def test_trend_figures_come_from_the_core(tmp_path):
     for name in ("few", "none"):
         t = out["series"][name]
         assert t["enough"] is False and t["per_month"] is None and t["latest"] is None and t["best"] is None
+
+
+def test_the_trainer_keeps_the_alike_numbers_and_the_release_rule_matches_the_worked_pairs():
+    """Round 13: the numbers for how alike two maps are travel with a map's rating, and the release's rule on
+    them gives the distances the model session worked out (reference/alike-pairs.json in the test data)."""
+    sys.path.insert(0, str(ROOT / "core"))
+    import cli
+    import oops
+
+    entry = {"scored": True, "map_level": {"aim": 512.34}, "counts": {"aim": True}, "map_level_low_confidence": {}, "alike": {"notes": 7}}
+    assert cli.trainer_summary(entry)["alike"] == {"notes": 7}
+    assert "alike" not in cli.trainer_summary({**entry, "alike": None})
+    if not HAVE_REFERENCE or not (REFERENCE / "alike-pairs.json").is_file():
+        pytest.skip("OOPS_TEST_DATA with reference/fit-v15-reduced/alike-pairs.json is not set")
+    rel = cli.release()
+    pairs = json.loads((REFERENCE / "alike-pairs.json").read_text())
+    pairs = pairs["pairs"] if isinstance(pairs, dict) else pairs
+    assert len(pairs) == 12
+    for p in pairs:
+        assert abs(oops.alike_distance(p["a"], p["b"], rel) - p["distance"]) < 1e-5

@@ -22,6 +22,8 @@ def kind_shares(rows, y, read, skills_result):
 def play_values(judged, skills_result, read, sliders, table, rel, B, kind=None):
     rows, y, q, reached = play_arrays(judged, read); n = len(y); KINDS = rel['kinds']; SK = B['skill_boards']; KSET = B['kinds_of_board']; EF = B['evidence_fraction']; floor = B['claim_floor']; MK = B['slider_marks']; out = {}
     if kind is None: kind = kind_shares(rows, y, read, skills_result)
+    shares = kind   # the five kinds of a miss as they looked in the replay: kept in the play's record as a diagnosis
+    if list(KINDS) == ['any']: kind = np.asarray(kind, float).sum(1, keepdims=True)   # the reduced fit v15: one ruler for all misses, so a miss counts for a board by the board's claim on the note, whatever the miss looked like
     CM = read['claim_miss'].astype(float); CT = read['claim_timing'].astype(float); first = np.zeros(n, bool); first[0] = True; fac, b3 = E.speed_factor(read['r10'], first, B['speed_claim'])
     by = {x['note_idx']: x for x in judged['notes']}; srow = [by[i] for i in sliders['note_idx']]; tail = np.array([float(x['tail_dropped'] or 0) for x in srow]); tmiss = np.array([float(x['ticks_missed'] or 0) for x in srow]); ticks = np.asarray(sliders['ticks'], float)
     sl_lost = float((MK['tail'] * tail + MK['tick'] * tmiss).sum()); sl_marks = float((MK['tail'] + MK['tick'] * ticks).sum())
@@ -38,4 +40,4 @@ def play_values(judged, skills_result, read, sliders, table, rel, B, kind=None):
         if name == 'Speed': out[name]['bpm_of_claims'] = float((wm[on] * b3[on]).sum() / max(wm[on].sum(), 1e-9))
     if n >= 3: finish('General', float(np.where(y, 1.0, 1 - q).sum()) + sl_lost, float(n), float(y.sum()), B['min_claims']['default']); out['General']['slider_marks'] = sl_marks
     if len(srow) >= 20: finish('Slider tech', sl_lost + MKH * hlost, sl_marks + MKH * float(hd.sum()), float(tail.sum() + tmiss.sum() + (y[hd].sum() if MKH else 0.0)), B['min_claims']['slider_tech'])
-    return dict(format_version=PLAY_FORMAT_VERSION, boards=out, kind=kind, complete=bool(reached.all()))
+    return dict(format_version=PLAY_FORMAT_VERSION, boards=out, kind=shares, complete=bool(reached.all()))

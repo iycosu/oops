@@ -113,6 +113,7 @@ def expected_marks(read, sliders, rel, B, t_real_ms, ez=False, play=None, halves
     if SMODE == 'clean': SCL = None; SRC = None
     TPS = [tparts(v) for v in G] if SCL is not None else None; PALL = (chain(TPS) if SMODE == 'chain' else forward(TPS)) if SCL is not None else None
     KMS = np.zeros((len(KINDS), len(G)))   # the misses expected of each kind (fit v15: the anchors are sized per kind on the misses made); handed out with the halves
+    CMR = bool(B.get('carried_misses_read')); NZC = len(rel['inputs']['in_log']) + len(rel['inputs']['in_raw']); WMC = np.array([np.array(rel['miss'][k]['w'])[NZC:NZC + 3] for k in KINDS])   # per kind: the weights of 'the note 1 / 2 / 3 back was missed'
     HALF = np.zeros((2, len(G)))   # the misses expected of every other note (the two halves the shared timing line is sized on); handed out only when asked
     for gi, v in enumerate(G):
         sd, Ea, Eh = TPS[gi] if TPS is not None else tparts(v); P = _sig(ETA - v) if PALL is None else PALL[gi]; pa = np.zeros(n)
@@ -130,7 +131,11 @@ def expected_marks(read, sliders, rel, B, t_real_ms, ez=False, play=None, halves
                 num, cnt = band(cP, lo, hi); x = np.where(cnt > 0, num / np.maximum(cnt, 1), 0.0) if not wipe else num / (hi - lo + 1)
                 if wipe: x[fresh] = 0
                 Mx[:, c_] = x / MS[1 + c_]
-            E2 = ETA - v + X @ WC[:, 6:].T + Mx @ WC[:, 1:6].T; P = (1 - m1)[:, None] * _sig(E2) + m1[:, None] * _sig(E2 + WC[:, 0] / MS[0]); pa = 1 - np.prod(1 - P, 1)
+            E2 = ETA - v + X @ WC[:, 6:].T + Mx @ WC[:, 1:6].T
+            if CMR:   # the reduced fit v15: the rulers' own inputs 'the note 1, 2, 3 back was missed' are read too (they were left out before: the twins fault found 2026-12-09). They are not wiped after a break, as in the fit
+                p1 = np.r_[0.0, pa[:-1]]; p2 = np.r_[0.0, 0.0, pa[:-2]][:n]; p3 = np.r_[0.0, 0.0, 0.0, pa[:-3]][:n]; E2 = E2 + p2[:, None] * WMC[:, 1][None, :] + p3[:, None] * WMC[:, 2][None, :]
+                P = (1 - p1)[:, None] * _sig(E2) + p1[:, None] * _sig(E2 + WMC[:, 0][None, :] + (~fresh).astype(float)[:, None] * (WC[:, 0] / MS[0])[None, :]); pa = 1 - np.prod(1 - P, 1)
+            else: P = (1 - m1)[:, None] * _sig(E2) + m1[:, None] * _sig(E2 + WC[:, 0] / MS[0]); pa = 1 - np.prod(1 - P, 1)
         anyp = 1 - np.prod(1 - P, 1); HALF[0, gi] = anyp[::2].sum(); HALF[1, gi] = anyp[1::2].sum(); stp = _stepc(sd, 0.0, w3, w1, w5, MIX); gen_ = 1 - (1 - anyp) * stp; OUT['General'][gi] = float(gen_.sum()); HEADS[gi] = float(gen_[hd].sum()); KMS[:, gi] = P.sum(0)
         for name, (ks, wm, wt) in BW.items():
             p = np.clip(P[:, ks].sum(1), 0, 0.999)

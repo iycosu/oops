@@ -326,3 +326,25 @@ Decided by iyc 2026-12-06 and 2026-12-07: measured against the player's own midd
 ## Core 1.0.20 (2026-12-09, the app session's round 12: the 1% per miss rule is cut from the lists)
 
 Decided by iyc 2026-12-09 01:59 ("i dont need to see the numbers just cut it"). Release fit v15's `boards.leaderboard.value_field` is `value` (it was `value_with_miss_rule`): in `levels`, a play enters `leaderboard.ranked` with its value, and the total and the series follow. No code changed; the core's version is raised because an output changed. Names and meanings kept: a ranked entry's `value`, `value_before_rule` (now the same number) and `misses`; a play record's `value`, `value_before_rule` and `value_with_miss_rule` (still what the rule would give; nothing reads it); `boards.one_percent_per_miss_past` stays in the release file and feeds only that field. Play values, map levels and display levels do not change.
+
+## Core 1.0.21, release fit v15 reduced (2026-12-09)
+
+Decided by iyc 2026-12-09: "we will adopt one miss ruler" (10:58), named "v15 reduced, the unreduced" (11:01), "yes release build" (11:45), the sized boards "yes they stand" (20:32). The release folder is `release/fit-v15-reduced`. Release fit v15 stays in `release/fit-v15` and gives the values it gave (its reference plays were written again only for the core version they carry).
+
+What a release can now say, and what the core does with it:
+
+- **One ruler for all misses.** `rulers.json` `kinds` is `["any"]` and `miss` holds one ruler, `any` (fit v15's any-miss ruler; no input dropped). `boards.json` `kinds_of_board` gives every board `["any"]`, and `anchors` holds `any` and `timing`. With such a release a miss counts for a board by the board's claim on the note, whatever the miss looked like.
+- **`carried_misses_read: true`** (boards.json). The expected misses read the ruler's own inputs "the note 1 / 2 / 3 back was missed". Before, the yes-or-no input for the note before and the inputs for the notes 2 and 3 back were left out of what the boards expect (found 2026-12-09). The three are not wiped after a break, as in the fit.
+- **`map_alike`** (boards.json): the rule for how alike two maps are (the app's round 13), with its fixed spreads and weights. The app applies it itself (iyc 2026-12-09 20:22 "1. yes in the app"); `oops.alike_distance(a, b, release)` is the core's own working of it. `reference/alike-pairs.json` holds worked pairs: two maps' numbers and the distance, to test the app's arithmetic against.
+
+Fields that change with release fit v15 reduced:
+
+| Where | Field | What it is now |
+|---|---|---|
+| `score_map`, each note | `hard_any` | the level at which a miss on the note is a coin flip, read clean. It takes the place of `hard_aim`, `hard_ssaim`, `hard_tap`, `hard_stream`, `hard_read`, which this release does not give |
+| `score_map` | `alike` | new, only when the release has `map_alike`: `levels` (the map's level per board id, null where the map has none), `shares` (per skill board id: the board's claims over the map's number of notes), `speed_tap_bpm` (the tap rate of the notes Speed claims, in BPM as 1/4 notes; null when Speed claims nothing), `speed_counts`, `notes`. Keep it with the map's rating |
+| `score_play`, each note | `kind_aim` ... `kind_read` | unchanged: the five kinds of a miss as it looked in the replay. With this release they are a diagnosis only and are not used for any level |
+| `score_play` `stats`, Reading | `by_hard` | grouped by `hard_any` |
+| `score_play` `stats`, `reading.comfort` and `skill_stats` `reading.ar_comfort` | | worked out on the one ruler |
+
+Values: every board value changes a little (the boards were sized again). A play with many misses can fall a lot on a skill board, because every miss on a note the board claims now counts there.

@@ -55,7 +55,7 @@ jobs:
           grep -q '"numpy":"2.5.3"' core-version.txt
           grep -q '"pp_lazer_version":"20' core-version.txt
           # the model's release must be inside the packed program and load there
-          grep -q '"model":"fit v15"' core-version.txt
+          grep -q '"model":"fit v15 reduced"' core-version.txt
           # the pp calculation is a translation of osu!'s MIT-licensed code; its notice travels with the program
           cp core/lazerpp/NOTICE.md app/src-tauri/core-dist/oops-core/LAZERPP-NOTICE.md
           du -sh app/src-tauri/core-dist/oops-core
@@ -89,12 +89,12 @@ jobs:
         shell: bash
         working-directory: .
         run: |
-          if [ ! -d test-data/reference/fit-v15 ]; then
+          if [ ! -d test-data/reference/fit-v15-reduced ]; then
             echo "::warning::The model's reference check did NOT run: the TEST_DATA_TOKEN secret is not set. The app will say this build was not checked."
             exit 0
           fi
           app/src-tauri/core-dist/oops-core/oops-core.exe reference-check \
-            --reference test-data/reference/fit-v15 --maps test-data/reference/fit-v15/maps | tee reference-check.json
+            --reference test-data/reference/fit-v15-reduced --maps test-data/reference/fit-v15-reduced/maps | tee reference-check.json
           grep -q '"passed":true' reference-check.json
           cp reference-check.json app/src-tauri/core-dist/oops-core/_internal/reference-check.json
           app/src-tauri/core-dist/oops-core/oops-core.exe version | grep -q '"reference_check":{"ok":true,"passed":true'
