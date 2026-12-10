@@ -389,8 +389,15 @@ pub struct LibraryRow {
     pub stars: Option<f64>,
 }
 
-/// Statuses whose plays count toward levels (ranked, approved): the trainer only looks at these maps.
-const TRAINER_STATUSES: &str = "(1, 2)";
+/// lazer's numbers for ranked and approved: the statuses whose plays always count toward levels.
+pub const COUNTING_STATUSES: [i64; 2] = [1, 2];
+
+/// The statuses the trainer looks at, as SQL: `(1, 2)`. The caller passes ranked and approved plus
+/// whatever the player added in Settings; an empty list means ranked and approved.
+fn status_list(statuses: &[i64]) -> String {
+    let s = if statuses.is_empty() { &COUNTING_STATUSES[..] } else { statuses };
+    format!("({})", s.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))
+}
 
 /// Bring the list of maps in lazer's library up to date. Maps no longer in
 /// lazer are kept but marked. Returns how many maps lazer has now.
@@ -470,12 +477,13 @@ pub fn save_tempo(conn: &mut Connection, read: &[(String, Option<(f64, f64)>)]) 
 /// Up to `limit` (map, mods) pairs the trainer has no level for yet under
 /// this stamp: every map under the first mod combination before any map
 /// under the second, so no-mod suggestions are ready first.
-pub fn library_to_score(conn: &Connection, stamp: &str, mods: &[String], limit: i64) -> Result<Vec<(String, String)>, String> {
+pub fn library_to_score(conn: &Connection, stamp: &str, mods: &[String], limit: i64, statuses: &[i64]) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
+    let trainer_statuses = status_list(statuses);
     let mut find = conn
         .prepare(&format!(
             "SELECT l.map_hash FROM library l
-             WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {TRAINER_STATUSES}
+             WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {trainer_statuses}
                AND NOT EXISTS (SELECT 1 FROM trainer_maps t WHERE t.map_hash = l.map_hash AND t.mods = ?1 AND t.stamp = ?2)
              LIMIT ?3"
         ))
@@ -496,9 +504,10 @@ pub fn library_to_score(conn: &Connection, stamp: &str, mods: &[String], limit: 
 }
 
 /// How many (map, mods) pairs wait for the trainer, and how many there are in all.
-pub fn library_remaining(conn: &Connection, stamp: &str, mods: &[String]) -> Result<(i64, i64), String> {
+pub fn library_remaining(conn: &Connection, stamp: &str, mods: &[String], statuses: &[i64]) -> Result<(i64, i64), String> {
+    let trainer_statuses = status_list(statuses);
     let maps: i64 = conn
-        .query_row(&format!("SELECT COUNT(*) FROM library WHERE in_lazer = 1 AND trimmed = 0 AND status IN {TRAINER_STATUSES}"), [], |r| r.get(0))
+        .query_row(&format!("SELECT COUNT(*) FROM library WHERE in_lazer = 1 AND trimmed = 0 AND status IN {trainer_statuses}"), [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
     let mut done = 0;
     for m in mods {
@@ -506,7 +515,7 @@ pub fn library_remaining(conn: &Connection, stamp: &str, mods: &[String]) -> Res
             .query_row(
                 &format!(
                     "SELECT COUNT(*) FROM trainer_maps t JOIN library l ON l.map_hash = t.map_hash
-                     WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {TRAINER_STATUSES} AND t.mods = ?1 AND t.stamp = ?2"
+                     WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {trainer_statuses} AND t.mods = ?1 AND t.stamp = ?2"
                 ),
                 rusqlite::params![m, stamp],
                 |r| r.get(0),
@@ -528,12 +537,13 @@ pub fn save_trainer_map(conn: &Connection, map_hash: &str, mods: &str, stamp: &s
     Ok(())
 }
 
-/// The trainer's maps: every counting map still in lazer, and each (map, mods, summary) scored under this stamp.
-pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, Vec<(String, String, String)>), String> {
+/// The trainer's maps: every map of these statuses still in lazer, and each (map, mods, summary) scored under this stamp.
+pub fn trainer_rows(conn: &Connection, stamp: &str, statuses: &[i64]) -> Result<(Vec<LibraryRow>, Vec<(String, String, String)>), String> {
+    let trainer_statuses = status_list(statuses);
     let mut q = conn
         .prepare(&format!(
             "SELECT map_hash, beatmap_id, artist, title, difficulty_name, bpm, length_ms, status, stars FROM library
-             WHERE in_lazer = 1 AND trimmed = 0 AND status IN {TRAINER_STATUSES}"
+             WHERE in_lazer = 1 AND trimmed = 0 AND status IN {trainer_statuses}"
         ))
         .map_err(|e| e.to_string())?;
     let library = q
@@ -556,7 +566,7 @@ pub fn trainer_rows(conn: &Connection, stamp: &str) -> Result<(Vec<LibraryRow>, 
     let mut q = conn
         .prepare(&format!(
             "SELECT t.map_hash, t.mods, t.summary FROM trainer_maps t JOIN library l ON l.map_hash = t.map_hash
-             WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {TRAINER_STATUSES} AND t.stamp = ?1"
+             WHERE l.in_lazer = 1 AND l.trimmed = 0 AND l.status IN {trainer_statuses} AND t.stamp = ?1"
         ))
         .map_err(|e| e.to_string())?;
     let maps = q
@@ -1770,20 +1780,34 @@ mod tests {
         assert_eq!(sync_library(&mut conn, &[map("aa", 1), map("bb", 2), map("cc", 4)]).unwrap(), 3);
         let mods = vec!["".to_string(), "HD".to_string()];
         // the loved map is not scored; no mod comes before HD
-        assert_eq!(library_remaining(&conn, "s1", &mods).unwrap(), (4, 4));
-        let first = library_to_score(&conn, "s1", &mods, 3).unwrap();
+        let ranked = COUNTING_STATUSES;
+        assert_eq!(library_remaining(&conn, "s1", &mods, &ranked).unwrap(), (4, 4));
+        // with nothing named it is ranked and approved all the same
+        assert_eq!(library_remaining(&conn, "s1", &mods, &[]).unwrap(), (4, 4));
+        let first = library_to_score(&conn, "s1", &mods, 3, &ranked).unwrap();
         assert_eq!(first.len(), 3);
         assert_eq!(first.iter().filter(|(_, m)| m.is_empty()).count(), 2);
         for (hash, m) in &first {
             save_trainer_map(&conn, hash, m, "s1", "{}", 5).unwrap();
         }
-        assert_eq!(library_remaining(&conn, "s1", &mods).unwrap(), (1, 4));
-        assert_eq!(library_to_score(&conn, "s1", &mods, 9).unwrap().len(), 1);
+        assert_eq!(library_remaining(&conn, "s1", &mods, &ranked).unwrap(), (1, 4));
+        assert_eq!(library_to_score(&conn, "s1", &mods, 9, &ranked).unwrap().len(), 1);
+        // the player adds loved maps in Settings: the loved map joins, and it waits beside the one left
+        let with_loved = [1, 2, 4];
+        assert_eq!(library_remaining(&conn, "s1", &mods, &with_loved).unwrap(), (3, 6));
+        let more = library_to_score(&conn, "s1", &mods, 9, &with_loved).unwrap();
+        assert_eq!(more.iter().filter(|(h, _)| h == "cc").count(), 2);
+        assert_eq!(trainer_rows(&conn, "s1", &with_loved).unwrap().0.len(), 3);
+        // taken out again, its rating stays stored but out of sight
+        save_trainer_map(&conn, "cc", "", "s1", "{}", 6).unwrap();
+        let (library, maps) = trainer_rows(&conn, "s1", &ranked).unwrap();
+        assert_eq!((library.len(), maps.iter().any(|(h, _, _)| h == "cc")), (2, false));
+        assert_eq!(trainer_rows(&conn, "s1", &with_loved).unwrap().1.iter().filter(|(h, _, _)| h == "cc").count(), 1);
         // a new stamp means every pair again
-        assert_eq!(library_remaining(&conn, "s2", &mods).unwrap(), (4, 4));
+        assert_eq!(library_remaining(&conn, "s2", &mods, &ranked).unwrap(), (4, 4));
         // a map that left lazer drops out; coming back, its scores are still there
         sync_library(&mut conn, &[map("aa", 1)]).unwrap();
-        let (library, maps) = trainer_rows(&conn, "s1").unwrap();
+        let (library, maps) = trainer_rows(&conn, "s1", &ranked).unwrap();
         assert_eq!((library.len(), maps.iter().all(|(h, _, _)| h == "aa")), (1, true));
         log_suggested(&conn, 1, &[("aa".into(), "HD".into())], 100).unwrap();
         assert_eq!(suggested_since(&conn, 1, 50).unwrap(), vec!["aa".to_string()]);

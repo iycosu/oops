@@ -578,6 +578,12 @@ def run(argv):
             out["trainer"] = release()["boards"].get("trainer")  # the trainer's zone is the release's (boards.json)
         except Exception:  # noqa: BLE001 - the stamp error below says why
             out["trainer"] = None
+        try:  # the release's words for lazer's map status numbers, so the app can tell which library maps count
+            b = release()["boards"]
+            out["map_statuses"] = {"names": b.get("map_status_names") or {}, "counting": b.get("counting_map_statuses") or ["ranked", "approved"],
+                                   "addable": b.get("addable_map_statuses") or []}
+        except Exception:  # noqa: BLE001
+            out["map_statuses"] = None
         try:
             out.update(stamp=stamp(), stamp_text=stamp_text())
         except Exception as e:  # noqa: BLE001 - the app says the model can't run, and judging still works

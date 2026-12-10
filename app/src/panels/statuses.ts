@@ -10,6 +10,7 @@ import { loadAlsoStatuses, saveAlsoStatuses, statusName } from "../data/statuses
 export const STATUS_NOTES = [
   "oO!ps is built from plays on ranked and approved maps only. Levels from any other map are not trusted the same: nobody has checked those maps, and a map with broken timing or patterns that can't be played can give a level that means nothing.",
   "With a box ticked, plays on those maps count for your levels, their history and your top plays. Your numbers are then not comparable with a player who left the boxes empty.",
+  "The trainers follow the same boxes: maps of a ticked kind in your library can be rated and suggested like ranked ones. They have to be rated first, in the Training tab, which takes as long per map as it did for the rest.",
   "It never changes which plays are sent for the model's fit: those stay ranked and approved only.",
 ];
 
@@ -48,6 +49,8 @@ export function statusChooser(levels: Levels | null): HTMLElement {
       const chosen = [...boxes].filter(([, b]) => b.checked).map(([name]) => name);
       try {
         await saveAlsoStatuses(chosen);
+        // the trainers' library follows the same choice: what the Training tab holds is out of date
+        document.dispatchEvent(new CustomEvent("oops:library-changed"));
         status.textContent = chosen.length
           ? `Also counting: ${chosen.map(statusName).join(", ")}. Levels and top plays are being worked out again.`
           : "Only ranked and approved maps count. Levels and top plays are being worked out again.";
