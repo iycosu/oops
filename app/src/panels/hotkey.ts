@@ -28,6 +28,8 @@ export function hotkeyChooser(): HTMLElement {
   status.setAttribute("role", "status");
   const notes = el("ul", "src-notes");
   notes.append(...HOTKEY_NOTES.map((t) => el("li", "", t)));
+  // the key is read through Windows; elsewhere the desktop side never sees it, so say so and do not offer a dead setting as live
+  if (!/Windows/i.test(navigator.userAgent)) notes.prepend(el("li", "", "The hotkey only works on Windows for now. On Linux it can be set here but does nothing yet."));
   box.append(row, status, notes);
 
   let bound: Hotkey | null = null;

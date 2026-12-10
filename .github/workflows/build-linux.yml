@@ -1,0 +1,121 @@
+# Builds the Linux version of the oO!ps desktop app, as one AppImage file that runs on most distributions.
+# It follows build-windows.yml step for step; keep the two alike when either changes.
+#
+# It does not run on every change, to save build minutes. It runs when:
+#   - someone starts it by hand (Actions tab > Build Linux AppImage > Run workflow), or
+#   - a branch named build-linux/<anything> is pushed.
+# It has its own branch name so that a Windows build does not start a Linux one as well.
+#
+# The AppImage is kept for 7 days under the run's "Artifacts".
+# Third-party steps are pinned to exact commits, so a change to them can't alter the build unnoticed.
+#
+# Built on Ubuntu 22.04 on purpose: an AppImage runs on systems as new as the one it was built on or newer.
+name: Build Linux AppImage
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["build-linux/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: app/src-tauri
+      # Ubuntu 22.04's own Python is too old for the pinned numpy
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install what the app's window needs to be built on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf file
+      - name: Install the screens' dependencies
+        run: npm ci
+      - name: Check saved history still loads (a few seconds)
+        run: npm test
+      # The scoring core is Python. It is packed into a small program here so
+      # that players never need Python installed. It carries numpy, which the model's
+      # scoring needs. Both versions are pinned, and the build stops if the
+      # packed program can't use numpy.
+      - name: Pack the scoring core into a small program
+        shell: bash
+        working-directory: .
+        run: |
+          python --version
+          python -m pip install --disable-pip-version-check pyinstaller==6.22.3 numpy==2.5.3
+          python -m PyInstaller --noconfirm --clean --onedir --console --name oops-core \
+            --distpath app/src-tauri/core-dist --workpath build/pyinstaller --specpath build/pyinstaller \
+            --paths core --collect-submodules lazerpp \
+            --hidden-import oops --hidden-import check_reference --hidden-import inspect_play --hidden-import strain \
+            --add-data "../../core/release:release" core/cli.py
+          app/src-tauri/core-dist/oops-core/oops-core version | tee core-version.txt
+          grep -q '"numpy":"2.5.3"' core-version.txt
+          grep -q '"pp_lazer_version":"20' core-version.txt
+          # the model's release must be inside the packed program and load there
+          grep -q '"model":"fit v15 reduced"' core-version.txt
+          # the pp calculation is a translation of osu!'s MIT-licensed code; its notice travels with the program
+          cp core/lazerpp/NOTICE.md app/src-tauri/core-dist/oops-core/LAZERPP-NOTICE.md
+          du -sh app/src-tauri/core-dist/oops-core
+      # The model's reference check: three real plays through the packed
+      # program, compared with the release's stored outputs. It needs the
+      # private test data (the replays and their beatmaps), which this
+      # repository never holds. With the TEST_DATA_TOKEN secret set, the build
+      # fetches it, runs the check and stops if it fails; the result is
+      # written into the program so the app can say the build was checked.
+      # Without the secret the build still works, and the app says it was not checked.
+      - name: See whether the test data can be fetched
+        id: testdata
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.TEST_DATA_TOKEN }}
+        working-directory: .
+        # core/reference-data.txt names the exact commit of the test data this copy of the core is checked against
+        run: |
+          echo "have=$([ -n "$TOKEN" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+          echo "ref=$(tr -d '[:space:]' < core/reference-data.txt)" >> "$GITHUB_OUTPUT"
+      - name: Fetch the private test data (needs the TEST_DATA_TOKEN secret)
+        if: steps.testdata.outputs.have == 'yes'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: iycosu/oops-test-data
+          token: ${{ secrets.TEST_DATA_TOKEN }}
+          ref: ${{ steps.testdata.outputs.ref }}
+          path: test-data
+          sparse-checkout: reference
+      - name: Run the model's reference check in the packed program
+        shell: bash
+        working-directory: .
+        run: |
+          if [ ! -d test-data/reference/fit-v15-reduced ]; then
+            echo "::warning::The model's reference check did NOT run: the TEST_DATA_TOKEN secret is not set. The app will say this build was not checked."
+            exit 0
+          fi
+          app/src-tauri/core-dist/oops-core/oops-core reference-check \
+            --reference test-data/reference/fit-v15-reduced --maps test-data/reference/fit-v15-reduced/maps | tee reference-check.json
+          grep -q '"passed":true' reference-check.json
+          cp reference-check.json app/src-tauri/core-dist/oops-core/_internal/reference-check.json
+          app/src-tauri/core-dist/oops-core/oops-core version | grep -q '"reference_check":{"ok":true,"passed":true'
+          rm -rf test-data reference-check.json
+      - name: Build the app and its AppImage
+        run: npx tauri build --bundles appimage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oops-linux-appimage
+          path: app/src-tauri/target/release/bundle/appimage/*.AppImage
+          retention-days: 7
+          if-no-files-found: error
