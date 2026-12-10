@@ -310,3 +310,29 @@ def test_the_map_command_gives_the_rows_by_skill_as_the_core_worked_them(tmp_pat
     # a map alone has no play: that row is empty, the rest is the same
     alone = call("map", "--map", str(maps[0]), "--mods", "", "--cache", str(tmp_path), "--levels", "700")[1]["by_skill"]
     assert alone["notes"]["earlier_misses"]["added_play"] is None and alone["map"]["aim"]["misses"] == by["map"]["aim"]["misses"]
+
+
+def test_an_older_models_cached_maps_are_removed_and_nothing_else(tmp_path):
+    """Every model and core version keeps its map entries in a folder of its own, never read again once the
+    version moves. Working the levels out removes those folders, and only those."""
+    sys.path.insert(0, str(ROOT / "core"))
+    import cli
+
+    cache = tmp_path / "model-cache"
+    now = cli.entry_file(cache, ["", "", ""]).parent.parent
+    old = [cache / "fitv15-1.0.20-f1-np2", cache / "fitv14-1.0.15-f1-np1"]
+    other = cache / "something else"
+    for d in [now, *old, other]:
+        (d / "ab").mkdir(parents=True)
+        (d / "ab" / "entry.json.gz").write_bytes(b"x" * 100)
+    (cache / "a-file-1.0.0-f1-np2").write_text("not a folder")
+    assert cli.forget_old_caches(cache) == 2
+    assert now.is_dir() and (now / "ab" / "entry.json.gz").is_file()
+    assert not any(d.exists() for d in old)
+    assert other.is_dir() and (cache / "a-file-1.0.0-f1-np2").is_file()
+    assert cli.forget_old_caches(cache) == 0
+    assert cli.forget_old_caches(tmp_path / "not there") == 0
+    # the levels command does it on the way
+    old[0].mkdir()
+    status, out = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache)) if (tmp_path / "plays.json").write_text(json.dumps({"plays": [], "facts": {}, "as_of": None})) else (None, None)
+    assert out["ok"] and out["old_caches_removed"] == 1 and not old[0].exists()
