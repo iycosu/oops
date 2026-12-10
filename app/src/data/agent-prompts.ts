@@ -52,6 +52,9 @@ You know osu!. These are the points that matter here:
   "stable", it reads an osu!stable installation instead: then only passed
   plays have replays, the library table is not filled from stable, and the
   player's id is a number below zero made by the app from the player's name.
+  With a file_source of kind "both" it reads osu!lazer as usual and adds the
+  replays an osu!stable installation saved under the player's names to the
+  same player; those plays have a user_id of -1.
 - A "map" here always means one difficulty, identified by its beatmap id. A
   beatmap set (a song with several difficulties) has a different id; never use
   that one.
