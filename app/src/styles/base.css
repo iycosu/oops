@@ -647,3 +647,9 @@ button.primary:hover {
 .tone-red.tone-red {
   color: var(--band-red);
 }
+
+/* An O! that could not open the map: the reason is in its tooltip. */
+.osu-open-failed {
+  outline: 2px solid var(--warn, #e0a030);
+  outline-offset: 1px;
+}

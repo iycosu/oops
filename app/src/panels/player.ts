@@ -50,7 +50,7 @@ function playerButton(p: FoundPlayer, status: HTMLElement): HTMLElement {
   const signedOut = p.user_id === SIGNED_OUT_ID;
   const b = el("button", { type: "button", class: "pl-choice" }, [
     el("span", { class: "pl-name" }, [p.username || "(no name saved)"]),
-    el("span", { class: "pl-id" }, [signedOut ? "Plays made while signed out" : p.user_id < 0 ? "osu!stable player" : `ID ${p.user_id}`]),
+    el("span", { class: "pl-id" }, [signedOut ? "Plays made while signed out" : p.user_id === 0 ? "Plays made as osu!lazer's Guest" : p.user_id < 0 ? "osu!stable player" : `ID ${p.user_id}`]),
     el("span", { class: "pl-count" }, [count(p.with_replay, "replay", "replays")]),
   ]);
   if (current?.user_id === p.user_id) b.classList.add("current");

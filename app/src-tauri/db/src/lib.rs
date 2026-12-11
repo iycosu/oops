@@ -75,8 +75,15 @@ const SCHEMA_V1: &str = "BEGIN;
      COMMIT;";
 
 pub fn open(path: &Path) -> Result<Connection, String> {
+    // One at a time through the setting up. Every part of the app opens the database for itself, and at a
+    // first start (or the first start after an update) several do so at the same moment: each would read
+    // the same old version and try the same steps, and all but the first would fail on a table or column
+    // that is already there. Once the database is current the check under the lock is one quick read.
+    static PREPARING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let conn = Connection::open(path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
+    let guard = PREPARING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     migrate(&conn).map_err(|e| format!("can't prepare {}: {e}", path.display()))?;
+    drop(guard);
     Ok(conn)
 }
 
@@ -1542,6 +1549,28 @@ mod tests {
         assert_eq!(judged, 1);
         let left: Vec<String> = conn.prepare("SELECT replay_hash FROM plays ORDER BY date").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(left, ["stable-a", "lazer-a"]);
+    }
+
+    #[test]
+    fn a_new_database_opened_from_many_places_at_once_is_prepared_once() {
+        // The app's screens ask several things at the moment it starts, each opening the database. On a
+        // first start every one of them finds it empty and sets it up: without a guard the slower ones
+        // fail with "table ... already exists" (a tester's first start on Linux, 2026-12-11).
+        for round in 0..20 {
+            let path = temp(&format!("race-{round}")).join("oops.db");
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let path = path.clone();
+                    std::thread::spawn(move || open(&path).map(|_| ()))
+                })
+                .collect();
+            for t in threads {
+                assert_eq!(t.join().unwrap(), Ok(()));
+            }
+            let conn = open(&path).unwrap();
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+        }
     }
 
     #[test]
