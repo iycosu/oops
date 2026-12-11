@@ -2275,6 +2275,7 @@ version = "0.3.1"
 dependencies = [
  "oops-core-runner",
  "oops-db",
+ "oops-hotkey",
  "oops-lazer-reader",
  "oops-links",
  "oops-stable-reader",
@@ -2302,6 +2303,14 @@ dependencies = [
  "oops-lazer-reader",
  "rusqlite",
  "serde",
+]
+
+[[package]]
+name = "oops-hotkey"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -50,7 +50,7 @@ From the repository root, with the private test data cloned and `OOPS_TEST_DATA`
 - `python3 -m pytest -q tests` (the core as the app calls it)
 - `cargo test` in `app/src-tauri/db`, `lazer-reader`, `stable-reader`, `core-runner`, `store-core`, `links`, `hotkey`
 
-`app/src-tauri/src/lib.rs` (the commands the screens call) compiles only on GitHub's Windows builder. A change there is unproven until a build.
+`app/src-tauri/src/lib.rs` (the commands the screens call) needs the window's libraries to compile. On Linux, with `libwebkit2gtk-4.1-dev` and `librsvg2-dev` installed and an empty folder `app/src-tauri/core-dist/oops-core`, `cargo check` in `app/src-tauri` checks it without a build. Its Windows-only parts are still unproven until a Windows build.
 
 Say plainly in the pull request what was checked and what was not ("not tried in the running app", "seen on made-up data only").
 
@@ -62,6 +62,8 @@ The Windows installer is built on GitHub when a branch named `build-test/<anythi
 - the UI session uses `build-test/ui`
 
 Using another session's build branch overwrites its build.
+
+The Linux version (one AppImage file) is built the same way from a branch named `build-linux/<anything>`; the app session uses `build-linux/shell`. It is a separate build with its own cost, so make one only for a release or when a change is about Linux.
 
 ## Pull requests and commits
 
