@@ -1,5 +1,6 @@
-//! The player's "next map" hotkey (iyc, 2026-12-09): one key or mouse side
-//! button, bound in Settings, that works while osu! has the screen.
+//! The player's hotkeys, bound in Settings, that work while osu! has the
+//! screen: "next map" for a pasted training session (iyc, 2026-12-09) and
+//! "similar map" (iyc, 2026-12-13). Each is one key or mouse side button.
 //!
 //! How it is noticed matters for a rhythm game. Nothing is put in the way of
 //! the keyboard or mouse: there is no hook, and the game gets the press
@@ -14,8 +15,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The setting's id in the app's settings.
+/// The setting's id in the app's settings: the "next map" hotkey.
 pub const SETTING: &str = "next_map_hotkey";
+
+/// The "similar map" hotkey's setting id (round 13; iyc 2026-12-13).
+pub const SIMILAR_SETTING: &str = "similar_map_hotkey";
 
 /// How often the key is asked about, in milliseconds. A press shorter than
 /// this is still caught (see `key_down`).
@@ -47,9 +51,14 @@ pub fn bindable(vk: i32) -> bool {
     (3..=254).contains(&vk) && !matches!(vk, VK_SHIFT | VK_CONTROL | VK_ALT | 0x5B | 0x5C | 0xA0..=0xA5)
 }
 
-/// The binding saved in the app's settings (`[{"id": ..., "value": ...}]`); None when no key is bound.
+/// The "next map" binding saved in the app's settings (`[{"id": ..., "value": ...}]`); None when no key is bound.
 pub fn binding(settings: &[Value]) -> Option<Binding> {
-    let value = &settings.iter().find(|s| s["id"] == SETTING)?["value"];
+    binding_of(settings, SETTING)
+}
+
+/// The binding saved under one setting id; None when no key is bound there.
+pub fn binding_of(settings: &[Value], id: &str) -> Option<Binding> {
+    let value = &settings.iter().find(|s| s["id"] == id)?["value"];
     let b: Binding = serde_json::from_value(value.clone()).ok()?;
     bindable(b.vk).then_some(b)
 }
@@ -124,6 +133,17 @@ mod tests {
             assert_eq!(binding(&set(serde_json::json!({ "vk": vk }))), None, "{vk}");
         }
         assert!(bindable(4) && bindable(5) && bindable(6) && bindable(0x70));
+    }
+
+    #[test]
+    fn each_hotkey_has_its_own_setting() {
+        let both = vec![
+            serde_json::json!({ "id": SETTING, "value": { "vk": 5 } }),
+            serde_json::json!({ "id": SIMILAR_SETTING, "value": { "vk": 6, "ctrl": true } }),
+        ];
+        assert_eq!(binding(&both), Some(Binding { vk: 5, ctrl: false, alt: false, shift: false }));
+        assert_eq!(binding_of(&both, SIMILAR_SETTING), Some(Binding { vk: 6, ctrl: true, alt: false, shift: false }));
+        assert_eq!(binding_of(&both[..1], SIMILAR_SETTING), None);
     }
 
     #[test]
