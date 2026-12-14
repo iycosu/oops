@@ -17,18 +17,21 @@ Read this before changing anything. It holds the project's standing rules, who o
 
 More than one session can work here at once. Staying in your own area is what keeps them from colliding.
 
+Since 2026-12-13 (iyc): **features go through the UI session; the app session is responsible for data management and model integration.** A feature is anything a player does or sees: a screen, a hotkey, a notice, sending a map to osu!, a search over the library, a Settings section for a feature. Data is what is stored, read from osu!, or asked of the core.
+
 | Area | Files | Owner |
 |---|---|---|
-| How screens look and are laid out | `app/src/panels/`, `app/src/styles/`, `app/src/charts.ts`, `app/src/draw.ts`, `app/src/nav.ts`, `app/src/osu-link.ts`, `app/src/data/glossary.ts` | the UI session |
-| What data exists and how it is fetched | `app/src/data/` (except the glossary), `app/src-tauri/`, `core/cli.py`, `core/inspect_play.py`, `core/strain.py`, `core/lazerpp/`, `tests/`, `.github/` | the app session |
+| Features: screens, how they look, and the logic and desktop pieces a feature needs | `app/src/panels/`, `app/src/styles/`, `app/src/charts.ts`, `app/src/draw.ts`, `app/src/nav.ts`, `app/src/osu-link.ts`, `app/src/data/glossary.ts`, `app/src/features/` (a feature's own logic), `app/src/data/hotkey.ts`, `app/src/data/autonext.ts`, `app/src-tauri/hotkey/` | the UI session |
+| Data and model integration: what is stored, read from osu! and asked of the core | `app/src/data/` (the rest), `app/src-tauri/` (the rest), `core/cli.py`, `core/inspect_play.py`, `core/strain.py`, `core/lazerpp/`, `tests/`, `.github/`, `app/src/data/agent-prompts.ts` | the app session |
 | The model | the rest of `core/`, `core/release/` | the model session, through the app session only |
 
-If your change needs something from another area (a new field, a new command, a new number), ask the owner or the session that owns it. Do not reach in. The exception is a small, obvious fix in passing; say so in the pull request.
+If a feature needs something new from the data side (a stored field, a reader, a number from the core), the UI session asks the app session, which adds it and says what it means; the feature is then built on top. The same the other way: the app session does not build a feature. The exception is a small, obvious fix in passing; say so in the pull request.
 
-Two files are shared ground and collide easily. Touch them only when the task needs it, keep the change small, and say so in the pull request:
+Three files are shared ground and collide easily. Touch them only when the task needs it, keep the change small, and say so in the pull request:
 
 - `app/src/panels/inspector.ts` (very large)
 - `app/src/data/plays.ts` (the shapes of the data the screens draw)
+- `app/src-tauri/src/lib.rs` (the commands the screens call: a feature's commands are the UI session's, the data commands the app session's)
 
 ## Working alongside another session
 

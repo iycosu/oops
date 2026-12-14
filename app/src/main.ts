@@ -2,6 +2,7 @@ import { initGlossary, showTerm } from "./panels/glossary";
 import { initSkills } from "./panels/skills";
 import { initBoards } from "./panels/boards";
 import { initTraining } from "./panels/training";
+import { initSimilarKey } from "./features/similar-key";
 import { initStrain } from "./panels/strain";
 import { strainOn } from "./data/strain";
 import { getVersion } from "@tauri-apps/api/app";
@@ -120,6 +121,7 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("oops:strain-toggled", showStrainTab);
   const training = document.querySelector<HTMLElement>("#training");
   if (training) initTraining(training);
+  initSimilarKey(); // the similar map hotkey, pressed anywhere (also inside osu!)
   const glossary = document.querySelector<HTMLElement>("#glossary");
   if (glossary) initGlossary(glossary);
   // An underlined word on any screen opens its entry in the Glossary.

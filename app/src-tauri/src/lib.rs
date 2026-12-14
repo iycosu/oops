@@ -131,13 +131,18 @@ async fn stable_check(app: tauri::AppHandle, folder: Option<String>) -> Result<V
 /// uses it. None: no key is bound, and no key is asked about.
 static HOTKEY: std::sync::Mutex<Option<oops_hotkey::Binding>> = std::sync::Mutex::new(None);
 
+/// The "similar map" hotkey (round 13; iyc 2026-12-13), watched beside it.
+static SIMILAR_HOTKEY: std::sync::Mutex<Option<oops_hotkey::Binding>> = std::sync::Mutex::new(None);
+
 /// Read the bound hotkey from the saved settings again (at start, and after
 /// the Settings screen changed it). Returns whether a key is bound.
 fn hotkey_read(app: &tauri::AppHandle) -> Result<bool, String> {
     let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
     let bound = oops_hotkey::binding(&settings);
     *HOTKEY.lock().map_err(|_| "the hotkey could not be set".to_string())? = bound;
-    Ok(bound.is_some())
+    let similar = oops_hotkey::binding_of(&settings, oops_hotkey::SIMILAR_SETTING);
+    *SIMILAR_HOTKEY.lock().map_err(|_| "the hotkey could not be set".to_string())? = similar;
+    Ok(bound.is_some() || similar.is_some())
 }
 
 #[tauri::command]
@@ -145,29 +150,33 @@ async fn hotkey_reload(app: tauri::AppHandle) -> Result<bool, String> {
     hotkey_read(&app)
 }
 
-/// Watch for the bound key and tell the screens when it is pressed
-/// (`oops:hotkey-next`). Runs for as long as the app does. It asks Windows
-/// whether that one key is down, a few dozen times a second; it sits in
-/// nobody's way and looks at no other key (see the hotkey crate).
+/// Watch for the bound keys and tell the screens when one is pressed
+/// (`oops:hotkey-next`, `oops:hotkey-similar`). Runs for as long as the app
+/// does. It asks Windows whether those keys are down, a few dozen times a
+/// second; it sits in nobody's way and looks at no other key (see the
+/// hotkey crate).
 fn hotkey_watch(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let mut watch = oops_hotkey::Watch::default();
-        let mut last: Option<oops_hotkey::Binding> = None;
+        let keys: [(&std::sync::Mutex<Option<oops_hotkey::Binding>>, &str); 2] = [(&HOTKEY, "oops:hotkey-next"), (&SIMILAR_HOTKEY, "oops:hotkey-similar")];
+        let mut watch = [oops_hotkey::Watch::default(), oops_hotkey::Watch::default()];
+        let mut last: [Option<oops_hotkey::Binding>; 2] = [None, None];
         loop {
             std::thread::sleep(std::time::Duration::from_millis(oops_hotkey::POLL_MS));
-            let bound = HOTKEY.lock().map(|b| *b).unwrap_or(None);
-            if bound != last {
-                // a new binding: a key still held from setting it is not a press
-                last = bound;
-                watch.reset();
-                if let Some(b) = bound {
-                    watch.step(&b, oops_hotkey::key_down);
+            for (k, (slot, event)) in keys.iter().enumerate() {
+                let bound = slot.lock().map(|b| *b).unwrap_or(None);
+                if bound != last[k] {
+                    // a new binding: a key still held from setting it is not a press
+                    last[k] = bound;
+                    watch[k].reset();
+                    if let Some(b) = bound {
+                        watch[k].step(&b, oops_hotkey::key_down);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if let Some(b) = bound {
-                if watch.step(&b, oops_hotkey::key_down) {
-                    let _ = app.emit("oops:hotkey-next", ());
+                if let Some(b) = bound {
+                    if watch[k].step(&b, oops_hotkey::key_down) {
+                        let _ = app.emit(event, ());
+                    }
                 }
             }
         }

@@ -1,0 +1,895 @@
+{
+ "about": "Made from core/oops.py alike_distance on release fit-v15-reduced (made-up maps), for the app's own working of the rule (features/similar.ts).",
+ "rule": {
+  "about": "round 13, how alike two maps are. The app applies this rule itself on the alike numbers score_map gives per map (iyc 2026-12-09 20:22 \"1. yes in the app\"); oops.alike_distance is the core's own working of it. Smaller = more alike.",
+  "decided": "iyc 2026-12-09 11:42 (measure 2, levels and make-up; other difficulties of the same song allowed) and 20:22 (a map with no level on a board is not ruled out, and tends toward maps that have none there either)",
+  "distance": "the square root of the sum of: for every board of level_boards ((a - b) / level_spread)^2, or level_missing_one when one of the two maps has no level there, or 0 when neither has; share_weight x ((a - b) / share_spread of that board)^2 for every board of share_boards; ((a - b) / tap_spread)^2 on speed_tap_bpm when speed_counts is true on both maps, tap_one_only when on one of them, 0 when on neither; notes_weight x ((ln a - ln b) / notes_log_spread)^2 on notes",
+  "level_boards": [
+   "general",
+   "aim",
+   "aim_control",
+   "speed",
+   "streams",
+   "spaced_streams",
+   "finger_control",
+   "reading",
+   "slider_tech"
+  ],
+  "share_boards": [
+   "aim",
+   "aim_control",
+   "speed",
+   "streams",
+   "spaced_streams",
+   "finger_control",
+   "reading"
+  ],
+  "level_spread": 167.2,
+  "level_missing_one": 4.0,
+  "share_weight": 0.5,
+  "share_spread": {
+   "aim": 0.0876,
+   "aim_control": 0.0842,
+   "speed": 0.1046,
+   "streams": 0.0464,
+   "spaced_streams": 0.0519,
+   "finger_control": 0.0577,
+   "reading": 0.0646
+  },
+  "tap_spread": 27.6,
+  "tap_one_only": 4.0,
+  "notes_weight": 0.5,
+  "notes_log_spread": 0.6618,
+  "spreads_from": "6384 no-mod maps played by the 13 players of fit v15, 2026-12-09"
+ },
+ "pairs": [
+  {
+   "a": {
+    "levels": {
+     "general": 729.68,
+     "aim": 844.54,
+     "aim_control": 411.39,
+     "speed": 407.61,
+     "streams": 341.15,
+     "spaced_streams": 399.74,
+     "finger_control": 552.11,
+     "reading": 675.88,
+     "slider_tech": null
+    },
+    "shares": {
+     "aim": 0.1655,
+     "aim_control": 0.088,
+     "speed": 0.5228,
+     "streams": 0.4858,
+     "spaced_streams": 0.4836,
+     "finger_control": 0.4958,
+     "reading": 0.4469
+    },
+    "speed_tap_bpm": 238.99,
+    "speed_counts": false,
+    "notes": 2033
+   },
+   "b": {
+    "levels": {
+     "general": 729.68,
+     "aim": 844.54,
+     "aim_control": 411.39,
+     "speed": 407.61,
+     "streams": 341.15,
+     "spaced_streams": 399.74,
+     "finger_control": 552.11,
+     "reading": 675.88,
+     "slider_tech": null
+    },
+    "shares": {
+     "aim": 0.1655,
+     "aim_control": 0.088,
+     "speed": 0.5228,
+     "streams": 0.4858,
+     "spaced_streams": 0.4836,
+     "finger_control": 0.4958,
+     "reading": 0.4469
+    },
+    "speed_tap_bpm": 238.99,
+    "speed_counts": false,
+    "notes": 2033
+   },
+   "distance": 0.0
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 551.27,
+     "aim": 574.56,
+     "aim_control": null,
+     "speed": 857.25,
+     "streams": 598.62,
+     "spaced_streams": 561.58,
+     "finger_control": 763.21,
+     "reading": 425.89,
+     "slider_tech": 495.41
+    },
+    "shares": {
+     "aim": 0.4232,
+     "aim_control": 0.3783,
+     "speed": 0.3122,
+     "streams": 0.3941,
+     "spaced_streams": 0.5409,
+     "finger_control": 0.4223,
+     "reading": 0.1426
+    },
+    "speed_tap_bpm": 125.96,
+    "speed_counts": true,
+    "notes": 2461
+   },
+   "b": {
+    "levels": {
+     "general": null,
+     "aim": 648.92,
+     "aim_control": 385.01,
+     "speed": 638.7,
+     "streams": 367.13,
+     "spaced_streams": 666.58,
+     "finger_control": 736.61,
+     "reading": 827.75,
+     "slider_tech": 618.61
+    },
+    "shares": {
+     "aim": 0.0759,
+     "aim_control": 0.1864,
+     "speed": 0.2448,
+     "streams": 0.544,
+     "spaced_streams": 0.339,
+     "finger_control": 0.4194,
+     "reading": 0.563
+    },
+    "speed_tap_bpm": 125.01,
+    "speed_counts": true,
+    "notes": 1349
+   },
+   "distance": 7.975076839
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 597.59,
+     "aim": 611.68,
+     "aim_control": 718.65,
+     "speed": 272.22,
+     "streams": 887.28,
+     "spaced_streams": 430.82,
+     "finger_control": 844.38,
+     "reading": 661.61,
+     "slider_tech": 420.98
+    },
+    "shares": {
+     "aim": 0.1724,
+     "aim_control": 0.1223,
+     "speed": 0.2105,
+     "streams": 0.0229,
+     "spaced_streams": 0.2386,
+     "finger_control": 0.0521,
+     "reading": 0.4549
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 1294
+   },
+   "b": {
+    "levels": {
+     "general": 586.51,
+     "aim": 483.01,
+     "aim_control": 554.47,
+     "speed": 854.5,
+     "streams": null,
+     "spaced_streams": 402.79,
+     "finger_control": 521.84,
+     "reading": null,
+     "slider_tech": 502.72
+    },
+    "shares": {
+     "aim": 0.2651,
+     "aim_control": 0.5259,
+     "speed": 0.5939,
+     "streams": 0.0261,
+     "spaced_streams": 0.321,
+     "finger_control": 0.0776,
+     "reading": 0.4822
+    },
+    "speed_tap_bpm": 196.36,
+    "speed_counts": true,
+    "notes": 554
+   },
+   "distance": 7.121381784
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 876.18,
+     "aim": 727.11,
+     "aim_control": null,
+     "speed": 299.26,
+     "streams": 825.06,
+     "spaced_streams": null,
+     "finger_control": 829.52,
+     "reading": 800.33,
+     "slider_tech": 386.53
+    },
+    "shares": {
+     "aim": 0.2359,
+     "aim_control": 0.0325,
+     "speed": 0.3283,
+     "streams": 0.0312,
+     "spaced_streams": 0.368,
+     "finger_control": 0.5655,
+     "reading": 0.456
+    },
+    "speed_tap_bpm": 140.86,
+    "speed_counts": true,
+    "notes": 2274
+   },
+   "b": {
+    "levels": {
+     "general": 310.82,
+     "aim": null,
+     "aim_control": null,
+     "speed": 325.01,
+     "streams": 856.44,
+     "spaced_streams": 816.34,
+     "finger_control": 685.49,
+     "reading": 751.21,
+     "slider_tech": 783.4
+    },
+    "shares": {
+     "aim": 0.0656,
+     "aim_control": 0.1851,
+     "speed": 0.5977,
+     "streams": 0.2827,
+     "spaced_streams": 0.1607,
+     "finger_control": 0.4709,
+     "reading": 0.2701
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 1100
+   },
+   "distance": 8.096710364
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 408.46,
+     "aim": 917.79,
+     "aim_control": 512.49,
+     "speed": 835.19,
+     "streams": 536.43,
+     "spaced_streams": 654.74,
+     "finger_control": 574.21,
+     "reading": 749.87,
+     "slider_tech": 270.34
+    },
+    "shares": {
+     "aim": 0.5434,
+     "aim_control": 0.2892,
+     "speed": 0.3005,
+     "streams": 0.0752,
+     "spaced_streams": 0.0033,
+     "finger_control": 0.0798,
+     "reading": 0.0484
+    },
+    "speed_tap_bpm": 127.76,
+    "speed_counts": false,
+    "notes": 1794
+   },
+   "b": {
+    "levels": {
+     "general": null,
+     "aim": 793.82,
+     "aim_control": 458.71,
+     "speed": 705.24,
+     "streams": 549.57,
+     "spaced_streams": 408.0,
+     "finger_control": null,
+     "reading": null,
+     "slider_tech": 602.8
+    },
+    "shares": {
+     "aim": 0.3428,
+     "aim_control": 0.5352,
+     "speed": 0.5442,
+     "streams": 0.3918,
+     "spaced_streams": 0.3649,
+     "finger_control": 0.3148,
+     "reading": 0.5955
+    },
+    "speed_tap_bpm": 121.78,
+    "speed_counts": true,
+    "notes": 1551
+   },
+   "distance": 11.168210662
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 902.31,
+     "aim": 831.91,
+     "aim_control": 754.59,
+     "speed": 663.5,
+     "streams": 343.47,
+     "spaced_streams": 667.57,
+     "finger_control": null,
+     "reading": 677.04,
+     "slider_tech": 792.52
+    },
+    "shares": {
+     "aim": 0.5258,
+     "aim_control": 0.2287,
+     "speed": 0.4888,
+     "streams": 0.2996,
+     "spaced_streams": 0.3431,
+     "finger_control": 0.2483,
+     "reading": 0.5598
+    },
+    "speed_tap_bpm": 167.36,
+    "speed_counts": true,
+    "notes": 550
+   },
+   "b": {
+    "levels": {
+     "general": 728.55,
+     "aim": 304.41,
+     "aim_control": 540.01,
+     "speed": 799.05,
+     "streams": 563.4,
+     "spaced_streams": 644.93,
+     "finger_control": 305.95,
+     "reading": 352.06,
+     "slider_tech": 459.93
+    },
+    "shares": {
+     "aim": 0.581,
+     "aim_control": 0.1246,
+     "speed": 0.5601,
+     "streams": 0.1768,
+     "spaced_streams": 0.1223,
+     "finger_control": 0.5846,
+     "reading": 0.0535
+    },
+    "speed_tap_bpm": 129.37,
+    "speed_counts": true,
+    "notes": 1623
+   },
+   "distance": 9.56542579
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 469.37,
+     "aim": 362.0,
+     "aim_control": 288.9,
+     "speed": 939.72,
+     "streams": 788.87,
+     "spaced_streams": 306.48,
+     "finger_control": 609.28,
+     "reading": null,
+     "slider_tech": 286.27
+    },
+    "shares": {
+     "aim": 0.4922,
+     "aim_control": 0.4672,
+     "speed": 0.45,
+     "streams": 0.0549,
+     "spaced_streams": 0.4652,
+     "finger_control": 0.1829,
+     "reading": 0.1785
+    },
+    "speed_tap_bpm": 220.14,
+    "speed_counts": true,
+    "notes": 1750
+   },
+   "b": {
+    "levels": {
+     "general": 446.12,
+     "aim": 317.88,
+     "aim_control": 362.48,
+     "speed": 925.66,
+     "streams": 815.75,
+     "spaced_streams": 463.78,
+     "finger_control": null,
+     "reading": 323.04,
+     "slider_tech": 652.86
+    },
+    "shares": {
+     "aim": 0.2521,
+     "aim_control": 0.4259,
+     "speed": 0.14,
+     "streams": 0.199,
+     "spaced_streams": 0.2181,
+     "finger_control": 0.0012,
+     "reading": 0.5321
+    },
+    "speed_tap_bpm": 231.7,
+    "speed_counts": true,
+    "notes": 1141
+   },
+   "distance": 7.66520627
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 544.98,
+     "aim": 250.85,
+     "aim_control": 420.66,
+     "speed": 883.96,
+     "streams": null,
+     "spaced_streams": 776.1,
+     "finger_control": 324.86,
+     "reading": 644.4,
+     "slider_tech": 910.33
+    },
+    "shares": {
+     "aim": 0.4792,
+     "aim_control": 0.3596,
+     "speed": 0.4619,
+     "streams": 0.2951,
+     "spaced_streams": 0.331,
+     "finger_control": 0.4905,
+     "reading": 0.3717
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 1652
+   },
+   "b": {
+    "levels": {
+     "general": 550.33,
+     "aim": 638.74,
+     "aim_control": 833.81,
+     "speed": 640.86,
+     "streams": 558.32,
+     "spaced_streams": 775.23,
+     "finger_control": 770.55,
+     "reading": 640.6,
+     "slider_tech": 381.9
+    },
+    "shares": {
+     "aim": 0.1447,
+     "aim_control": 0.2607,
+     "speed": 0.2993,
+     "streams": 0.5396,
+     "spaced_streams": 0.0256,
+     "finger_control": 0.2098,
+     "reading": 0.4441
+    },
+    "speed_tap_bpm": 142.38,
+    "speed_counts": true,
+    "notes": 883
+   },
+   "distance": 9.591214803
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 647.28,
+     "aim": null,
+     "aim_control": 811.97,
+     "speed": 644.8,
+     "streams": 277.3,
+     "spaced_streams": 562.45,
+     "finger_control": 678.37,
+     "reading": 862.21,
+     "slider_tech": 921.35
+    },
+    "shares": {
+     "aim": 0.0516,
+     "aim_control": 0.5815,
+     "speed": 0.3521,
+     "streams": 0.2686,
+     "spaced_streams": 0.5615,
+     "finger_control": 0.3074,
+     "reading": 0.3051
+    },
+    "speed_tap_bpm": 209.49,
+    "speed_counts": true,
+    "notes": 1021
+   },
+   "b": {
+    "levels": {
+     "general": 269.16,
+     "aim": 642.09,
+     "aim_control": 586.16,
+     "speed": 279.17,
+     "streams": 811.19,
+     "spaced_streams": 353.92,
+     "finger_control": 826.92,
+     "reading": 374.32,
+     "slider_tech": null
+    },
+    "shares": {
+     "aim": 0.1013,
+     "aim_control": 0.2856,
+     "speed": 0.1165,
+     "streams": 0.596,
+     "spaced_streams": 0.0012,
+     "finger_control": 0.4303,
+     "reading": 0.0407
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 2477
+   },
+   "distance": 12.180205818
+  },
+  {
+   "a": {
+    "levels": {
+     "general": null,
+     "aim": 375.67,
+     "aim_control": 289.61,
+     "speed": null,
+     "streams": 753.64,
+     "spaced_streams": 724.1,
+     "finger_control": 349.89,
+     "reading": 695.41,
+     "slider_tech": 347.9
+    },
+    "shares": {
+     "aim": 0.1443,
+     "aim_control": 0.314,
+     "speed": 0.4723,
+     "streams": 0.4266,
+     "spaced_streams": 0.3431,
+     "finger_control": 0.0465,
+     "reading": 0.4331
+    },
+    "speed_tap_bpm": 206.55,
+    "speed_counts": true,
+    "notes": 1046
+   },
+   "b": {
+    "levels": {
+     "general": 450.68,
+     "aim": 254.55,
+     "aim_control": 570.21,
+     "speed": 814.24,
+     "streams": 264.25,
+     "spaced_streams": 921.14,
+     "finger_control": 673.94,
+     "reading": 743.68,
+     "slider_tech": 713.52
+    },
+    "shares": {
+     "aim": 0.5523,
+     "aim_control": 0.0767,
+     "speed": 0.1981,
+     "streams": 0.5901,
+     "spaced_streams": 0.0108,
+     "finger_control": 0.2398,
+     "reading": 0.0602
+    },
+    "speed_tap_bpm": 123.96,
+    "speed_counts": true,
+    "notes": 349
+   },
+   "distance": 10.36723687
+  },
+  {
+   "a": {
+    "levels": {
+     "general": null,
+     "aim": 683.37,
+     "aim_control": 879.29,
+     "speed": 648.6,
+     "streams": 577.22,
+     "spaced_streams": 576.59,
+     "finger_control": 920.59,
+     "reading": 765.94,
+     "slider_tech": 871.34
+    },
+    "shares": {
+     "aim": 0.4584,
+     "aim_control": 0.5147,
+     "speed": 0.5243,
+     "streams": 0.3572,
+     "spaced_streams": 0.5703,
+     "finger_control": 0.0933,
+     "reading": 0.3443
+    },
+    "speed_tap_bpm": 216.19,
+    "speed_counts": true,
+    "notes": 1208
+   },
+   "b": {
+    "levels": {
+     "general": 717.93,
+     "aim": 597.81,
+     "aim_control": null,
+     "speed": 461.37,
+     "streams": null,
+     "spaced_streams": 388.2,
+     "finger_control": null,
+     "reading": null,
+     "slider_tech": 581.39
+    },
+    "shares": {
+     "aim": 0.1835,
+     "aim_control": 0.3848,
+     "speed": 0.3613,
+     "streams": 0.4138,
+     "spaced_streams": 0.1938,
+     "finger_control": 0.1808,
+     "reading": 0.2826
+    },
+    "speed_tap_bpm": 125.32,
+    "speed_counts": true,
+    "notes": 1235
+   },
+   "distance": 8.52195909
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 770.27,
+     "aim": 888.37,
+     "aim_control": 922.62,
+     "speed": null,
+     "streams": 775.65,
+     "spaced_streams": 721.17,
+     "finger_control": 856.74,
+     "reading": 394.4,
+     "slider_tech": null
+    },
+    "shares": {
+     "aim": 0.5934,
+     "aim_control": 0.0335,
+     "speed": 0.1318,
+     "streams": 0.2138,
+     "spaced_streams": 0.536,
+     "finger_control": 0.4984,
+     "reading": 0.505
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 820
+   },
+   "b": {
+    "levels": {
+     "general": 430.89,
+     "aim": 635.12,
+     "aim_control": 346.82,
+     "speed": 525.65,
+     "streams": 470.19,
+     "spaced_streams": 734.89,
+     "finger_control": 409.21,
+     "reading": 587.41,
+     "slider_tech": 296.67
+    },
+    "shares": {
+     "aim": 0.0703,
+     "aim_control": 0.131,
+     "speed": 0.4066,
+     "streams": 0.5819,
+     "spaced_streams": 0.2077,
+     "finger_control": 0.1487,
+     "reading": 0.3554
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 1381
+   },
+   "distance": 11.700320708
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 576.97,
+     "aim": 529.04,
+     "aim_control": 539.46,
+     "speed": 457.34,
+     "streams": 585.72,
+     "spaced_streams": null,
+     "finger_control": 838.67,
+     "reading": 831.03,
+     "slider_tech": 687.84
+    },
+    "shares": {
+     "aim": 0.2134,
+     "aim_control": 0.3478,
+     "speed": 0.2489,
+     "streams": 0.3099,
+     "spaced_streams": 0.5669,
+     "finger_control": 0.0645,
+     "reading": 0.1282
+    },
+    "speed_tap_bpm": 240.47,
+    "speed_counts": false,
+    "notes": 465
+   },
+   "b": {
+    "levels": {
+     "general": 394.42,
+     "aim": 692.78,
+     "aim_control": 720.92,
+     "speed": 532.19,
+     "streams": null,
+     "spaced_streams": 736.87,
+     "finger_control": null,
+     "reading": 826.72,
+     "slider_tech": 442.41
+    },
+    "shares": {
+     "aim": 0.1089,
+     "aim_control": 0.4091,
+     "speed": 0.4336,
+     "streams": 0.5211,
+     "spaced_streams": 0.4624,
+     "finger_control": 0.4935,
+     "reading": 0.0263
+    },
+    "speed_tap_bpm": 225.69,
+    "speed_counts": false,
+    "notes": 1100
+   },
+   "distance": 7.895346092
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 853.62,
+     "aim": 584.51,
+     "aim_control": 515.92,
+     "speed": 936.76,
+     "streams": null,
+     "spaced_streams": 926.67,
+     "finger_control": 805.05,
+     "reading": 256.34,
+     "slider_tech": null
+    },
+    "shares": {
+     "aim": 0.1428,
+     "aim_control": 0.5974,
+     "speed": 0.2723,
+     "streams": 0.445,
+     "spaced_streams": 0.1123,
+     "finger_control": 0.4219,
+     "reading": 0.0641
+    },
+    "speed_tap_bpm": 136.79,
+    "speed_counts": true,
+    "notes": 2427
+   },
+   "b": {
+    "levels": {
+     "general": 529.15,
+     "aim": 562.41,
+     "aim_control": 876.74,
+     "speed": 428.66,
+     "streams": 585.83,
+     "spaced_streams": 577.86,
+     "finger_control": 762.17,
+     "reading": 505.72,
+     "slider_tech": 836.16
+    },
+    "shares": {
+     "aim": 0.3614,
+     "aim_control": 0.5237,
+     "speed": 0.3167,
+     "streams": 0.249,
+     "spaced_streams": 0.1901,
+     "finger_control": 0.1615,
+     "reading": 0.0919
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": false,
+    "notes": 894
+   },
+   "distance": 7.833553915
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 822.83,
+     "aim": 825.27,
+     "aim_control": 491.56,
+     "speed": 392.47,
+     "streams": 872.2,
+     "spaced_streams": 534.89,
+     "finger_control": 646.89,
+     "reading": null,
+     "slider_tech": 444.89
+    },
+    "shares": {
+     "aim": 0.5582,
+     "aim_control": 0.1831,
+     "speed": 0.3708,
+     "streams": 0.0484,
+     "spaced_streams": 0.0319,
+     "finger_control": 0.4416,
+     "reading": 0.4009
+    },
+    "speed_tap_bpm": null,
+    "speed_counts": true,
+    "notes": 1841
+   },
+   "b": {
+    "levels": {
+     "general": null,
+     "aim": 925.05,
+     "aim_control": null,
+     "speed": null,
+     "streams": 890.11,
+     "spaced_streams": 456.51,
+     "finger_control": 763.52,
+     "reading": 562.52,
+     "slider_tech": 319.45
+    },
+    "shares": {
+     "aim": 0.2334,
+     "aim_control": 0.527,
+     "speed": 0.5473,
+     "streams": 0.2915,
+     "spaced_streams": 0.4694,
+     "finger_control": 0.5307,
+     "reading": 0.3129
+    },
+    "speed_tap_bpm": 213.96,
+    "speed_counts": true,
+    "notes": 1438
+   },
+   "distance": 9.472023325
+  },
+  {
+   "a": {
+    "levels": {
+     "general": 269.03,
+     "aim": 364.63,
+     "aim_control": 695.39,
+     "speed": 408.9,
+     "streams": 407.62,
+     "spaced_streams": 517.44,
+     "finger_control": 342.85,
+     "reading": 922.31,
+     "slider_tech": 577.51
+    },
+    "shares": {
+     "aim": 0.5685,
+     "aim_control": 0.4042,
+     "speed": 0.0271,
+     "streams": 0.0343,
+     "spaced_streams": 0.4067,
+     "finger_control": 0.0433,
+     "reading": 0.1602
+    },
+    "speed_tap_bpm": 246.26,
+    "speed_counts": true,
+    "notes": 1455
+   },
+   "b": {
+    "levels": {
+     "general": 901.79,
+     "aim": null,
+     "aim_control": 479.65,
+     "speed": 371.95,
+     "streams": 494.2,
+     "spaced_streams": 533.86,
+     "finger_control": 368.08,
+     "reading": 943.95,
+     "slider_tech": 354.87
+    },
+    "shares": {
+     "aim": 0.3805,
+     "aim_control": 0.0878,
+     "speed": 0.1952,
+     "streams": 0.5974,
+     "spaced_streams": 0.2034,
+     "finger_control": 0.0615,
+     "reading": 0.3369
+    },
+    "speed_tap_bpm": 252.64,
+    "speed_counts": true,
+    "notes": 2140
+   },
+   "distance": 10.867624611
+  }
+ ]
+}
