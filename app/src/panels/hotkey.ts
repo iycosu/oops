@@ -1,6 +1,6 @@
-// Settings: binding the "next map" hotkey. One piece, like the other choosers.
+// Settings: binding a hotkey ("next map", "similar map"). One piece, like the other choosers.
 
-import { Hotkey, hotkeyFrom, loadHotkey, saveHotkey } from "../data/hotkey";
+import { HOTKEY_SETTING, Hotkey, SIMILAR_HOTKEY_SETTING, hotkeyFrom, loadHotkey, sameKey, saveHotkey } from "../data/hotkey";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -16,7 +16,15 @@ export const HOTKEY_NOTES = [
   "oO!ps only ever checks whether this one key is down. It does not sit between your keyboard or mouse and the game, so it adds no input delay.",
 ];
 
-export function hotkeyChooser(): HTMLElement {
+/** What the player is told about the similar map key (iyc 2026-12-13). */
+export const SIMILAR_NOTES = [
+  "Press it inside osu! to go to the map in your library most like the one you last started: the same make-up and about the same levels. It is sent between plays only.",
+  "osu! gets the press too, so pick a key or mouse button osu! does nothing with, and not the Next map key.",
+];
+
+const OTHER: Record<string, [string, string]> = { [HOTKEY_SETTING]: [SIMILAR_HOTKEY_SETTING, "Similar map"], [SIMILAR_HOTKEY_SETTING]: [HOTKEY_SETTING, "Next map"] };
+
+export function hotkeyChooser(setting = HOTKEY_SETTING, noteLines = HOTKEY_NOTES): HTMLElement {
   const box = el("div", "set-hotkey");
   const now = el("p", "set-hotkey-now");
   const set = el("button", "set-button", "Set key");
@@ -27,7 +35,7 @@ export function hotkeyChooser(): HTMLElement {
   const status = el("p", "hint");
   status.setAttribute("role", "status");
   const notes = el("ul", "src-notes");
-  notes.append(...HOTKEY_NOTES.map((t) => el("li", "", t)));
+  notes.append(...noteLines.map((t) => el("li", "", t)));
   // the key is read through Windows; elsewhere the desktop side never sees it, so say so and do not offer a dead setting as live
   if (!/Windows/i.test(navigator.userAgent)) notes.prepend(el("li", "", "The hotkey only works on Windows for now. On Linux it can be set here but does nothing yet."));
   box.append(row, status, notes);
@@ -51,9 +59,15 @@ export function hotkeyChooser(): HTMLElement {
       status.textContent = "That key can't be used. Try another.";
       return; // keep listening
     }
+    // one key can't be both hotkeys: the press would do both things at once
+    const [otherId, otherName] = OTHER[setting] ?? ["", ""];
+    if (otherId && sameKey(h, await loadHotkey(otherId).catch(() => null))) {
+      status.textContent = `${h.label} is already the ${otherName} key. Try another.`;
+      return; // keep listening
+    }
     stop();
     try {
-      await saveHotkey(h);
+      await saveHotkey(h, setting);
       bound = h;
       status.textContent = `Set to ${h.label}.`;
     } catch (err) {
@@ -89,7 +103,7 @@ export function hotkeyChooser(): HTMLElement {
   });
   clear.addEventListener("click", async () => {
     try {
-      await saveHotkey(null);
+      await saveHotkey(null, setting);
       bound = null;
       status.textContent = "No key is watched now.";
     } catch (err) {
@@ -98,7 +112,7 @@ export function hotkeyChooser(): HTMLElement {
     paint();
   });
   paint();
-  void loadHotkey()
+  void loadHotkey(setting)
     .then((h) => {
       bound = h;
       paint();

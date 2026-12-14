@@ -647,3 +647,7 @@ button.primary:hover {
 .tone-red.tone-red {
   color: var(--band-red);
 }
+
+/* A short notice in the window's corner, for what a hotkey did (features/notice.ts; iyc 2026-12-13) */
+.app-notice { position: fixed; right: 16px; bottom: 36px; max-width: 420px; z-index: 50; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3); }
+.app-notice[hidden] { display: none; }

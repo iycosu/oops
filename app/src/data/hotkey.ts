@@ -1,5 +1,6 @@
-// The "next map" hotkey: one key or mouse side button the player binds in
-// Settings, which works while osu! has the screen (iyc, 2026-12-09).
+// The hotkeys: "next map" (iyc, 2026-12-09) and "similar map" (iyc,
+// 2026-12-13). Each is one key or mouse side button the player binds in
+// Settings, which works while osu! has the screen.
 //
 // The desktop side notices the press (src-tauri/hotkey): it asks Windows
 // whether that one key is down, a few dozen times a second. Nothing is put
@@ -12,6 +13,12 @@ import { getSetting, setSetting } from "./settings";
 
 /** The setting's id. The desktop side reads the same one (`SETTING` in the hotkey crate). */
 export const HOTKEY_SETTING = "next_map_hotkey";
+
+/** The "similar map" hotkey's setting id (`SIMILAR_SETTING` in the hotkey crate). */
+export const SIMILAR_HOTKEY_SETTING = "similar_map_hotkey";
+
+/** The event the desktop side sends for each hotkey's press. */
+const EVENTS: Record<string, string> = { [HOTKEY_SETTING]: "oops:hotkey-next", [SIMILAR_HOTKEY_SETTING]: "oops:hotkey-similar" };
 
 /** A bound key: Windows' number for it, the modifiers held with it, and its name for the screen. */
 export interface Hotkey {
@@ -94,20 +101,23 @@ export function readHotkey(saved: unknown): Hotkey | null {
   return { vk: h.vk, ctrl: Boolean(h.ctrl), alt: Boolean(h.alt), shift: Boolean(h.shift), label: typeof h.label === "string" && h.label ? h.label : `key ${h.vk}` };
 }
 
-export async function loadHotkey(): Promise<Hotkey | null> {
-  return readHotkey(await getSetting<unknown>(HOTKEY_SETTING, null));
+export async function loadHotkey(setting = HOTKEY_SETTING): Promise<Hotkey | null> {
+  return readHotkey(await getSetting<unknown>(setting, null));
 }
 
+/** The same key with the same modifiers. */
+export const sameKey = (a: Hotkey | null, b: Hotkey | null) => !!a && !!b && a.vk === b.vk && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift;
+
 /** Save the binding (null clears it) and have the desktop side start watching the new key. */
-export async function saveHotkey(hotkey: Hotkey | null): Promise<void> {
-  await setSetting(HOTKEY_SETTING, hotkey);
+export async function saveHotkey(hotkey: Hotkey | null, setting = HOTKEY_SETTING): Promise<void> {
+  await setSetting(setting, hotkey);
   if (isTauri()) await invoke("hotkey_reload");
   document.dispatchEvent(new CustomEvent("oops:hotkey-changed"));
 }
 
 /** Call `pressed` each time the bound key is pressed, wherever the player is (also inside osu!). */
-export async function onHotkey(pressed: () => void): Promise<void> {
+export async function onHotkey(pressed: () => void, setting = HOTKEY_SETTING): Promise<void> {
   if (!isTauri()) return; // outside the desktop app nothing watches the key
   const { listen } = await import("@tauri-apps/api/event");
-  await listen("oops:hotkey-next", () => pressed());
+  await listen(EVENTS[setting] ?? "oops:hotkey-next", () => pressed());
 }

@@ -21,7 +21,9 @@ import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untri
 import { loadTrainerData } from "../data/trainer";
 import { sourceChooser } from "./source";
 import { statusChooser } from "./statuses";
-import { hotkeyChooser } from "./hotkey";
+import { SIMILAR_NOTES, hotkeyChooser } from "./hotkey";
+import { SIMILAR_HOTKEY_SETTING } from "../data/hotkey";
+import { lastSimilar } from "../features/similar-key";
 
 export async function initSettings(panel: HTMLElement) {
   const status = document.createElement("p");
@@ -143,6 +145,21 @@ export async function initSettings(panel: HTMLElement) {
   const hotkeyHead = document.createElement("h2");
   hotkeyHead.textContent = "Next map hotkey";
   hotkeyBox.append(hotkeyHead, hotkeyChooser());
+
+  // The "similar map" hotkey (round 13; iyc 2026-12-13), with what its last press did
+  const similarBox = document.createElement("section");
+  similarBox.className = "ci-sub";
+  const similarHead = document.createElement("h2");
+  similarHead.textContent = "Similar map hotkey";
+  const similarLast = document.createElement("p");
+  similarLast.className = "hint";
+  const showLast = () => {
+    similarLast.textContent = lastSimilar() ? `Last press: ${lastSimilar().replace(/^Similar map: /, "")}` : "";
+    similarLast.hidden = !lastSimilar();
+  };
+  showLast();
+  document.addEventListener("oops:similar-said", showLast);
+  similarBox.append(similarHead, hotkeyChooser(SIMILAR_HOTKEY_SETTING, SIMILAR_NOTES), similarLast);
 
   // Which maps count beyond ranked and approved: off unless ticked, with the disclaimer always in view
   const alsoBox = document.createElement("section");
@@ -521,7 +538,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, hotkeyBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, hotkeyBox, similarBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());
