@@ -75,9 +75,39 @@ const SCHEMA_V1: &str = "BEGIN;
      COMMIT;";
 
 pub fn open(path: &Path) -> Result<Connection, String> {
+    // One at a time through the setting up. Every part of the app opens the database for itself, and at a
+    // first start (or the first start after an update) several do so at the same moment: each would read
+    // the same old version and try the same steps, and all but the first would fail on a table or column
+    // that is already there. Once the database is current the check under the lock is one quick read.
+    static PREPARING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let conn = Connection::open(path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
+    let guard = PREPARING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     migrate(&conn).map_err(|e| format!("can't prepare {}: {e}", path.display()))?;
+    drop(guard);
     Ok(conn)
+}
+
+/// Run one step of bringing an older database up to date. Each step is one transaction that ends by
+/// writing its version number.
+///
+/// A step whose table or column is already there was done before, and the version number is behind the
+/// database: before 0.3.2 two parts of the app could set a new database up at the same moment, and the
+/// slower one could write an older number over the newer (a tester's database was left at 4 with every
+/// table of 16 in it, and then failed at every start). Such a step is undone, counted as done, and the
+/// number set to its own, so the database repairs itself on the next start.
+fn step(conn: &Connection, repaired: &mut bool, sql: &str) -> rusqlite::Result<()> {
+    let Err(e) = conn.execute_batch(sql) else { return Ok(()) };
+    let _ = conn.execute_batch("ROLLBACK");
+    let said = e.to_string();
+    let number = sql.rsplit("PRAGMA user_version = ").next().and_then(|rest| rest.split(';').next()).and_then(|n| n.trim().parse::<i64>().ok());
+    match number {
+        Some(number) if said.contains("already exists") || said.contains("duplicate column name") => {
+            conn.execute_batch(&format!("PRAGMA user_version = {number};"))?;
+            *repaired = true;
+            Ok(())
+        }
+        _ => Err(e),
+    }
 }
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -87,14 +117,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "this database was made by a newer version of oO!ps".to_string(),
         ));
     }
+    // true once a step was found already done: the database had been left between versions
+    let mut repaired = false;
     if version < 1 {
-        conn.execute_batch(SCHEMA_V1)?;
+        step(conn, &mut repaired, SCHEMA_V1)?;
     }
     if version < 2 {
         // The map's status on the osu! website (ranked, loved, ...), as lazer's
         // own number. The scoring needs it to decide whether a play counts.
         // It can change over time, so each sync stores the latest.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              ALTER TABLE maps ADD COLUMN status INTEGER;
              PRAGMA user_version = 2;
@@ -105,7 +137,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         // What judging a play by lazer's rules gave: the scoring core's play
         // header, as the JSON it returned. `core_format` is the core's output
         // format at the time, so plays are judged again when it changes.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              CREATE TABLE judged (
                replay_hash  TEXT PRIMARY KEY REFERENCES plays(replay_hash),
@@ -125,7 +157,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         //
         // The model's own numbers are stored as the JSON it returned (named
         // fields), so a later release can add fields without a change here.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              -- One beatmap under one set of the mods that change it, scored once.
              CREATE TABLE map_scores (
@@ -183,7 +215,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         // pp for each play, worked out on this PC by osu!'s published formula.
         // `lazer_version` is the osu! release the formula follows, so plays
         // are worked out again when the app's copy of the formula is updated.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              CREATE TABLE pp (
                replay_hash    TEXT PRIMARY KEY REFERENCES plays(replay_hash),
@@ -200,7 +232,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 6 {
         // The pp calculation learned Flashlight. Plays that got no pp because
         // of a mod are forgotten here, so they are tried again once.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              DELETE FROM pp WHERE why = 'mod';
              PRAGMA user_version = 6;
@@ -213,7 +245,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         // a judged play also carries its values on the boards, both under the
         // stamp of the core that made them; maps keep a small summary; a
         // player's levels are kept as the core returned them.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              DROP TABLE IF EXISTS map_scores;
              DROP TABLE IF EXISTS play_scores;
@@ -243,7 +275,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 8 {
         // The core's small block of counts and sums per play, for the skill
         // pages' graphs. Stored as the core gives it; the app never reads inside it.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              ALTER TABLE judged ADD COLUMN skill_stats TEXT;
              PRAGMA user_version = 8;
@@ -253,7 +285,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 9 {
         // The trainer: every map of the lazer library, each map's level on
         // the boards under each mod combination, and what was suggested when.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              CREATE TABLE library (
                map_hash        TEXT PRIMARY KEY,
@@ -289,7 +321,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
     if version < 10 {
         // Export: which plays were put into an export file, so none is sent twice.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              CREATE TABLE exported (
                owner_id    INTEGER NOT NULL,
@@ -304,7 +336,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
     if version < 11 {
         // Strain: each play's demand on the tapping and aiming hand, second by second (JSON), under the measure's version.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              CREATE TABLE strain (
                replay_hash TEXT PRIMARY KEY REFERENCES plays(replay_hash),
@@ -319,7 +351,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 12 {
         // Strain is kept on a fixed scale: each play's strain is stored once, with the limits it was counted
         // against, and is not counted again when the player's limits move.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              ALTER TABLE strain ADD COLUMN scored TEXT;
              PRAGMA user_version = 12;
@@ -330,7 +362,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         // The lowest and highest tempo of each library map between its first and last note, read from the
         // map's own file, so a map whose tempo changes can be told from a steady one. `tempo_read` is 1
         // once the file has been looked at (the two numbers stay NULL when it held nothing usable).
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              ALTER TABLE library ADD COLUMN bpm_min REAL;
              ALTER TABLE library ADD COLUMN bpm_max REAL;
@@ -342,7 +374,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 14 {
         // Trim library: maps the player set aside as far outside their level. They stay in the list,
         // but the trainers no longer rate or suggest them until the player brings them back.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              ALTER TABLE library ADD COLUMN trimmed INTEGER NOT NULL DEFAULT 0;
              PRAGMA user_version = 14;
@@ -352,7 +384,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 15 {
         // Every play started in lazer, from lazer's own logs, whether or not a replay was saved
         // (see `attempts.rs`). Not per player: the logs do not say who was playing.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              CREATE TABLE attempts (
                started_at  INTEGER PRIMARY KEY,   -- unix seconds, when the play screen was entered
@@ -375,12 +407,17 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 16 {
         // Who made each library map (iyc, 2026-12-10: "the mapper for every map"). NULL until the
         // library is next read from lazer, and for a map whose lazer database does not say.
-        conn.execute_batch(
+        step(conn, &mut repaired, 
             "BEGIN;
              ALTER TABLE library ADD COLUMN mapper TEXT;
              PRAGMA user_version = 16;
              COMMIT;",
         )?;
+    }
+    if repaired {
+        // tables of the first formats, dropped at format 7: a database left between versions can hold
+        // them again, empty
+        conn.execute_batch("DROP TABLE IF EXISTS map_scores; DROP TABLE IF EXISTS play_scores; DROP TABLE IF EXISTS level_history; DROP TABLE IF EXISTS levels_now;")?;
     }
     Ok(())
 }
@@ -1542,6 +1579,63 @@ mod tests {
         assert_eq!(judged, 1);
         let left: Vec<String> = conn.prepare("SELECT replay_hash FROM plays ORDER BY date").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(left, ["stable-a", "lazer-a"]);
+    }
+
+    #[test]
+    fn a_new_database_opened_from_many_places_at_once_is_prepared_once() {
+        // The app's screens ask several things at the moment it starts, each opening the database. On a
+        // first start every one of them finds it empty and sets it up: without a guard the slower ones
+        // fail with "table ... already exists" (a tester's first start on Linux, 2026-12-11).
+        for round in 0..20 {
+            let path = temp(&format!("race-{round}")).join("oops.db");
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let path = path.clone();
+                    std::thread::spawn(move || open(&path).map(|_| ()))
+                })
+                .collect();
+            for t in threads {
+                assert_eq!(t.join().unwrap(), Ok(()));
+            }
+            let conn = open(&path).unwrap();
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+        }
+    }
+
+    #[test]
+    fn a_database_left_between_versions_repairs_itself() {
+        // What the tester's database looked like: every table of the current format, a play in it, and the
+        // version number written back to an older one. Whatever older number it carries, opening it works,
+        // ends at the current version, and keeps what was in it.
+        for left_at in 0..SCHEMA_VERSION {
+            let path = temp(&format!("stuck-{left_at}")).join("oops.db");
+            {
+                let mut conn = open(&path).unwrap();
+                sync_plays(&mut conn, 7, 7, &[score("kept", 100, Some("m1"))], None, 1).unwrap();
+                save_judged(&conn, "kept", "s1", true, r#"{"judged":true}"#, None, None, 3).unwrap();
+                if left_at == 4 {
+                    // exactly as it happened: the slower opener made the old tables of format 4 again
+                    conn.execute_batch("CREATE TABLE map_scores (x); CREATE TABLE play_scores (replay_hash TEXT); CREATE TABLE level_history (x); CREATE TABLE levels_now (x);").unwrap();
+                }
+                conn.execute_batch(&format!("PRAGMA user_version = {left_at};")).unwrap();
+            }
+            let conn = open(&path).unwrap_or_else(|e| panic!("left at {left_at}: {e}"));
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version, SCHEMA_VERSION, "left at {left_at}");
+            assert_eq!(summary(&conn, 7, 0).unwrap().total, 1, "left at {left_at}");
+            let judged: i64 = conn.query_row("SELECT count(*) FROM judged WHERE replay_hash = 'kept'", [], |r| r.get(0)).unwrap();
+            assert_eq!(judged, 1, "left at {left_at}");
+            let old: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('map_scores', 'play_scores', 'level_history', 'levels_now')", [], |r| r.get(0)).unwrap();
+            assert_eq!(old, 0, "left at {left_at}");
+            // and it is as usable as any other: a second opening changes nothing
+            drop(conn);
+            open(&path).unwrap();
+        }
+        // an error that is not "already there" is still an error
+        let path = temp("stuck-other").join("oops.db");
+        std::fs::write(&path, b"this is not a database at all, just some text that is long enough").unwrap();
+        assert!(open(&path).is_err());
     }
 
     #[test]

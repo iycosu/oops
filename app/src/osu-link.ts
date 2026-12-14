@@ -25,10 +25,19 @@ function countUse() {
 }
 
 /** The O! button for a map, or null when the map has no number to open it by. */
-export function osuButton(beatmapId: number | null, onError: (message: string) => void = () => {}): HTMLButtonElement | null {
+export function osuButton(beatmapId: number | null, onError?: (message: string) => void): HTMLButtonElement | null {
   const page = beatmapInGame(beatmapId);
   if (!page) return null;
   const b = document.createElement("button");
+  // A screen that has its own place for messages passes onError. Elsewhere a failure still has to show:
+  // a tester on Linux pressed O! and saw nothing happen (2026-12-11). The reason stays on the button
+  // (its tooltip, and a mark) until it works.
+  onError ??= (message) => {
+    b.title = message;
+    b.setAttribute("aria-label", message);
+    b.classList.add("osu-open-failed");
+    b.textContent = "O! ?";
+  };
   b.type = "button";
   b.className = "osu-open";
   b.textContent = "O!";
@@ -37,7 +46,16 @@ export function osuButton(beatmapId: number | null, onError: (message: string) =
   b.addEventListener("click", (e) => {
     e.stopPropagation(); // the row around it has its own click
     countUse();
-    openLink(page).catch((err) => onError(String(err)));
+    openLink(page)
+      .then(() => {
+        if (b.classList.contains("osu-open-failed")) {
+          b.classList.remove("osu-open-failed");
+          b.textContent = "O!";
+          b.title = "Open this map in osu!";
+          b.setAttribute("aria-label", "Open this map in osu!");
+        }
+      })
+      .catch((err) => onError(String(err)));
   });
   return b;
 }

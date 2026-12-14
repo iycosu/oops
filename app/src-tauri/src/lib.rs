@@ -264,13 +264,20 @@ async fn plays_sync(
     }
     // Guest plays (Settings): every play of lazer's guest account, whatever name it carries, when the player
     // says those are theirs. Like signed-out plays they are valued but never move boards or levels.
-    if guests == Some(true) && user_id != SIGNED_OUT_ID {
+    // osu!lazer saves a play made with nobody signed in under one of two numbers: 1 (its fallback when it
+    // has no account to name) or 0 (its "Guest" account). Both are guest plays here.
+    const GUEST_ID: i64 = 0;
+    if guests == Some(true) && user_id > SIGNED_OUT_ID {
         let same_name = username.is_some() && lazer_data::users(&copy)?.iter().any(|u| u.user_id == SIGNED_OUT_ID && u.username == username);
         if !same_name {
             let guest = lazer_data::scores(&copy, SIGNED_OUT_ID, None)?;
             new += oops_db::sync_plays(&mut conn, user_id, SIGNED_OUT_ID, &guest, Some(oops_db::GUEST), at)?;
             from_lazer.extend(guest);
         }
+        // kept under their own number, so that listing them never unlists the plays stored under 1
+        let guest = lazer_data::scores(&copy, GUEST_ID, None)?;
+        new += oops_db::sync_plays(&mut conn, user_id, GUEST_ID, &guest, Some(oops_db::GUEST), at)?;
+        from_lazer.extend(guest);
     }
     // Every play started, from lazer's own logs, whether or not it left a replay. Lazer deletes its logs after
     // about a week, so they are read on every look. It never stops the plays being read: a log that can't be
