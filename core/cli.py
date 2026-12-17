@@ -608,8 +608,11 @@ def run(argv):
             b = release()["boards"]
             out["map_statuses"] = {"names": b.get("map_status_names") or {}, "counting": b.get("counting_map_statuses") or ["ranked", "approved"],
                                    "addable": b.get("addable_map_statuses") or []}
+            # the release's rule for how alike two maps are (round 13), as it is: the app applies it as written
+            out["map_alike"] = b.get("map_alike")
         except Exception:  # noqa: BLE001
             out["map_statuses"] = None
+            out["map_alike"] = None
         try:
             out.update(stamp=stamp(), stamp_text=stamp_text())
         except Exception as e:  # noqa: BLE001 - the app says the model can't run, and judging still works

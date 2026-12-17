@@ -1,6 +1,7 @@
 // The trainer: what it chooses from and how it chooses. The numbers it
 // chooses by (each map's level on each board) are the model's; the rules in
 // this file and the settings beside it are the trainer's own.
+import { forgetAlikeLibrary } from "./alike";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import settings from "./trainer-settings.json";
 import { judgeWorkers } from "./plays";
@@ -289,6 +290,7 @@ export async function mapsPp(pool: { candidate: Candidate; like: PpSource }[], a
 
 /** Bring the list of maps up to date and say how much waits to be rated under these mod choices. */
 export async function librarySync(mods: string[]): Promise<Progress> {
+  forgetAlikeLibrary(); // the library is read again: maps may have come or gone
   if (isTauri()) return invoke("library_sync", { mods });
   return { done_now: 0, remaining: 0, total: (demoData().candidates.length / TRAINER.mods.length) * mods.length };
 }
@@ -296,6 +298,7 @@ export async function librarySync(mods: string[]): Promise<Progress> {
 /** Rate a few more maps, under these mod choices only, the first of them first. */
 export async function libraryStep(mods: string[], limit: number): Promise<Progress> {
   const workers = judgeWorkers();
+  forgetAlikeLibrary(); // more maps are being rated: the alike numbers kept for the similar map hotkey are behind
   if (isTauri()) return invoke("library_step", { mods, limit: limit * workers, workers });
   return { done_now: 0, remaining: 0, total: 0 };
 }

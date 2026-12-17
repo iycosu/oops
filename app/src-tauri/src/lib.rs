@@ -537,6 +537,14 @@ async fn trainer_data(app: tauri::AppHandle, user_id: i64, recent_days: i64) -> 
     Ok(data)
 }
 
+/// The library's numbers for how alike two maps are, with the release's rule for comparing them (round 13).
+/// A data command: the similar map hotkey is built on its answer. See `oops_core_runner::alike_library`.
+#[tauri::command]
+async fn alike_library(app: tauri::AppHandle) -> Result<Value, String> {
+    let conn = open_db(&app)?;
+    oops_core_runner::alike_library(&scoring_core(&app)?, &conn, &also_statuses(&app)?)
+}
+
 /// The trainer: what the player can expect from the chosen maps, and a note that they were suggested.
 #[tauri::command]
 async fn trainer_estimate(app: tauri::AppHandle, user_id: i64, picks: Vec<(String, String)>, levels: Value, log: bool) -> Result<Value, String> {
@@ -733,6 +741,7 @@ pub fn run() {
             library_sync,
             library_step,
             trainer_data,
+            alike_library,
             trainer_estimate,
             trainer_pp,
             export_plays,

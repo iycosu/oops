@@ -708,6 +708,34 @@ pub fn trainer_data(core: &Core, conn: &oops_db::Connection, also: &[String]) ->
     Ok(serde_json::json!({ "library": library, "maps": maps }))
 }
 
+/// The library's numbers for how alike two maps are, with the release's rule for comparing them (round 13):
+/// `{ rule, maps: [{ map_hash, beatmap_id, name, alike }] }`. A map is in the answer when it is one of the
+/// trainers' library (so it follows the "Maps that are not ranked" boxes), is rated with no mod under the
+/// current model, and its rating carries the core's `alike` numbers. `rule` is boards.json `map_alike` as it
+/// is; null when the release has none. Nothing is worked out here: the numbers are the core's as stored.
+pub fn alike_library(core: &Core, conn: &oops_db::Connection, also: &[String]) -> Result<Value, String> {
+    let v = core.version()?;
+    let (stamp, statuses) = (stamp_of(&v)?, statuses_from(&v["map_statuses"], also));
+    let (library, ratings) = oops_db::trainer_rows(conn, &stamp, &statuses)?;
+    let by_hash: std::collections::HashMap<&str, &oops_db::LibraryRow> = library.iter().map(|m| (m.map_hash.as_str(), m)).collect();
+    let maps: Vec<Value> = ratings
+        .iter()
+        .filter(|(_, mods, _)| mods.is_empty())
+        .filter_map(|(hash, _, summary)| {
+            let s: Value = serde_json::from_str(summary).ok()?;
+            let m = by_hash.get(hash.as_str())?;
+            (s["scored"].as_bool() == Some(true) && s["alike"].is_object()).then(|| {
+                let name = match (&m.artist, &m.title) {
+                    (Some(artist), Some(title)) => Some(format!("{artist} - {title} [{}]", m.difficulty_name.as_deref().unwrap_or("?"))),
+                    _ => None,
+                };
+                serde_json::json!({ "map_hash": hash, "beatmap_id": m.beatmap_id, "name": name, "alike": s["alike"] })
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "rule": v["map_alike"], "maps": maps }))
+}
+
 /// The maps the player's pp comes from: their highest pp plays, each with the
 /// map's level on every board under the play's mods, as [replay, pp, map hash, {board: level}].
 pub fn top_pp_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, limit: i64) -> Result<Value, String> {
@@ -1483,9 +1511,9 @@ mod tests {
             map_hash: hash.into(),
             map_md5: None,
             beatmap_id: Some(1),
-            difficulty_name: None,
-            artist: None,
-            title: None,
+            difficulty_name: Some("Hard".into()),
+            artist: Some("An artist".into()),
+            title: Some("A title".into()),
             mapper: None,
             bpm: None,
             length_ms: None,
@@ -1526,9 +1554,23 @@ mod tests {
         let pp = |mods: &str, acc: f64| trainer_pp(&core, &[&data], &dir, &[(hashes[0].clone(), mods.into())], acc).unwrap()[0]["pp"].as_f64().unwrap();
         assert!(pp("DT", 0.98) > pp("", 0.98) * 1.5);
         assert!(pp("", 0.99) > pp("", 0.95) && pp("", 0.95) > 20.0);
+        // The numbers for how alike two maps are come with the no-mod ratings, as the core gave them, beside
+        // the release's rule (the similar map hotkey reads both)
+        let alike = alike_library(&core, &conn, &[]).unwrap();
+        assert!(alike["rule"]["level_boards"].as_array().is_some_and(|b| b.len() == 9) && alike["rule"]["level_spread"].as_f64().unwrap() > 0.0);
+        let alike_maps = alike["maps"].as_array().unwrap();
+        assert_eq!(alike_maps.len(), hashes.len(), "one per map rated with no mod, none for the map whose file is gone");
+        for m in alike_maps {
+            assert!(hashes.iter().any(|h| m["map_hash"] == h.as_str()));
+            assert!(m["alike"]["levels"]["general"].as_f64().unwrap() > 100.0 && m["alike"]["notes"].as_i64().unwrap() > 10);
+            assert!(m["alike"]["shares"].is_object() && m["alike"]["speed_counts"].is_boolean());
+            assert!(m["name"] == "An artist - A title [Hard]" && m["beatmap_id"].is_i64());
+        }
+        assert_eq!(alike_maps.iter().find(|m| m["map_hash"] == hashes[0].as_str()).unwrap()["alike"]["levels"]["general"].as_f64().unwrap(), of(""));
         // Trim: a map set aside is gone from the trainer's list, is not waited for, and comes back with the rest
         assert_eq!(oops_db::trim_library(&mut conn, &[hashes[0].clone(), "not-a-map".into()]).unwrap(), 1);
         let trimmed = trainer_data(&core, &conn, &[]).unwrap();
+        assert!(alike_library(&core, &conn, &[]).unwrap()["maps"].as_array().unwrap().iter().all(|m| m["map_hash"] != hashes[0].as_str()));
         assert_eq!(trimmed["library"].as_array().unwrap().len(), library.len() - 1);
         assert!(trimmed["maps"].as_array().unwrap().iter().all(|m| m[0] != hashes[0].as_str()));
         assert_eq!(library_waiting(&core, &conn, &mods, &[]).unwrap().total, total - 2);
