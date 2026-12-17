@@ -905,3 +905,74 @@ export function drawArComfort(canvas: HTMLCanvasElement, height: number, curves:
   g.fillRect(lx + 64, head / 2 - 1, 12, 2);
   g.fillText("timing", lx + 80, head / 2);
 }
+
+/** One skill on the shape graph: its made-over-expected, and the usual range for a player (when the core gives it). */
+export interface ShapeBar {
+  label: string;
+  value: number;
+  /** the range most players sit in, from the model session; absent until it is given */
+  usual?: [number, number];
+}
+
+/**
+ * Your shape (iyc 2026-12-17: "can we add some sort of graphic here"): a bar per skill from 1 (as your level says)
+ * to its made over expected, on a scale where 0.5 and 2 sit the same distance either side. Left is a stronger side,
+ * right a weaker one. A usual range, when given, is a pale band behind each bar.
+ */
+export function drawShape(canvas: HTMLCanvasElement, height: number, bars: ShapeBar[]) {
+  if (!bars.length) return nothing(canvas, height, "Nothing to show yet");
+  const { g, W, H } = fit(canvas, height);
+  const [lw, pad, top, bottom] = [130, 46, 6, 24];
+  const rh = Math.min(30, (H - top - bottom) / bars.length);
+  const lo = Math.min(0.5, ...bars.map((b) => b.value), ...bars.flatMap((b) => b.usual ?? []));
+  const hi = Math.max(2, ...bars.map((b) => b.value), ...bars.flatMap((b) => b.usual ?? []));
+  const span = Math.max(Math.log(1 / lo), Math.log(hi)); // the same reach either side of 1
+  const [x0, x1] = [lw, W - pad];
+  const xAt = (v: number) => x0 + ((Math.log(v) / span + 1) / 2) * (x1 - x0);
+  const vAt = (x: number) => Math.exp((((x - x0) / (x1 - x0)) * 2 - 1) * span);
+  const mid = xAt(1);
+  const bot = top + bars.length * rh;
+  g.font = "13px sans-serif";
+  g.textBaseline = "middle";
+  bars.forEach((b, i) => {
+    const y = top + i * rh;
+    g.fillStyle = css("--text");
+    g.textAlign = "left";
+    g.fillText(b.label, 4, y + rh / 2);
+    if (b.usual) {
+      g.fillStyle = css("--hover");
+      g.fillRect(xAt(b.usual[0]), y + 3, xAt(b.usual[1]) - xAt(b.usual[0]), rh - 6);
+    }
+    const x = xAt(b.value);
+    g.fillStyle = b.value > 1 ? css("--band-orange") : css("--band-green");
+    g.fillRect(Math.min(mid, x), y + 8, Math.max(1.5, Math.abs(x - mid)), rh - 16);
+    g.fillStyle = css("--text");
+    g.textAlign = b.value >= 1 ? "left" : "right";
+    g.fillText(b.value.toFixed(2), b.value >= 1 ? x + 5 : x - 5, y + rh / 2);
+  });
+  // 1, and the scale
+  g.strokeStyle = css("--muted");
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(mid + 0.5, top);
+  g.lineTo(mid + 0.5, bot);
+  g.stroke();
+  g.fillStyle = css("--muted");
+  g.font = "12px sans-serif";
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  for (const v of [2 / 3, 1, 1.5]) g.fillText(v === 1 ? "1 (as your level says)" : v.toFixed(2).replace(/0$/, ""), xAt(v), bot + 6);
+  g.textAlign = "left";
+  g.fillText("\u2190 stronger", x0, bot + 6);
+  g.textAlign = "right";
+  g.fillText("weaker \u2192", x1, bot + 6);
+  setProbe(canvas, (x) => {
+    if (x < x0 || x > x1) return null;
+    const v = vAt(x);
+    return {
+      x, top, bottom: bot,
+      title: `${v.toFixed(2)} × the misses your level expects`,
+      rows: bars.map((b) => ({ colour: b.value > 1 ? css("--band-orange") : css("--band-green"), text: `${b.label}: ${b.value.toFixed(2)}${b.usual ? ` (most players ${b.usual[0].toFixed(2)} to ${b.usual[1].toFixed(2)})` : ""}` })),
+    };
+  });
+}

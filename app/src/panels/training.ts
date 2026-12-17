@@ -6,7 +6,7 @@ import { predictionKey } from "../data/predictions";
 import { PREDICT_STEP, SHAPE_POOL, alikeFor, predictedPp, shapePool } from "../features/pp-search";
 import type { Prediction, PredictionProgress } from "../data/predictions";
 import { askKey, predictionsFor, progressOf } from "../features/predictions";
-import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, progressLine } from "./prediction";
+import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, notReadyText, progressLine } from "./prediction";
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
@@ -304,7 +304,8 @@ const ppAim = () => ppTarget ?? Math.max(0, ...bestPp().values());
 /** The maps to show, from what the search has found so far, in the order the player chose. */
 function ppRows(library: Map<string, LibraryMap>): PpPick[] {
   const hidden = new Set(hiddenNow());
-  const list = rankAroundTop((ppByPrediction ? ppPredicted : ppFound).filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
+  // only maps with the pp of your predicted score are listed (iyc 2026-12-17: "show nothing until predictions are ready")
+  const list = rankAroundTop((ppByPrediction ? ppPredicted : []).filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
   if (ppSort.key === "near") return ppSort.down ? list.reverse() : list;
   const of = (p: PpPick): number | string => {
     const m = library.get(p.candidate.map_hash);
@@ -334,6 +335,9 @@ async function findPp() {
   const profile = ppProfile(data.top_pp, TRAINER.pp_profile_maps);
   if (!profile.length) return (ppNote = "None of your plays has both pp and a value from the model yet (let judging finish on the Plays tab), so there is nothing to compare maps with."), paint();
   const skills = levels.board_list.map((b) => b.id).filter((b) => b !== "general");
+  const player = currentPlayer();
+  const g = player ? await progressOf(player).catch(() => null) : null;
+  if (!g?.ready) return (ppNote = notReadyText(g) ?? "The pp trainer works from your predictions, which are not available yet."), paint();
   const hidden = new Set(hiddenNow());
   // the maps shaped like your best pp maps, at most the stretch harder overall, the 1,000 most alike (iyc 2026-12-17)
   const alike = await alikeFor(data.candidates).catch(() => null);
@@ -455,8 +459,8 @@ function ppResults(): HTMLElement {
     const predicting = ppPredict.total > 0;
     const line = el("p", { class: "hint" }, [
       !predicting
-        ? ppSearching ? `Searching: full combo pp worked out for ${num(ppProgress.done)} of ${num(ppProgress.total)} maps shaped like your top pp maps. The list fills in as it goes. ` : `Full combo pp was worked out for ${num(ppProgress.done)} of ${num(ppProgress.total)} maps shaped like your top pp maps. `
-        : `${ppSearching ? "Predicting your score: " : "Your score was predicted on "}${num(ppPredict.done)} of ${num(ppPredict.total)} maps, nearest the target first; ${num(ppPredict.inRange)} land in the target range${ppSearching ? `. It stops at ${TRAINER.pp_rows}.` : "."} `,
+        ? ppSearching ? `Searching, step 1 of 2: sorting ${num(ppProgress.total)} maps shaped like your top pp maps by how near their full combo pp is to the target (${num(ppProgress.done)} done). The list starts once your scores are being predicted. ` : `Stopped while sorting ${num(ppProgress.total)} maps shaped like your top pp maps (${num(ppProgress.done)} done). `
+        : `${ppSearching ? "Step 2 of 2, predicting your score: " : "Your score was predicted on "}${num(ppPredict.done)} of ${num(ppPredict.total)} maps, nearest the target first; ${num(ppPredict.inRange)} land in the target range${ppSearching ? `. It stops at ${TRAINER.pp_rows}.` : "."} `,
     ]);
     if (ppSearching) {
       const stop = el("button", { type: "button", class: "set-button", textContent: "Stop" });
@@ -948,7 +952,7 @@ function paint() {
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Maps in your library shaped like your ${TRAINER.pp_profile_maps} best pp maps (the ${SHAPE_POOL.toLocaleString("en-US")} most alike), at most the stretch harder, and worth about the pp you choose. Where predictions are on, the pp is that of the score predicted for you, nearest the target first. `,
+          `Maps in your library shaped like your ${TRAINER.pp_profile_maps} best pp maps (the ${SHAPE_POOL.toLocaleString("en-US")} most alike), at most the stretch harder, and worth about the pp you choose. The pp is that of the score the model expects for you, nearest the target first, so the list waits until your predictions are ready. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),

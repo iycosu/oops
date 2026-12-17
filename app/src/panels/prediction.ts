@@ -6,6 +6,7 @@
 // - the one number worked out here is "played less predicted" for a single play (a subtraction);
 // - the accuracy counts notes only, so it is labelled apart from the score screen's.
 
+import { drawShape } from "../charts";
 import type { Marks, NextAttempt, OwnLearning, PlayerShape, PlayPrediction, Prediction, PredictionProgress } from "../data/predictions";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {}, children: (Node | string)[] = []): HTMLElementTagNameMap[K] {
@@ -156,14 +157,19 @@ export function shapeSection(shape: PlayerShape | null, learning: OwnLearning | 
   parts.push(el("p", { class: "hint" }, ["For predictions only: this is not a level or a score. Per skill, the misses you made over the misses your level would expect on the notes that skill claims. 1 is as your level says; over 1 is a weaker side, under 1 a stronger one. Getting better over time does not show here, only how uneven the skills are."]));
   if (shape) {
     const order = [...names.keys()].filter((id) => shape[id]).concat(Object.keys(shape).filter((id) => !names.has(id)));
+    // the graphic (iyc 2026-12-17); drawn once the canvas is on the page
+    const canvas = el("canvas", { class: "pr-shape-graph" });
+    const bars = order.map((id) => ({ label: names.get(id) ?? id, value: shape[id].shape }));
+    requestAnimationFrame(() => canvas.isConnected && drawShape(canvas, 26 * bars.length + 34, bars));
+    parts.push(el("div", { class: "pr-shape-box" }, [canvas]));
     const rows = order.map((id) => {
       const s = shape[id];
       return el("tr", {}, [
         el("th", { scope: "row" }, [names.get(id) ?? id]),
         el("td", { class: "n pr-shape" }, [s.shape.toFixed(2)]),
-        el("td", { class: "n" }, [s.misses_made.toLocaleString("en-US")]),
+        el("td", { class: "n" }, [Math.round(s.misses_made).toLocaleString("en-US")]),
         el("td", { class: "n" }, [s.misses_expected.toLocaleString("en-US", { maximumFractionDigits: 1 })]),
-        el("td", { class: "n" }, [s.notes_claimed.toLocaleString("en-US")]),
+        el("td", { class: "n" }, [Math.round(s.notes_claimed).toLocaleString("en-US")]),
       ]);
     });
     parts.push(
