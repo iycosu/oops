@@ -238,11 +238,14 @@ def trainer_summary(entry):
 # Nothing here works a number out: every figure is the core's. Which plays the own numbers are sized on is the
 # model's to say (round 15, point 1): these commands use the plays they are given, in the order given.
 
-# The switch and the two step sizes of the background work. OFF until the core says how many plays it reads for
-# the own numbers (core 1.0.25 is to take the latest N itself): on a long history the call needs gigabytes of
-# memory today. remake_after and block are the model session's proposal of 2026-12-17 (the own numbers are made
-# again after 25 new complete plays; the history is walked in blocks of 50), not yet measured.
-PREDICTION = {"on": False, "remake_after": 25, "block": 50}
+# The background work's switch and sizes. They are the model session's, measured on the 13 players of fit v16
+# on 2026-12-17 (fit v17 step 1, own-window.txt; project doc "round 15, the model session's first answer"):
+#   own_plays     the own numbers are made from the latest 600 complete plays: they predict as all plays do
+#                 (accuracy 3.435 points off against 3.438), in under half a GB of memory; 300 start to cost
+#   remake_after  made again every 25 new plays, and
+#   block         the history walked in blocks of 25: each halving of the block still gained a little
+#   min_earlier   a play with fewer than 50 complete plays before it gets no prediction (a proposal, not measured)
+PREDICTION = {"on": True, "own_plays": 600, "remake_after": 25, "block": 25, "min_earlier": 50}
 
 JUDGED_FIELDS = ("note_idx", "judgement", "hit_err_ms", "reached", "tail_dropped", "ticks_missed")  # what oops._pred_play reads of a judged play
 
@@ -318,37 +321,46 @@ def prediction_play(item, cache, rel):
     return {"map_entry": entry, "judged": {"notes": rows}, "played_ts": item.get("played_ts")}, None
 
 
-def _prediction_plays(items, cache, rel):
-    plays, ids, skipped = [], [], []
-    for item in items:
+def prediction_sizes():
+    """PREDICTION as the app is told it. OOPS_PREDICTION_TEST is for the tests only: "2,2,1" switches the work
+    on with remake_after, block and min_earlier set to these, so a handful of test plays can be walked."""
+    sizes = dict(PREDICTION)
+    test = os.environ.get("OOPS_PREDICTION_TEST")
+    if test:
+        sizes.update(zip(("remake_after", "block", "min_earlier"), map(int, test.split(","))), on=True)
+    return sizes
+
+
+def own_numbers(data, cache):
+    """A player's own numbers and shape. data: {"plays": [{"id", "replay", "map", "played_ts"}] NEWEST FIRST,
+    "shape": true|false}. They are made from the latest PREDICTION["own_plays"] complete plays among those
+    given (the model session's number; a play that stopped early says nothing about the notes not reached
+    and is passed over). Reading stops there, so no more than that many plays are ever held in memory.
+    "plays_read" says how many were used; with fewer than "min_earlier" of them there are no own numbers."""
+    import oops
+
+    rel = release()
+    sizes = prediction_sizes()
+    given = data.get("plays") or []
+    plays, skipped, stopped_early = [], [], 0
+    for item in given:
+        if len(plays) >= sizes["own_plays"]:
+            break
         try:
             play, why = prediction_play(item, cache, rel)
         except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
             play, why = None, f"{type(e).__name__}: {e}"[:200]
         if play is None:
             skipped.append({"id": item.get("id"), "reason": why})
-        else:
+        elif all(row["reached"] for row in play["judged"]["notes"]):
             plays.append(play)
-            ids.append(item["id"])
-    return plays, ids, skipped
-
-
-def own_numbers(data, cache):
-    """A player's own numbers and shape from the plays given. data: {"plays": [{"id", "replay", "map",
-    "played_ts"}], "shape": true|false}. Every play given is used that is complete (the core leaves out the
-    rest itself); the app decides nothing about which. Heavy on a long history (measured 2026-12-17: about
-    0.8 MB of memory a play, 138 s for 3,600 plays): the app does not send a full history until the core says
-    how many plays it reads (round 15, point 1)."""
-    import oops
-
-    rel = release()
-    plays, ids, skipped = _prediction_plays(data.get("plays") or [], cache, rel)
-    out = {"stamp": stamp(), "plays_given": len(data.get("plays") or []), "plays_read": len(plays), "skipped": skipped, "own": None, "shape": None}
-    try:
-        out["own"] = oops.own_numbers(plays, rel)
-    except ValueError as e:  # no complete play among them
-        out["reason"] = str(e)
+        else:
+            stopped_early += 1
+    out = {"stamp": stamp(), "plays_given": len(given), "plays_read": len(plays), "stopped_early": stopped_early, "skipped": skipped, "own": None, "shape": None}
+    if len(plays) < max(1, sizes["min_earlier"]):
+        out["reason"] = "too_few_complete_plays"
         return out
+    out["own"] = oops.own_numbers(plays, rel)
     if data.get("shape"):
         out["shape"] = oops.player_shape(plays, rel)
     return out
@@ -378,6 +390,33 @@ def predict_plays(data, cache):
     return {"stamp": stamp(), "results": results}
 
 
+def prediction_pp(osu_bytes, mods_text, sides):
+    """The pp of the score the model expects (iyc 2026-12-17 15:31: "option 1 for now"): osu!'s published
+    formula (core/lazerpp, the app's own) run once on each side's expected counts, as they are, not rounded.
+    The model session stands behind that (round 16) and gave the reading for the screen: it sits a little
+    high against the true mean pp, because a bad play loses more pp than a good one gains.
+      - the 300s are the rest of the map's hit objects (spinners count as hit; the model has no say on them)
+      - slider ends dropped and slider ticks missed go in as what they are. The core's ticks and the formula's
+        "large ticks" count the same things, a slider's ticks and repeats (checked in tests/test_model.py)
+      - the highest combo is the map's own, so the formula adds no hidden breaks beyond the counts given
+      - accuracy from the note results, as the pp trainer's full-combo pp takes it
+    Returns one pp per side, None where it can't be worked out (a mod the formula here does not cover)."""
+    import lazerpp
+
+    mods = {mods_text[i:i + 2]: {} for i in range(0, len(mods_text), 2)}
+    attrs, playable = lazerpp.map_attributes(osu_bytes.decode("utf-8-sig", errors="replace"), mods)
+    n = int(attrs["hit_circle_count"]) + int(attrs["slider_count"]) + int(attrs["spinner_count"])
+    out = []
+    for side in sides:
+        miss, ok, meh = (max(0.0, float(side[k])) for k in ("misses", "n100", "n50"))
+        great = max(0.0, n - miss - ok - meh)
+        score = dict(accuracy=(300 * great + 100 * ok + 50 * meh) / (300 * n) if n else 1.0, max_combo=int(attrs["max_combo"]), great=great, ok=ok, meh=meh, miss=miss,
+                     slider_tail_hit=max(0.0, attrs["slider_count"] - float(side.get("tails_dropped") or 0.0)), large_tick_miss=max(0.0, float(side.get("ticks_missed") or 0.0)), mods=mods, classic=False)
+        got = lazerpp.score_pp(attrs, playable, score)
+        out.append(round(got["pp"], 2) if got is not None and math.isfinite(got["pp"]) else None)
+    return out
+
+
 def predict_maps(data, cache):
     """Predictions on demand for maps, played or not (iyc 2026-12-17: "on demand"). data: {"own", "by_skill":
     bool, "next_attempts": 3, "maps": [{"id", "map": <file>, "mods": "" or "HDDT", "earlier_attempts": null or
@@ -393,15 +432,23 @@ def predict_maps(data, cache):
     results = []
     for item in data.get("maps") or []:
         try:
-            entry, _ = map_entry(cache, Path(item["map"]).read_bytes(), item.get("mods") or "", item.get("settings") or "")
+            osu_bytes = Path(item["map"]).read_bytes()
+            entry, _ = map_entry(cache, osu_bytes, item.get("mods") or "", item.get("settings") or "")
             if not entry.get("scored"):
                 results.append({"id": item.get("id"), "reason": "map_not_scored", "reasons": entry.get("reasons")})
                 continue
             earlier = item.get("earlier_attempts")
             if earlier is None and item.get("attempts") is not None:
                 earlier = earlier_attempts([a for a in item["attempts"] if list(a.get("map_key") or []) == list(entry["key"])])
-            results.append({"id": item["id"], "prediction": oops.predict(entry, data["own"], rel, earlier_attempts=earlier,
-                                                                        next_attempts=int(data.get("next_attempts") or 3), by_skill=bool(data.get("by_skill")))})
+            prediction = oops.predict(entry, data["own"], rel, earlier_attempts=earlier, next_attempts=int(data.get("next_attempts") or 3), by_skill=bool(data.get("by_skill")))
+            sides = [prediction["expected_at_these_levels"], prediction["predicted_for_this_player"]]
+            try:  # pp is an extra: a map it can't be worked out for keeps its prediction
+                both = [None, None] if item.get("settings") else prediction_pp(osu_bytes, item.get("mods") or "", sides)
+            except Exception:  # noqa: BLE001
+                both = [None, None]
+            for side, pp in zip(sides, both):
+                side["pp"] = pp
+            results.append({"id": item["id"], "prediction": prediction})
         except Exception as e:  # noqa: BLE001
             results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
     return {"stamp": stamp(), "results": results}
@@ -840,10 +887,7 @@ def run(argv):
                                    "addable": b.get("addable_map_statuses") or []}
             # the release's rule for how alike two maps are (round 13), as it is: the app applies it as written
             out["map_alike"] = b.get("map_alike")
-            out["prediction"] = dict(PREDICTION)
-            test = os.environ.get("OOPS_PREDICTION_TEST")  # for the tests only: "2,2" switches the work on with these two sizes
-            if test:
-                out["prediction"] = dict(zip(("remake_after", "block"), map(int, test.split(","))), on=True)
+            out["prediction"] = prediction_sizes()
         except Exception:  # noqa: BLE001
             out["map_statuses"] = None
             out["map_alike"] = None

@@ -1,10 +1,9 @@
 // The prediction call (core 1.0.24, release fit v16): the shapes the screens will get, and the calls they make.
 //
-// NOT SWITCHED ON YET. The calls are real, but the core has the work switched off (PREDICTION in core/cli.py)
-// until the model session says how many plays it reads for a player's own numbers (round 15, point 1), so
-// every call answers null for now. The shapes are the core's own answers, passed on as they are, so a
-// screen can be built against them today. The project doc "oO!ps app session to the UI session, the
-// prediction call (core 1.0.24)" says what each number means.
+// Switched on since 2026-12-17 with the sizes the model session measured (PREDICTION in core/cli.py): own
+// numbers from the latest 600 complete plays, made again every 25 new plays, the history walked in blocks
+// of 25, and no prediction for a play with fewer than 50 complete plays before it. A player with fewer than
+// 50 complete plays has no own numbers, and every call answers null for them.
 //
 // Player modelling feeds predictions only: nothing here changes a score, a level or a board (iyc 2026-12-15).
 // Every number is worked out by the core. A screen draws them; the one thing it may work out is "played less
@@ -26,6 +25,13 @@ export interface Marks {
   ur: number | null;
   tails_dropped: number;
   ticks_missed: number;
+  /**
+   * Only on predictions made on demand (loadPredictions): the pp of the score the model expects. osu!'s
+   * formula run on these expected counts as they are (iyc 2026-12-17: "option 1 for now"). It reads a little
+   * high against the true mean pp, because a bad play loses more pp than a good one gains. Null when it can't
+   * be worked out (a mod with its own settings, or one the formula here does not cover). An estimate, not official pp.
+   */
+  pp?: number | null;
   /** only with by_skill: the expected marks lost per skill board, plus "unclaimed" and "Slider tech" */
   by_skill?: Record<string, { misses: number; timing: number; tails?: number; ticks?: number; marks_lost: number }>;
 }

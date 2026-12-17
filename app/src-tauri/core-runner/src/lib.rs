@@ -1733,16 +1733,16 @@ mod tests {
         assert!(n >= 5 && plays.windows(2).all(|w| w[0].date > w[1].date), "newest first, no two at the same moment");
         let step = |conn: &mut oops_db::Connection| prediction_step(&core, conn, me, &[&data], &dir, &cache, 3).unwrap();
 
-        // switched off in the core: nothing is done and nothing can be asked for
+        // with the real sizes a handful of plays is too few for own numbers (under 50 complete plays): nothing is made and nothing can be asked for
         let off = step(&mut conn);
-        assert_eq!((off.did, off.ready, off.plays_done, off.plays_total, off.history_done), ("off", false, 0, n as i64, false));
+        assert_eq!((off.did, off.ready, off.plays_done, off.plays_total, off.history_done), ("nothing", false, 0, n as i64, false));
         assert!(predict_maps(&core, &conn, me, &[&data], &dir, &cache, &[(plays[0].map_hash.clone().unwrap(), String::new(), String::new())], false).unwrap().is_null());
         assert!(player_shape(&core, &conn, me).unwrap().is_null() && own_learning(&core, &conn, me, &dir).unwrap().is_null());
         let unready = prediction_request(&core, &conn, me, &[&data], &dir, &cache, &[(9, String::new())], 5).unwrap();
         assert!(unready["ready"] == false && unready["maps"][0]["reason"] == "not_in_library");
 
-        // switched on for the test, with the own numbers made again after 2 plays and blocks of 2
-        unsafe { std::env::set_var("OOPS_PREDICTION_TEST", "2,2") };
+        // sized for the test: the own numbers made again after 2 plays, blocks of 2, and one earlier complete play enough
+        unsafe { std::env::set_var("OOPS_PREDICTION_TEST", "2,2,1") };
         let first = step(&mut conn);
         assert_eq!((first.did, first.ready, first.plays_done), ("own", true, 0));
         let own = oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap();
