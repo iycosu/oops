@@ -27,9 +27,9 @@ import {
 /** How a screen finds the answer for one map and mods (asked of the app session to confirm, Dec 17). */
 export const askKey = (a: MapAsk) => `${a.map_hash}:${a.mods}`;
 
-export async function predictionsFor(player: Player, asks: MapAsk[]): Promise<Map<string, Prediction> | null> {
-  if (isTauri()) return loadPredictions(player, asks);
-  return new Map(asks.map((a) => [askKey(a), demoPrediction(a.map_hash, a.mods)]));
+export async function predictionsFor(player: Player, asks: MapAsk[], bySkill = false): Promise<Map<string, Prediction> | null> {
+  if (isTauri()) return loadPredictions(player, asks, bySkill);
+  return new Map(asks.map((a) => [askKey(a), demoPrediction(a.map_hash, a.mods, bySkill)]));
 }
 
 export async function playPredictionsFor(player: Player, replayHashes: string[]): Promise<Map<string, PlayPrediction> | null> {
@@ -101,14 +101,30 @@ function demoMarks(s: number, worse: number): Marks {
   };
 }
 
-function demoPrediction(mapHash: string, mods: string): Prediction {
+function demoBySkill(s: number, worse: number): NonNullable<Marks["by_skill"]> {
+  const out: NonNullable<Marks["by_skill"]> = {};
+  ["aim", "aim_control", "speed", "streams", "spaced_streams", "reading"].forEach((b, i) => {
+    const misses = ((s >> i) % 40) / 10 + (b === "speed" ? worse : 0);
+    const timing = ((s >> (i + 3)) % 30) / 10;
+    out[b] = { misses, timing, marks_lost: misses + timing };
+  });
+  out["unclaimed"] = { misses: 1.1, timing: 0.6, marks_lost: 1.7 };
+  out["Slider tech"] = { misses: 0, timing: 0, tails: 1.4, ticks: 0.2, marks_lost: 1.6 };
+  return out;
+}
+
+function demoPrediction(mapHash: string, mods: string, bySkill = false): Prediction {
   const s = seed(mapHash + mods);
+  const sides = bySkill
+    ? { expected_at_these_levels: { ...demoMarks(s, 0), by_skill: demoBySkill(s, 0) }, predicted_for_this_player: { ...demoMarks(s, 1.6), by_skill: demoBySkill(s, 1.6) } }
+    : null;
   return {
     model: "fit-v16",
     core_version: "1.0.24",
     key: [mapHash, mods || "NM", ""],
     expected_at_these_levels: demoMarks(s, 0),
     predicted_for_this_player: demoMarks(s, 1.6),
+    ...(sides ?? {}),
     notes_past_limits: {
       "stream limit": { notes_of_this_kind: 170, past_own_limit: 151, past_fastest_played: 0, limit_starts_bpm: 185, fastest_played_bpm: 205 },
       "jump limit": { notes_of_this_kind: 420, past_own_limit: 0, past_fastest_played: 0, limit_starts_bpm: 240, fastest_played_bpm: 260 },

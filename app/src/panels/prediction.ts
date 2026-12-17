@@ -165,3 +165,28 @@ export function shapeSection(shape: PlayerShape | null, learning: OwnLearning | 
   }
   return el("section", { class: "ci-sub pr-section" }, parts);
 }
+
+/**
+ * A prediction by skill (iyc 2026-12-17), behind Map analysis's "By skill" switch: the marks each skill is expected
+ * to lose, at these levels and for you, and how the core splits them. Every number is the core's.
+ */
+export function bySkillTable(p: Prediction, names: Map<string, string>): HTMLElement | null {
+  const e = p.expected_at_these_levels.by_skill;
+  const f = p.predicted_for_this_player.by_skill;
+  if (!e || !f) return null;
+  const keys = Object.keys(f);
+  const order = [...[...names.keys()].filter((k) => keys.includes(k)), ...keys.filter((k) => !names.has(k) && k !== "unclaimed"), ...(keys.includes("unclaimed") ? ["unclaimed"] : [])];
+  const cell = (v: { misses: number; timing: number; tails?: number; ticks?: number; marks_lost: number } | undefined, you: boolean) => {
+    if (!v) return el("td", { class: "n" }, ["—"]);
+    const split = v.tails !== undefined || v.ticks !== undefined ? `ends ${(v.tails ?? 0).toFixed(1)}, ticks ${(v.ticks ?? 0).toFixed(1)}` : `misses ${v.misses.toFixed(1)}, timing ${v.timing.toFixed(1)}`;
+    return el("td", { class: `n${you ? " pr-you" : ""}` }, [el("span", {}, [v.marks_lost.toFixed(1)]), el("small", { class: "pr-split" }, [split])]);
+  };
+  const rows = order.map((k) =>
+    el("tr", {}, [el("th", { scope: "row" }, [k === "unclaimed" ? "No skill's" : (names.get(k) ?? k)]), cell(e[k], false), cell(f[k], true)]),
+  );
+  return el("div", { class: "pr-byskill" }, [
+    el("span", { class: "pr-head" }, ["Marks lost, by skill"]),
+    el("table", { class: "pr-table" }, [el("thead", {}, [el("tr", {}, [el("th", {}), el("th", { class: "n" }, [EXPECTED]), el("th", { class: "n" }, [PREDICTED])])]), el("tbody", {}, rows)]),
+    el("p", { class: "hint" }, ["The marks each skill is expected to lose on this map, split into misses and timing as the core counts them. \"No skill's\" is what no skill claims."]),
+  ]);
+}
