@@ -15,9 +15,10 @@ No call raises on a bad file: a map or play that cannot be scored comes back wit
 import bisect
 import json, os, re, hashlib
 import numpy as np
-import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod
+import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod, table_inputs, predict as predictmod
 FORMAT_VERSION = 1
-CORE_VERSION = '1.0.22'   # the code's own version: raise it with every change that can change an output
+OWN_FIELDS = ('acl', 'vis_ms', 'rho', 'hd_on', 'stamina', 'lowar', 'ov_far', 'ov_adj')   # the per-note inputs of the prediction call's own numbers
+CORE_VERSION = '1.0.24'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -105,15 +106,18 @@ def score_map(osu_bytes, mods='NM', mod_settings='', release=None, notes='scorin
 def _score_map(osu_bytes, key, release, notes):
     REL, B = release['rulers'], release['boards']; A = mapnotes.map_notes(osu_bytes, key[1], key[2]); Q = skills.skill_scores(A, release['skills'])
     if not Q['notes']: return _stamp(release, key=key, map=A['map'], scored=False, reasons=['no_notes'])
-    btt, bbl = statsmod.beat_lengths(osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n')); rd = rulers.read_map(A, Q, REL, tempo=(btt, bbl)); sl = rulers.read_sliders(A, Q, REL); feats = {r['note_idx']: r for r in A['notes']}; sk = {r['note_idx']: r for r in Q['notes']}; T = expect.expected_marks(rd, sl, REL, B, [feats[i]['t_real_ms'] for i in rd['note_idx']]); lv = expect.map_levels(T, B)
+    btt, bbl = statsmod.beat_lengths(osu_bytes.decode('utf-8-sig', errors='replace').replace('\r\n', '\n').replace('\r', '\n')); rd = rulers.read_map(A, Q, REL, tempo=(btt, bbl), bodies=(table_inputs.slider_bodies(mapnotes, osu_bytes, key[1], key[2], float(A['map']['radius_px'])) if REL.get('table16') else None)); sl = rulers.read_sliders(A, Q, REL); feats = {r['note_idx']: r for r in A['notes']}; sk = {r['note_idx']: r for r in Q['notes']}; T = expect.expected_marks(rd, sl, REL, B, [feats[i]['t_real_ms'] for i in rd['note_idx']]); lv = expect.map_levels(T, B)
     slp = {i: j for j, i in enumerate(sl['note_idx'])}; SKB = B['skill_boards']; out = []; rate_ = float((A.get('map') or {}).get('rate') or 1.0)
     for j, i in enumerate(rd['note_idx']):
         r = dict(feats[i]) if notes == 'all' else {k: feats[i].get(k) for k in SCORING_FIELDS if k in feats[i]}
+        r['rate'] = rate_   # core 1.0.23: the 100 and 50 windows are the map's own over the rate of play (game_rules.windows_at), so every note carries the rate
         r.update({k: sk[i].get(k) for k in (sk[i] if notes == 'all' else ('st_member', 'split_share', 'split_w', 'rd_clutter_appear'))}); r['note_idx'] = i
         for k in REL['kinds']: r['hard_' + k] = _f(float(rd['eta'][k][j]) + B['anchors'][k])   # the level at which this kind of miss is a coin flip on the note, read clean
         r.update(timing_reading=_f(float(rd['snc'][j]) + B['anchors']['timing']), knee_u=_f(rd['u'][j]), knee_r10=_f(rd['r10'][j]), knee_tapped=bool(rd['tap'][j]), knee_cf=_f(rd['cf'][j]), knee_cd=_f(rd['cd'][j]), speed_bpm_held=_f(T['speed_bpm_held'][j]), speed_claim_factor=_f(T['speed_factor'][j]))
         for nm_, lc_ in (rd.get('limits') or {}).items(): r[rulers.LIMIT_KEYS[nm_]] = _f(lc_[j])   # fit v15: how much the note's timing widens per step of tap rate past each limit (0 where the limit does not apply)
         for q, b in enumerate(SKB): r['claim_miss_' + _bid(B, b)] = _f(rd['claim_miss'][j, q]); r['claim_timing_' + _bid(B, b)] = _f(rd['claim_timing'][j, q])
+        if rd.get('own') is not None:   # core 1.0.23: what the prediction call sizes a player's own numbers on (predict.py)
+            r.update(run_ln=_f(rd['ln'][j]), run_dist=_f(rd['dist'][j]), chain_length=_f(rd['st_length'][j]), slider_head=bool(rd['head'][j]), reading_od=_f(rd['od'][j])); r.update({'own_' + k_: _f(np.asarray(rd['own'][k_], float)[j]) for k_ in OWN_FIELDS})
         gp = feats[i].get('gap_prev_ms'); r['gap_beats'] = _f((gp * rate_) / bbl[max(0, bisect.bisect_right(btt, feats[i]['t_real_ms'] * rate_) - 1)]) if (gp and bbl) else None   # the gap before the note in beats of the map's tempo (0.25 = a quarter note); for the skill stats' runs
         if i in slp: r.update(tail_reading=_f(sl['tail_eta'][slp[i]]), tick_reading=_f(sl['tick_eta'][slp[i]]), ticks_and_repeats=_f(sl['ticks'][slp[i]]))
         out.append(r)
@@ -134,7 +138,7 @@ def _score_map(osu_bytes, key, release, notes):
 def _arrays(entry, B, REL):
     """the map side score_play needs, back from a (possibly JSON-stored) map entry"""
     N = _records(entry['notes']); SKB = B['skill_boards']; idx = [r['note_idx'] for r in N]; sl = [r for r in N if r.get('tail_reading') is not None]
-    rd = dict(note_idx=idx, od=np.array([r['od_eff'] for r in N], np.float32), r10=np.array([r['knee_r10'] for r in N], float), claim_miss=np.array([[r['claim_miss_' + _bid(B, b)] for b in SKB] for r in N], float), claim_timing=np.array([[r['claim_timing_' + _bid(B, b)] for b in SKB] for r in N], float))
+    rd = dict(note_idx=idx, rate=expect._rate(N), od=np.array([r['od_eff'] for r in N], np.float32), r10=np.array([r['knee_r10'] for r in N], float), claim_miss=np.array([[r['claim_miss_' + _bid(B, b)] for b in SKB] for r in N], float), claim_timing=np.array([[r['claim_timing_' + _bid(B, b)] for b in SKB] for r in N], float))
     sld = dict(note_idx=[r['note_idx'] for r in sl], tail_eta=np.array([r['tail_reading'] for r in sl], float), tick_eta=np.array([r['tick_reading'] for r in sl], float), ticks=np.array([r['ticks_and_repeats'] for r in sl], float))
     sk = dict(notes=[dict(note_idx=r['note_idx'], st_member=r['st_member'], split_share=r['split_share']) for r in N]); names = {b['id']: b['name'] for b in B['boards']}; return rd, sld, sk, dict(boards={names[k]: np.array(v, float) for k, v in entry['expected'].items()})
 def score_play(osr_bytes, osu_bytes, release, map_entry=None, notes=True, keep_map_entry=False):
@@ -319,3 +323,46 @@ def levels(plays, tables, release, facts=None, as_of=None, timing_tables=None, a
         out[bid] = dict(level=series[-1]['level'] if series else None, plays_counted=len(series), enough=len(series) >= need, sureness=None if not series else 1.0 / P, series=series, leaderboard=lb)
     more = {} if timing_tables is None else dict(timing=_timing_vs_expected(ps, out, timing_tables, B, need))
     return _stamp(release, as_of=as_of, **(dict(counted_map_statuses=sorted(okst)) if also else {}), boards=out, reasons={k: v for k, v in why.items() if v}, **more)
+
+# ---------------------------------------------------------------- core 1.0.23: the prediction call (predict.py). Player modelling feeds predictions only: nothing here changes a score, a level or a board (iyc 2026-12-15)
+def _pred_settings(release):
+    REL, B = release['rulers'], release['boards']; S = predictmod.settings(REL, B); S['limit_spread'] = {n_: float(v.get('spread') or 3.5) for n_, v in (((REL.get('table16') or {}).get('limits') or {}).get('limits') or {}).items()}; return S
+def _pred_read(map_entry, release):
+    """the map entry's notes as the prediction call reads them, with the map's sliders and the rate of play"""
+    if not map_entry.get('scored'): raise ValueError('the map entry is not scored')
+    REL, B = release['rulers'], release['boards']; N = map_entry['notes']; N = N if isinstance(N, dict) else _columns(N)
+    if 'own_acl' not in N: raise ValueError('the map entry was made by a release or a core without the prediction call\'s inputs: score the map again')
+    f = lambda k: np.array([np.nan if v is None else v for v in N[k]], float); SKB = B['skill_boards']; kind = REL['kinds'][0]
+    read = dict(note_idx=[int(i) for i in N['note_idx']], eta={kind: f('hard_' + kind) - B['anchors'][kind]}, snc=f('timing_reading') - B['anchors']['timing'], r10=f('knee_r10'), ln=f('run_ln'), dist=f('run_dist'), head=np.array(N['slider_head'], bool), od=f('reading_od'), st_length=f('chain_length'),
+                limits={nm: f(key) for nm, key in rulers.LIMIT_KEYS.items() if key in N}, own={k: f('own_' + k) for k in OWN_FIELDS}, boards=list(SKB), claim_miss=np.column_stack([f('claim_miss_' + _bid(B, b)) for b in SKB]), claim_timing=np.column_stack([f('claim_timing_' + _bid(B, b)) for b in SKB]))
+    tr = N.get('tail_reading') or [None] * len(read['note_idx']); isl = [j for j, v in enumerate(tr) if v is not None]
+    sliders = dict(note_idx=[read['note_idx'][j] for j in isl], tail_eta=np.array([N['tail_reading'][j] for j in isl], float), tick_eta=np.array([N['tick_reading'][j] for j in isl], float), ticks=np.array([N['ticks_and_repeats'][j] or 0.0 for j in isl], float))
+    return read, sliders, float((map_entry.get('map') or {}).get('rate') or 1.0)
+def _pred_play(map_entry, judged, played_ts, release):
+    """one play as the prediction call takes it: judged = the judged play (judge.judge_play's result, or dict(notes=[rows with note_idx, judgement, hit_err_ms, reached, tail_dropped, ticks_missed]))"""
+    read, sliders, rate = _pred_read(map_entry, release); rows, y, q, reached = playmod.play_arrays(judged, dict(note_idx=read['note_idx'], od=read['od'])); by = {int(x['note_idx']): x for x in judged['notes']}
+    err = np.array([np.nan if x.get('hit_err_ms') is None else x['hit_err_ms'] for x in rows], float); jd = np.array([np.nan if x.get('judgement') is None else x['judgement'] for x in rows], float)
+    return dict(read=read, y=np.asarray(y, bool), err=err, judgement=jd, ts=played_ts, rate=rate, sliders=sliders, tail=np.array([float((by.get(int(i)) or {}).get('tail_dropped') or 0) for i in sliders['note_idx']], float), ticks_missed=np.array([float((by.get(int(i)) or {}).get('ticks_missed') or 0) for i in sliders['note_idx']], float), complete=bool(reached.all()))
+def played_result(map_entry, judged, release):
+    """what was played, in the prediction's own terms: accuracy (note results only), misses, 100s, 50s, unstable rate, dropped tails, missed ticks. Keep it with the play beside what predict() said for it: the two make "played less predicted"."""
+    p = _pred_play(map_entry, judged, None, release); y = p['y']; j = p['judgement']; ee = p['err'][~y & np.isfinite(p['err'])]
+    return dict(notes=int(len(y)), misses=int(y.sum()), n100=int((j == 100).sum()), n50=int((j == 50).sum()), accuracy=float(100.0 * (300 * (j == 300).sum() + 100 * (j == 100).sum() + 50 * (j == 50).sum()) / (300.0 * max(len(y), 1))), ur=float(10.0 * ee.std()) if len(ee) > 1 else None, tails_dropped=float(p['tail'].sum()), ticks_missed=float(p['ticks_missed'].sum()), complete=p['complete'])
+def own_numbers(plays, release):
+    """A player's own numbers for the prediction call, from the player's plays. plays = [dict(map_entry=, judged=, played_ts=)], complete plays only (a play that stops early says nothing about the notes not reached). The rulers stay fixed. Plain numbers and lists: keep it as JSON and make it again as plays come in (seconds to minutes; not on every play)."""
+    S = _pred_settings(release); P = [_pred_play(p['map_entry'], p['judged'], p.get('played_ts'), release) for p in plays]; P = [p for p in P if p['complete']]
+    if not P: raise ValueError('no complete play to size the own numbers on')
+    own = predictmod.own_numbers(P, S); own.update(model=release['model'], core_version=CORE_VERSION); return own
+def predict(map_entry, own, release, earlier_attempts=None, next_attempts=3, by_skill=False, all_stages=False):
+    """A play of this map by this player, before it is played. Returns expected_at_these_levels and predicted_for_this_player (misses, n100, n50, accuracy, ur, tails_dropped, ticks_missed; with by_skill the expected marks lost per skill), notes_past_limits, and, given earlier_attempts (the player's earlier attempts at this map and mods, each dict(accuracy=, misses=, ur=) of played less predicted_for_this_player), next_attempts: accuracy, misses and unstable rate for the next attempts."""
+    if own.get('model') != release['model'] or own.get('core_version') != CORE_VERSION: raise ValueError('the own numbers are for another model release or code version: make them again')
+    S = _pred_settings(release); read, sliders, rate = _pred_read(map_entry, release); P = predictmod.predict(read, own, S, rate=rate, sliders=sliders, by_skill=by_skill); F, Z = predictmod.STAGES[0], predictmod.STAGES[-1]
+    out = _stamp(release, key=map_entry.get('key'), expected_at_these_levels=P[F], predicted_for_this_player=P[Z], notes_past_limits=P['notes_past_limits'])
+    if all_stages: out['stages'] = {st: P[st] for st in predictmod.STAGES}
+    if earlier_attempts is not None: out['next_attempts'] = predictmod.next_attempts(P[Z], list(earlier_attempts), count=int(next_attempts), A=release['boards'].get('attempts'))
+    return out
+def player_shape(plays, release):
+    """A description for a player's page (it feeds no score, level or prediction): per skill board the misses made over the misses expected on the notes the board claims, under the level that moves with time. plays as for own_numbers."""
+    S = _pred_settings(release); P = [_pred_play(p['map_entry'], p['judged'], p.get('played_ts'), release) for p in plays]; return predictmod.player_shape([p for p in P if p['complete']], S)
+def own_learning(history, release):
+    """A description for a player's page: how much a repeat of a map is worth to this player against the average (1 = as the average). history = the player's plays, each dict(earlier_attempts=<attempts at the same map and mods before it>, accuracy=, misses=, ur= of played less predicted_for_this_player)."""
+    return predictmod.own_learning(list(history), A=release['boards'].get('attempts'))

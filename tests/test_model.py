@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "core" / "cli.py"
 DATA = os.environ.get("OOPS_TEST_DATA")
-REFERENCE = Path(DATA) / "reference" / "fit-v15-reduced" if DATA else None
+REFERENCE = Path(DATA) / "reference" / "fit-v16" if DATA else None
 HAVE_REFERENCE = bool(REFERENCE) and (REFERENCE / "reference.json").is_file()
 
 
@@ -23,14 +23,14 @@ def call(*args):
 
 
 def test_the_release_is_plain_data_and_the_core_names_it():
-    folder = ROOT / "core" / "release" / "fit-v15-reduced"
+    folder = ROOT / "core" / "release" / "fit-v16"
     assert sorted(f.name for f in folder.iterdir()) == ["boards.json", "mods.json", "rulers.json", "skills.json"]
     for f in folder.iterdir():
         json.loads(f.read_text(encoding="utf-8"))
     code, out = call("version")
-    assert code == 0 and out["stamp"]["model"] == "fit v15 reduced"
+    assert code == 0 and out["stamp"]["model"] == "fit v16"
     assert out["stamp"]["core_version"].count(".") == 2
-    assert "fit v15" in out["stamp_text"] and "numpy" in out["stamp_text"]
+    assert "fit v16" in out["stamp_text"] and "numpy" in out["stamp_text"]
 
 
 def test_no_replay_or_beatmap_is_in_the_repository():
@@ -38,14 +38,14 @@ def test_no_replay_or_beatmap_is_in_the_repository():
     assert not [f for f in tracked if f.lower().endswith((".osr", ".osu", ".realm"))]
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15-reduced is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v16 is not set")
 def test_the_reference_check_passes():
     code, out = call("reference-check", "--reference", str(REFERENCE), "--maps", str(REFERENCE / "maps"))
     assert code == 0 and out["passed"] is True, out
     assert out["log"][-1] == "REFERENCE CHECK PASSED"
 
 
-@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v15-reduced is not set")
+@pytest.mark.skipif(not HAVE_REFERENCE, reason="OOPS_TEST_DATA with reference/fit-v16 is not set")
 def test_the_reference_check_fails_when_a_number_is_changed(tmp_path):
     import shutil
 
@@ -142,7 +142,7 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert general["enough"] is False and lv["min_plays"] == 20
     # the leaderboard number (the decaying sum) is the core's own, with its settings from the release
     board = general["leaderboard"]
-    rule = json.loads((ROOT / "core" / "release" / "fit-v15-reduced" / "boards.json").read_text())["leaderboard"]
+    rule = json.loads((ROOT / "core" / "release" / "fit-v16" / "boards.json").read_text())["leaderboard"]
     assert (board["decay"], board["best_play_per"], board["value_field"]) == (rule["decay"], rule["best_play_per"], rule["value_field"])
     # a play enters the list with its own value (core 1.0.20: the 1% per miss rule is cut from the lists, iyc 2026-12-09)
     assert board["value_field"] == "value"
@@ -274,7 +274,7 @@ def test_the_trainer_keeps_the_alike_numbers_and_the_release_rule_matches_the_wo
     assert cli.trainer_summary(entry)["alike"] == {"notes": 7}
     assert "alike" not in cli.trainer_summary({**entry, "alike": None})
     if not HAVE_REFERENCE or not (REFERENCE / "alike-pairs.json").is_file():
-        pytest.skip("OOPS_TEST_DATA with reference/fit-v15-reduced/alike-pairs.json is not set")
+        pytest.skip("OOPS_TEST_DATA with reference/fit-v16/alike-pairs.json is not set")
     rel = cli.release()
     pairs = json.loads((REFERENCE / "alike-pairs.json").read_text())
     pairs = pairs["pairs"] if isinstance(pairs, dict) else pairs
@@ -284,33 +284,42 @@ def test_the_trainer_keeps_the_alike_numbers_and_the_release_rule_matches_the_wo
 
 
 def test_the_map_command_gives_the_rows_by_skill_as_the_core_worked_them(tmp_path):
-    """Round 14 (core 1.0.22): with levels, the map command also answers with the core's expected_by_skill,
-    untouched. The numbers are the model session's worked example: the first reference play, every board at 700."""
+    """Round 14 (from core 1.0.22): with levels, the map command also answers with the core's expected_by_skill,
+    untouched: the same numbers the core gives when asked directly, for the first reference play with every
+    board at 700."""
     if not HAVE_REFERENCE:
-        pytest.skip("OOPS_TEST_DATA with reference/fit-v15-reduced is not set")
+        pytest.skip("OOPS_TEST_DATA with reference/fit-v16 is not set")
+    sys.path.insert(0, str(ROOT / "core"))
+    import cli
+    import oops
+
     ref = json.loads((REFERENCE / "reference.json").read_text())["plays"][0]
     maps = [m for m in (REFERENCE / "maps").glob("*.osu") if hashlib.md5(m.read_bytes()).hexdigest() == ref["map_md5"]]
     assert len(maps) == 1
     _, out = call("map", "--replay", str(REFERENCE / ref["replay"]), "--map", str(maps[0]), "--cache", str(tmp_path), "--levels", "700")
     assert out["ok"] and out["timing"]["scored"]
     by = out["by_skill"]
-    assert by["scored"] and by["core_version"] == "1.0.22" and len(by["notes"]["note_idx"]) == 767
-    want = {"aim": (755, 0.465, 0.042), "aim_control": (682, 0.468, 0.893), "speed": (531, 0.142, 0.397), "streams": (122, 0.120, 0.370),
-            "spaced_streams": (109, 0.119, 0.022), "finger_control": (765, 0.529, 2.613), "reading": (767, 0.722, 1.283)}
-    for board, (notes, misses, timing) in want.items():
-        got = by["map"][board]
-        assert got["notes"] == notes and abs(got["misses"] - misses) < 6e-4 and abs(got["timing"] - timing) < 6e-4
+    assert by["scored"] and by["core_version"] == oops.CORE_VERSION and len(by["notes"]["note_idx"]) == 767
+    # the core asked directly, the way the command asks it
+    rel = cli.release()
+    osr, osu = (REFERENCE / ref["replay"]).read_bytes(), maps[0].read_bytes()
+    key = oops.replay_key(osr, osu)
+    entry = oops.score_map(osu, key[1], key[2], rel, notes="all")
+    direct = oops.expected_by_skill(entry, 700.0, rel, play=oops.score_play(osr, osu, rel, map_entry=entry, notes=True))
+    boards = ["aim", "aim_control", "speed", "streams", "spaced_streams", "finger_control", "reading"]
+    for board in boards:
+        got, want = by["map"][board], direct["map"][board]
+        assert got["notes"] == want["notes"] > 0
+        assert abs(got["misses"] - want["misses"]) < 1e-9 and abs(got["timing"] - want["timing"]) < 1e-9
         assert len(by["notes"]["boards"][board]["misses"]) == 767
-    assert abs(by["map"]["leftover"]["misses"] - 0.261) < 6e-4 and abs(by["map"]["leftover"]["timing"] - 14.255) < 6e-4
-    assert by["map"]["slider_tech"]["sliders"] == 211 and abs(by["map"]["slider_tech"]["marks"] - 4.574) < 6e-4
-    early = by["map"]["earlier_misses"]
-    assert [round(early[k], 3) for k in ("expected_misses_clean", "expected_misses_carried", "expected_misses_given")] == [2.720, 2.522, 2.986]
+    assert abs(by["map"]["leftover"]["misses"] - direct["map"]["leftover"]["misses"]) < 1e-9
+    assert by["map"]["slider_tech"]["sliders"] == direct["map"]["slider_tech"]["sliders"] == 211
+    assert by["map"]["earlier_misses"] == pytest.approx(direct["map"]["earlier_misses"])
     # the play was passed (the replay), so the row "earlier misses, this play" is filled
     assert len(by["notes"]["earlier_misses"]["added_play"]) == 767
     # a map alone has no play: that row is empty, the rest is the same
     alone = call("map", "--map", str(maps[0]), "--mods", "", "--cache", str(tmp_path), "--levels", "700")[1]["by_skill"]
     assert alone["notes"]["earlier_misses"]["added_play"] is None and alone["map"]["aim"]["misses"] == by["map"]["aim"]["misses"]
-
 
 def test_an_older_models_cached_maps_are_removed_and_nothing_else(tmp_path):
     """Every model and core version keeps its map entries in a folder of its own, never read again once the

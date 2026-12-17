@@ -16,7 +16,7 @@ describe("maps that are not ranked", () => {
   });
 
   it("have a plain name for every status the model's release lets a player add", () => {
-    const releases = "core/release/fit-v15-reduced/boards.json";
+    const releases = "core/release/fit-v16/boards.json";
     const addable: string[] = JSON.parse(file(releases)).addable_map_statuses;
     expect(addable.length).toBeGreaterThan(1);
     for (const s of addable) expect(STATUS_NAMES[s], s).toBeTruthy();

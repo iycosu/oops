@@ -10,7 +10,7 @@ Goal: given one replay and its beatmap, return the play's value on each board an
 
 - `oops.py` holds the three calls the app is built on: `score_map` (one beatmap under one mod combination), `score_play` (one replay and its beatmap: the play's header, its value on each of the nine boards, and what happened on every note) and `levels` (a player's level on each board from all their plays). Also `estimate`, for a map not played yet.
 - `judge.py` judges a play by lazer's rules; `mapnotes.py` measures a map note by note; `skills.py`, `inputs.py`, `rulers.py`, `expect.py`, `play.py` and `table.py` are the model itself; `stats.py` makes the small block of counts and sums each play carries for the skill pages, and turns groups of those blocks into the numbers the graphs show (`oops.skill_stats`).
-- `release/fit-v15-reduced/` is the pinned model release: four plain JSON files (`rulers.json`, `boards.json`, `skills.json`, `mods.json`). **Every number of the fit is in these files and nowhere in code**, so a refit is a new folder.
+- `release/fit-v16/` is the pinned model release: four plain JSON files (`rulers.json`, `boards.json`, `skills.json`, `mods.json`). **Every number of the fit is in these files and nowhere in code**, so a refit is a new folder.
 - `FIELDS.md` describes every field the calls return and every reason code. `check_reference.py` proves a copy of the core gives the release's numbers.
 - Needs Python 3.8 or later and numpy; `judge.py` and `mapnotes.py` need the standard library only.
 
@@ -35,7 +35,7 @@ The release comes with three reference plays and the exact outputs the three cal
 
 ## Where the model's core comes from
 
-The nine files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.22, fit v15 reduced, copied 2026-12-10). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
+The model's Python files, `FIELDS.md`, `check_reference.py` and the release folder are copies from `analyzer\core\` of the model project (core 1.0.24, fit v16, copied 2026-12-17). They are written by the model work and not edited here: a change made here would be lost at the next copy. To update, replace the files, run the tests and the reference check.
 
 ## Where `lazerpp/` comes from
 

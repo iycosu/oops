@@ -8,12 +8,18 @@ is used unless play is given: play = {'missed': [...], 'kind': n x 5 shares of t
 on a missed note is scaled by the kind of the miss; without it the table depends on the map and mods only (the form the app caches). Needs numpy. b13_xc.py's arithmetic."""
 import math
 import numpy as np
+import game_rules
 LIMIT_KEYS = {'stream limit': 'limit_stream', 'jump limit': 'limit_jump', 'burst limit': 'limit_burst'}   # as rulers.LIMIT_KEYS: the names a map entry's notes carry the three limits under
 EXPECT_FORMAT_VERSION = 1
+def _rate(N):
+    """the rate of play of every note (core 1.0.23: every note of a map entry carries it); an entry made by an older core has none and must be scored again"""
+    if any(r.get('rate') is None for r in N): raise KeyError('rate: this map entry was made by a core before 1.0.23; score the map again')
+    return np.array([float(r['rate']) for r in N], float)
 def _sig(x): return 1.0 / (1.0 + np.exp(-x))
 _erf1 = np.frompyfunc(math.erf, 1, 1)
 def _erf(a): return _erf1(a).astype(float)   # math.erf on every element (same values as before; numpy has no erf of its own)
 def _ndtr(x): return 0.5 * (1.0 + _erf(np.asarray(x, float) / math.sqrt(2.0)))
+def _bound(sd, w5, B): return 1.0 / np.sqrt(1.0 / np.asarray(sd, float) ** 2 + 3.0 / np.asarray(w5, float) ** 2) if B.get('window_bound') else sd   # fit v16, the hit window's bound: a hit's error cannot be wider than the 50 window lets through (a flat spread over the window is w5 / sqrt 3); log spread' = -0.5 log(exp(-2 log spread) + 3 / w5^2), b15tlib.parts
 def _stepc(s, mu, w3, w1, w5, MIX):
     def Pw(w): return sum(p_ * (_ndtr((w - mu) / (sg * s)) - _ndtr((-w - mu) / (sg * s))) for p_, sg in MIX)
     return (Pw(w3) * 2 / 3 + Pw(w1) / 6 + Pw(w5) / 6) / (Pw(w5) + 1e-300)
@@ -32,11 +38,12 @@ def timing_spread_reading(read, rel, B, v=0.0):
     for nm_, lc_ in (read.get('limits') or {}).items(): lp_ = LPOS[nm_]; sp = sp + np.asarray(lc_, float) * LSOFT * np.logaddexp(0, (R_ - np.clip(lp_['mean'] + lp_['slope'] * v, lp_['low'], lp_['high'])) / LSOFT)
     return sp
 def expected_marks(read, sliders, rel, B, t_real_ms, ez=False, play=None, halves=False):
+    if B.get('claims') == 'fitted' and read.get('claim_miss_fit') is not None: read = dict(read, claim_miss=read['claim_miss_fit'], claim_timing=read['claim_timing_fit'])   # fit v16, the boards' switch: which claims the boards read (today's or the fit-built ones); the reading holds both
     KINDS = rel['kinds']; SK = B['skill_boards']; KSET = B['kinds_of_board']; AN = B['anchors']; KAP = B['timing_line']['kappa']; A0T = B['timing_line']['intercept']; KP = B['knee_fast_position']; KN = rel['knee']; MIX = B['timing_mix']; g = B['level_grid']; G = np.arange(g['low'], g['high'] + 0.01, g['step'])
     n = len(read['note_idx']); MCO = rel['miss_carry_over']; MM = np.array([m['mean'] for m in MCO]); MS = np.array([m['sd'] for m in MCO]); WC = np.array([np.array(rel['miss'][k]['w'])[-11:] for k in KINDS]); R2PI = math.sqrt(2 / math.pi); t_ms = np.asarray(t_real_ms, float)
     st = np.zeros(n, bool); st[0] = True; fresh = st | np.r_[True, (t_ms[1:] - t_ms[:-1]) > 2000]; ix = np.arange(n); s0 = np.zeros(n, int)
     y = np.asarray(play['missed'], bool) if play else np.zeros(n, bool); kind = np.asarray(play['kind'], float) if play else None; TM = np.asarray(play['timed'], bool) if play else np.ones(n, bool)
-    od = read['od'].astype(float); w3 = 80 - 6 * od; w1 = 140 - 8 * od; w5 = 200 - 10 * od; c65 = 0.65 * w3; ETA = np.stack([read['eta'][k].astype(float) + AN[k] for k in KINDS], 1); s_ = read['snc'].astype(float) + AN['timing']; U_, R_, T_, CF_, CD_ = (read[c].astype(float) for c in ('u', 'r10', 'tap', 'cf', 'cd'))
+    od = read['od'].astype(float); w3, w1, w5, w3g = game_rules.windows_at(od, np.asarray(read['rate'], float)); c65 = 0.65 * w3; ETA = np.stack([read['eta'][k].astype(float) + AN[k] for k in KINDS], 1); s_ = read['snc'].astype(float) + AN['timing']; U_, R_, T_, CF_, CD_ = (read[c].astype(float) for c in ('u', 'r10', 'tap', 'cf', 'cd'))
     slow = CD_ * KN['s2'] * np.logaddexp(0, (KN['QA'] - R_) / KN['s2']) * T_; CM = read['claim_miss'].astype(float); CT = read['claim_timing'].astype(float); floor = B['claim_floor']; BW = {}
     ADD = B.get('claims_added') or {}   # a board that also takes another board's claims (fit v14, iyc 2026-12-02: Aim keeps the whole aim of a spaced move = Aim's claims + Spaced streams'); the other board is unchanged
     for name, others in ADD.items():
@@ -46,11 +53,11 @@ def expected_marks(read, sliders, rel, B, t_real_ms, ez=False, play=None, halves
     fac, b3 = speed_factor(R_, st, B['speed_claim']); jS = SK.index('Speed'); ksS = [KINDS.index(k) for k in KSET['Speed']]; wmS = CM[:, jS] * fac; wtS = CT[:, jS] * fac; uS = (np.where(y, kind[:, ksS].sum(1), 1.0) if play else 1.0) * ((wmS > floor) | (wtS > floor)); BW['Speed'] = (ksS, uS * wmS, uS * wtS)
     SCL = np.stack([np.asarray(read['state_clean'][k], float) for k in KINDS], 1) if read.get('state_clean') else None; SRC = np.stack([np.asarray(read['state_recent'][k], float) for k in KINDS], 1) if SCL is not None else None
     def band(cs, lo, hi): a_ = np.maximum(s0, ix - hi) if hi else s0; b_ = np.maximum(s0, ix - lo + 1); return cs[b_] - cs[a_], b_ - a_
-    LIMS = {k_: np.asarray(v_, float) for k_, v_ in (read.get('limits') or {}).items()}; LPOS = B.get('limit_positions') or {}; LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); MFL = float(B.get('miss_timing_floor') or 0.0); OUT = {name: np.zeros(len(G)) for name in ['General'] + SK}; MKH = float(B['slider_marks'].get('head') or 0.0); hd = np.isin(np.asarray(read['note_idx']), np.asarray(sliders['note_idx'])) if len(sliders['note_idx']) else np.zeros(n, bool); HEADS = np.zeros(len(G))   # slider heads as marks of Slider tech (fit v14, iyc 2026-12-01 08:57: in full), each read as General reads a note
+    LIMS = {k_: np.asarray(v_, float) for k_, v_ in (read.get('limits') or {}).items()}; LPOS = B.get('limit_positions') or {}; LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); MFL = float(B.get('miss_timing_floor') or 0.0); OUT = {name: np.zeros(len(G)) for name in ['General'] + SK}; MKH = float(B['slider_marks'].get('head') or 0.0); hd = np.isin(np.asarray(read['note_idx']), np.asarray(sliders['note_idx'])) if len(sliders['note_idx']) else np.zeros(n, bool); HEADS = np.zeros(len(G)); AFW = np.asarray(read['after_slider_miss'], float) * (~hd) if (B.get('slider_after') and read.get('after_slider_miss') is not None) else np.zeros(n); AFT = np.zeros(len(G))   # slider heads as marks of Slider tech; fit v16 (iyc 2026-12-15 22:10, 23:07 'show me both'): with boards slider_after, the note right after a slider counts for Slider tech by the share of its difficulty that comes from being after a slider. Before that: (fit v14, iyc 2026-12-01 08:57: in full), each read as General reads a note
     def tparts(v):
         sp = s_ + CF_ * KN['s'] * np.logaddexp(0, (U_ - np.clip(KP['mean'] + KP['slope'] * v, KP['low'], KP['high'])) / KN['s']) + slow
         for nm_, lc_ in LIMS.items(): lp_ = LPOS[nm_]; sp = sp + lc_ * LSOFT * np.logaddexp(0, (R_ - np.clip(lp_['mean'] + lp_['slope'] * v, lp_['low'], lp_['high'])) / LSOFT)   # fit v15's limits: timing widens from a tap rate on, and where that starts rises with the level
-        sd = np.exp(sp - A0T - KAP * v); Zc = 0.0; M1 = 0.0; H1 = 0.0
+        sd = _bound(np.exp(sp - A0T - KAP * v), w5, B); Zc = 0.0; M1 = 0.0; H1 = 0.0
         for p_, g_ in MIX: s2 = g_ * sd; ew = np.exp(-0.5 * (w5 / s2) ** 2); Zc = Zc + p_ * (2 * _ndtr(w5 / s2) - 1); M1 = M1 + p_ * s2 * R2PI * (1 - ew); H1 = H1 + p_ * (s2 * R2PI * (np.exp(-0.5 * (c65 / s2) ** 2) - ew) - c65 * 2 * (_ndtr(w5 / s2) - _ndtr(c65 / s2)))
         return sd, M1 / (Zc + 1e-300) / w3, np.maximum(H1, 0) / (Zc + 1e-300) / w3
     def forward(TP):
@@ -136,7 +143,7 @@ def expected_marks(read, sliders, rel, B, t_real_ms, ez=False, play=None, halves
                 p1 = np.r_[0.0, pa[:-1]]; p2 = np.r_[0.0, 0.0, pa[:-2]][:n]; p3 = np.r_[0.0, 0.0, 0.0, pa[:-3]][:n]; E2 = E2 + p2[:, None] * WMC[:, 1][None, :] + p3[:, None] * WMC[:, 2][None, :]
                 P = (1 - p1)[:, None] * _sig(E2) + p1[:, None] * _sig(E2 + WMC[:, 0][None, :] + (~fresh).astype(float)[:, None] * (WC[:, 0] / MS[0])[None, :]); pa = 1 - np.prod(1 - P, 1)
             else: P = (1 - m1)[:, None] * _sig(E2) + m1[:, None] * _sig(E2 + WC[:, 0] / MS[0]); pa = 1 - np.prod(1 - P, 1)
-        anyp = 1 - np.prod(1 - P, 1); HALF[0, gi] = anyp[::2].sum(); HALF[1, gi] = anyp[1::2].sum(); stp = _stepc(sd, 0.0, w3, w1, w5, MIX); gen_ = 1 - (1 - anyp) * stp; OUT['General'][gi] = float(gen_.sum()); HEADS[gi] = float(gen_[hd].sum()); KMS[:, gi] = P.sum(0)
+        anyp = 1 - np.prod(1 - P, 1); HALF[0, gi] = anyp[::2].sum(); HALF[1, gi] = anyp[1::2].sum(); stp = _stepc(sd, 0.0, w3g, w1, w5, MIX); gen_ = 1 - (1 - anyp) * stp; OUT['General'][gi] = float(gen_.sum()); HEADS[gi] = float(gen_[hd].sum()); AFT[gi] = float((gen_ * AFW).sum()); KMS[:, gi] = P.sum(0)
         for name, (ks, wm, wt) in BW.items():
             p = np.clip(P[:, ks].sum(1), 0, 0.999)
             if MFL: oth = np.clip(anyp - p, 0.0, 1.0); OUT[name][gi] = float((wm * p + wt * (p + MFL * oth + (1 - p - oth) * (1 - stp))).sum())   # a miss of another kind loses the floor's share of the timing claim (play.play_values counts the same way)
@@ -144,7 +151,7 @@ def expected_marks(read, sliders, rel, B, t_real_ms, ez=False, play=None, halves
     SL = B['slider_lines']; MK = B['slider_marks']; se = np.zeros(len(G))
     if len(sliders['note_idx']):
         for gi, v in enumerate(G): se[gi] = float((MK['tail'] * _sig(sliders['tail_eta'] + SL['tails']['mean'] + SL['tails']['slope'] * v) + MK['tick'] * sliders['ticks'] * _sig(sliders['tick_eta'] + SL['ticks']['mean'] + SL['ticks']['slope'] * v)).sum())
-    OUT['General'] = OUT['General'] + se; OUT['Slider tech'] = se + MKH * HEADS
+    OUT['General'] = OUT['General'] + se; OUT['Slider tech'] = se + MKH * HEADS + AFT
     res = dict(format_version=EXPECT_FORMAT_VERSION, levels=[float(x) for x in G], boards={k: v for k, v in OUT.items()}, speed_bpm_held=b3, speed_factor=fac, sliders=len(sliders['note_idx']))
     if halves: res['half_misses'] = HALF; res['kind_misses'] = KMS
     return res
@@ -170,12 +177,12 @@ def expected_timing(N, levels, rel, B):
             return np.where(den > 0, num / np.maximum(den, 1e-12), base)
         vt, vm = blend('timing'), blend('miss')
     else: vt = vm = np.full(n, lv(float(levels)))
-    od = f('od_eff'); w3 = 80 - 6 * od; w1 = 140 - 8 * od; w5 = 200 - 10 * od; u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); pos = np.clip(KP['mean'] + KP['slope'] * vt, KP['low'], KP['high'])
+    od = f('od_eff'); w3, w1, w5, w3g = game_rules.windows_at(od, _rate(N)); u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); pos = np.clip(KP['mean'] + KP['slope'] * vt, KP['low'], KP['high'])
     lim = 0.0; LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75)
     for nm_, lp_ in (B.get('limit_positions') or {}).items(): lim = lim + np.nan_to_num(f(LIMIT_KEYS[nm_])) * LSOFT * np.logaddexp(0, (r10 - np.clip(lp_['mean'] + lp_['slope'] * vt, lp_['low'], lp_['high'])) / LSOFT)   # fit v15's limits, as in expected_marks
-    sd = np.exp(f('timing_reading') + f('knee_cf') * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + f('knee_cd') * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * vt)
+    sd = _bound(np.exp(f('timing_reading') + f('knee_cf') * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + f('knee_cd') * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * vt), w5, B)
     def Pw(w): return sum(p_ * (2 * _ndtr(w / (sg * sd)) - 1) for p_, sg in MIX)
-    P5 = Pw(w5) + 1e-300; p300 = Pw(w3) / P5; p100 = (Pw(w1) - Pw(w3)) / P5; p50 = 1 - p300 - p100; var = 0.0
+    P5 = Pw(w5) + 1e-300; p300 = Pw(w3g) / P5; p100 = (Pw(w1) - Pw(w3g)) / P5; p50 = 1 - p300 - p100; var = 0.0
     for p_, sg in MIX: s_ = sg * sd; a_ = w5 / s_; var = var + p_ * s_ * s_ * ((2 * _ndtr(a_) - 1) - 2 * a_ * np.exp(-0.5 * a_ * a_) / math.sqrt(2 * math.pi))   # the part of each curve inside the 50 window
     var = var / P5; pm = 1 - np.prod(1 - np.stack([_sig(f('hard_' + k) - vm) for k in KINDS], 1), 1); q = p300 + p100 / 3 + p50 / 6; hit = 1 - pm; r3 = lambda x: [None if v != v else round(float(v), 4) for v in x]
     notes = dict(note_idx=[r['note_idx'] for r in N], level_timing=[round(float(PTS * (v - REF)), 1) for v in vt], spread_ms=[None if v != v else round(float(math.sqrt(v)), 2) for v in var], p_300=r3(p300), p_100=r3(p100), p_50=r3(p50), marks=r3(1 - q), p_miss=r3(pm))
@@ -192,12 +199,12 @@ def note_chances(N, v, rel, B, play=None):
     Works from a stored map entry's notes. A release whose rulers read the state of the play apart (state inputs) is not served: returns carried None."""
     KINDS = rel['kinds']; KP = B['knee_fast_position']; KN = rel['knee']; MIX = B['timing_mix']; A0T = B['timing_line']['intercept']; KAP = B['timing_line']['kappa']; n = len(N); R2PI = math.sqrt(2 / math.pi)
     f = lambda k: np.array([np.nan if r.get(k) is None else float(r[k]) for r in N], float)
-    od = f('od_eff'); w3 = 80 - 6 * od; w1 = 140 - 8 * od; w5 = 200 - 10 * od; c65 = 0.65 * w3; u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); ETA = np.stack([f('hard_' + k) for k in KINDS], 1)
+    od = f('od_eff'); w3, w1, w5, w3g = game_rules.windows_at(od, _rate(N)); c65 = 0.65 * w3; u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); ETA = np.stack([f('hard_' + k) for k in KINDS], 1)
     pos = np.clip(KP['mean'] + KP['slope'] * v, KP['low'], KP['high']); lim = 0.0
     for nm_, lp_ in (B.get('limit_positions') or {}).items(): lim = lim + np.nan_to_num(f(LIMIT_KEYS[nm_])) * LSOFT * np.logaddexp(0, (r10 - np.clip(lp_['mean'] + lp_['slope'] * v, lp_['low'], lp_['high'])) / LSOFT)
-    sd = np.exp(f('timing_reading') + f('knee_cf') * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + f('knee_cd') * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * v); Zc = 0.0; M1 = 0.0; H1 = 0.0
+    sd = _bound(np.exp(f('timing_reading') + f('knee_cf') * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + f('knee_cd') * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * v), w5, B); Zc = 0.0; M1 = 0.0; H1 = 0.0
     for p_, g_ in MIX: s2 = g_ * sd; ew = np.exp(-0.5 * (w5 / s2) ** 2); Zc = Zc + p_ * (2 * _ndtr(w5 / s2) - 1); M1 = M1 + p_ * s2 * R2PI * (1 - ew); H1 = H1 + p_ * (s2 * R2PI * (np.exp(-0.5 * (c65 / s2) ** 2) - ew) - c65 * 2 * (_ndtr(w5 / s2) - _ndtr(c65 / s2)))
-    Ea = M1 / (Zc + 1e-300) / w3; Eh = np.maximum(H1, 0) / (Zc + 1e-300) / w3; tmarks = 1 - _stepc(sd, 0.0, w3, w1, w5, MIX); clean = 1 - np.prod(1 - _sig(ETA - v), 1); out = dict(clean=clean, timing_marks=tmarks, carried=None, given=None)
+    Ea = M1 / (Zc + 1e-300) / w3; Eh = np.maximum(H1, 0) / (Zc + 1e-300) / w3; tmarks = 1 - _stepc(sd, 0.0, w3g, w1, w5, MIX); clean = 1 - np.prod(1 - _sig(ETA - v), 1); out = dict(clean=clean, timing_marks=tmarks, carried=None, given=None)
     if any(str(x).startswith('state: ') for x in (rel.get('miss_new_inputs') or {})) or B.get('state_reading'): return out
     MCO = rel['miss_carry_over']; MM = np.array([m['mean'] for m in MCO]); MS = np.array([m['sd'] for m in MCO]); WC = np.array([np.array(rel['miss'][k]['w'])[-11:] for k in KINDS]); CMR = bool(B.get('carried_misses_read')); NZC = len(rel['inputs']['in_log']) + len(rel['inputs']['in_raw']); WMC = np.array([np.array(rel['miss'][k]['w'])[NZC:NZC + 3] for k in KINDS])
     t_ms = f('t_real_ms'); st = np.zeros(n, bool); st[0] = True; fresh = st | np.r_[True, (t_ms[1:] - t_ms[:-1]) > 2000]; ix = np.arange(n); s0 = np.zeros(n, int)
@@ -261,12 +268,12 @@ def expected_by_skill(N, levels, rel, B, play=None):
     f = lambda k: np.array([np.nan if r.get(k) is None else float(r[k]) for r in N], float); g = B['level_grid']; lv = lambda p: float(np.clip(p / PTS + REF, g['low'], g['high']))
     if isinstance(levels, dict): given = {k: lv(v) for k, v in levels.items() if v is not None}; base = given.get(ids['General'], float(np.mean(list(given.values()))) if given else 0.0)
     else: given = {}; base = lv(float(levels))
-    od = f('od_eff'); w3 = 80 - 6 * od; w1 = 140 - 8 * od; w5 = 200 - 10 * od; u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); HARD = np.stack([f('hard_' + k) for k in KINDS], 1); TR = f('timing_reading'); CF = f('knee_cf'); CD = f('knee_cd'); LIM = {nm_: np.nan_to_num(f(LIMIT_KEYS[nm_])) for nm_ in (B.get('limit_positions') or {})}
+    od = f('od_eff'); w3, w1, w5, w3g = game_rules.windows_at(od, _rate(N)); u = f('knee_u'); r10 = f('knee_r10'); tap = np.array([bool(r.get('knee_tapped')) for r in N], float); LSOFT = float((rel.get('limits') or {}).get('soft') or 0.75); HARD = np.stack([f('hard_' + k) for k in KINDS], 1); TR = f('timing_reading'); CF = f('knee_cf'); CD = f('knee_cd'); LIM = {nm_: np.nan_to_num(f(LIMIT_KEYS[nm_])) for nm_ in (B.get('limit_positions') or {})}
     def at(v):   # the note's miss chance and the timing marks expected lost on a hit, clean, at one level (the same arithmetic as expected_timing)
         pos = np.clip(KP['mean'] + KP['slope'] * v, KP['low'], KP['high']); lim = 0.0
         for nm_, lp_ in (B.get('limit_positions') or {}).items(): lim = lim + LIM[nm_] * LSOFT * np.logaddexp(0, (r10 - np.clip(lp_['mean'] + lp_['slope'] * v, lp_['low'], lp_['high'])) / LSOFT)
-        sd = np.exp(TR + CF * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + CD * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * v)
-        return 1 - np.prod(1 - _sig(HARD - v), 1), 1 - _stepc(sd, 0.0, w3, w1, w5, MIX)
+        sd = _bound(np.exp(TR + CF * KN['s'] * np.logaddexp(0, (u - pos) / KN['s']) + CD * KN['s2'] * np.logaddexp(0, (KN['QA'] - r10) / KN['s2']) * tap + lim - A0T - KAP * v), w5, B)
+        return 1 - np.prod(1 - _sig(HARD - v), 1), 1 - _stepc(sd, 0.0, w3g, w1, w5, MIX)
     fac = np.nan_to_num(f('speed_claim_factor'), nan=1.0); CM = np.stack([np.nan_to_num(f('claim_miss_' + ids[b])) for b in SK], 1); CT = np.stack([np.nan_to_num(f('claim_timing_' + ids[b])) for b in SK], 1); jS = SK.index('Speed'); ADD = B.get('claims_added') or {}
     W1m = CM.copy(); W1t = CT.copy(); W1m[:, jS] *= fac; W1t[:, jS] *= fac; Wm = W1m.copy(); Wt = W1t.copy()   # W1: every claim once; W: as the board uses them (with the claims a board takes from another)
     for name, others in ADD.items(): j = SK.index(name); Wm[:, j] = Wm[:, j] + sum(CM[:, SK.index(o)] * (fac if o == 'Speed' else 1.0) for o in others) * (fac if name == 'Speed' else 1.0); Wt[:, j] = Wt[:, j] + sum(CT[:, SK.index(o)] * (fac if o == 'Speed' else 1.0) for o in others) * (fac if name == 'Speed' else 1.0)

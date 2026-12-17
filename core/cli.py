@@ -33,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `judge` is found when run as a plain script
 
 CLI_VERSION = 2
-PINNED_RELEASE = "fit-v15-reduced"  # the model release this build of the app uses: a folder name under release/
+PINNED_RELEASE = "fit-v16"  # the model release this build of the app uses: a folder name under release/
 
 
 def release_folder():

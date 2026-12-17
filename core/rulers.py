@@ -52,7 +52,7 @@ def added_timing_inputs(r10, ln, dist, beats):
     before in circle diameters; beats: the gap before the note in beats of the map's tempo (nan where unknown). Also the three kinds of note the limits apply to."""
     run = ln >= 0.807; sd = ~run; close = dist < 2; off = np.isfinite(beats) & (beats > 0.05) & (beats <= 2.0) & (np.abs(beats * 4 - np.round(beats * 4)) > 0.08); third = off & (np.abs(beats * 3 - np.round(beats * 3)) <= 0.06); fade = 1 / (1 + np.exp((r10 - 18.0) / 1.5))
     return {'off the grid, thirds': third * fade, 'off the grid, other': (off & ~third) * fade, 'single or double, slow': sd / (1 + np.exp((r10 - 7.5) / 0.7))}, {'stream limit': run & close, 'jump limit': ~close, 'burst limit': (~run) & close}
-def read_map(map_result, skills_result, rel, tempo=None):
+def _read_map_base(map_result, skills_result, rel, tempo=None):
     feats = {r['note_idx']: r for r in map_result['notes'] if r['obj_type'] < 2}; sk = sorted(skills_result['notes'], key=lambda r: r['note_idx']); n = len(sk); idx = [r['note_idx'] for r in sk]; mods = map_result['key'][1]
     col = lambda c: np.array([np.nan if r.get(c) is None else r[c] for r in sk], dtype=np.float64); fcol = lambda c, typ=np.float64: np.array([np.nan if feats[i].get(c) is None else feats[i][c] for i in idx], dtype=typ)
     IN_LOG, IN_RAW, CARRY = rel['inputs']['in_log'], rel['inputs']['in_raw'], rel['inputs']['carry']; NAMES_IN = IN_LOG + IN_RAW; nz = len(NAMES_IN); iac = IN_LOG.index('ac_score'); jfc = IN_LOG.index('fc_score'); KINDS = rel['kinds']; S = rel['boards']; KJ = rel['knee']
@@ -142,7 +142,7 @@ def hold_marks(ticks, ticks_missed, hold):
     mark was lost, so the lost marks are taken as the last ones."""
     t = np.nan_to_num(np.asarray(ticks, np.float64)); x = np.nan_to_num(np.asarray(ticks_missed, np.float64)); h = np.nan_to_num(np.asarray(hold, np.float64)) > 0
     lost = np.where(h, np.minimum(x, 1.0), x); return np.where(h, t - x + lost, t).astype(np.float32), lost.astype(np.float32)
-def read_sliders(map_result, skills_result, rel, client_stable=False):
+def _read_sliders_base(map_result, skills_result, rel, client_stable=False):
     """One map's sliders read on the two slider rulers (tails, ticks), clean: the head read as hit, nothing carried over from the notes before (b13_values.slider_eta on
     sfit.py's inputs). Returns per slider: note_idx, the log-odds of a dropped tail and of a missed tick / repeat (before the line that ties them to the level), and how many
     ticks and repeats it has. client_stable: the one play-side fact the slider rulers read (which client the play was made on)."""
@@ -165,3 +165,21 @@ def read_sliders(map_result, skills_result, rel, client_stable=False):
         for q, nm in enumerate(R['names']): x = z if (nm.startswith('head: missed') or nm in ('head: 100', 'head: 50') or nm.startswith('carry:')) else np.nan_to_num(np.asarray(F[nm], np.float64)); e += R['weights'][q] * (x - R['mean'][q]) / R['sd'][q]
         return e
     return dict(format_version=RULERS_FORMAT_VERSION, note_idx=idx, tail_eta=eta(rel['sliders']['tails']), tick_eta=eta(rel['sliders']['ticks']), ticks=n_check - 1)
+
+# ---- fit v16 (core 1.0.23 in the making): the draft of 2026-12-15. Everything above is core 1.0.22's rulers.py with read_map and read_sliders renamed _read_map_base and
+# _read_sliders_base, nothing else changed. A release whose rulers carry 'table16' (fit v16's rulers by name, fit-runner export_core16.py) is read as the one input table
+# (read16.py, table_read.py, table_inputs.py); every other release is read exactly as before.
+_LAST16 = {}
+def read_map(map_result, skills_result, rel, tempo=None, bodies=None):
+    out = _read_map(map_result, skills_result, rel, tempo, bodies); out['rate'] = np.full(len(out['note_idx']), float((map_result.get('map') or {}).get('rate') or 1.0))   # core 1.0.23: the windows need the rate of play (game_rules.windows_at)
+    return out
+def _read_map(map_result, skills_result, rel, tempo=None, bodies=None):
+    """bodies: for a fit v16 release, the map's slider bodies (table_inputs.slider_bodies(mapnotes, osu, mods, settings, radius)); the overlap inputs need the map's file, which a reading does not hold"""
+    if not rel.get('table16'): return _read_map_base(map_result, skills_result, rel, tempo=tempo)
+    if bodies is None: raise ValueError('a fit v16 release reads the slider bodies: pass bodies=table_inputs.slider_bodies(...)')
+    import sys, read16; out = read16.read_map16(map_result, skills_result, rel['table16_base'], rel['table16'], bodies, tempo, IN, sys.modules[__name__]); _LAST16.clear(); _LAST16[id(map_result)] = out.pop('table'); return out
+def read_sliders(map_result, skills_result, rel, client_stable=False):
+    if not rel.get('table16'): return _read_sliders_base(map_result, skills_result, rel, client_stable=client_stable)
+    T = _LAST16.get(id(map_result))
+    if T is None: raise ValueError('a fit v16 release reads a map\'s sliders after the map itself: call read_map on this map first')
+    import sys, read16; return read16.read_sliders16(map_result, skills_result, dict(table=T), rel['table16'], IN, sys.modules[__name__], client_stable=client_stable)
