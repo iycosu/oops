@@ -3,7 +3,7 @@
 import { PREDICTION_REQUEST_FORMAT, PREDICTION_REQUEST_MARK, PREDICTION_REQUEST_MAX, isPredictionRequest } from "../data/prediction-request";
 import { requestBox, runRequest } from "./prediction-request";
 import { predictionKey } from "../data/predictions";
-import { PREDICT_STEP, SHAPE_POOL, alikeFor, predictedPp, shapePool, type ShapeFit } from "../features/pp-search";
+import { PREDICT_STEP, SHAPE_POOL, alikeFor, everyFound, predictedPp, shapePool, type ShapeFit } from "../features/pp-search";
 import type { Prediction, PredictionProgress } from "../data/predictions";
 import { askKey, predictionsFor, progressOf } from "../features/predictions";
 import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, notReadyText, progressLine } from "./prediction";
@@ -15,7 +15,7 @@ import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
 import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
 import { cancelOpen, nextMap, openWhenFree, setQuickWatch, tryToOpen } from "../data/autonext";
 import { onHotkey } from "../data/hotkey";
-import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
+import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppProfile, ppTotal, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -307,7 +307,7 @@ const ppAim = () => ppTarget ?? Math.max(0, ...bestPp().values());
 function ppRows(library: Map<string, LibraryMap>): PpPick[] {
   const hidden = new Set(hiddenNow());
   // only maps with the pp of your predicted score are listed (iyc 2026-12-17: "show nothing until predictions are ready")
-  const list = rankAroundTop((ppByPrediction ? ppPredicted : []).filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
+  const list = everyFound((ppByPrediction ? ppPredicted : []).filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
   if (ppSort.key === "near") return ppSort.down ? list.reverse() : list;
   const of = (p: PpPick): number | string => {
     const m = library.get(p.candidate.map_hash);
@@ -374,11 +374,18 @@ async function searchPp(run: number, pool: ShapeFit[]) {
   const [low, high] = [aim * TRAINER.pp_around_top_low, aim * TRAINER.pp_around_top_high];
   // a predicted score can beat the full combo at your usual accuracy when its accuracy is higher, so some room is left
   const couldReach = (fc: number) => fc >= low * FULL_COMBO_ROOM;
-  const near = (x: Found) => Math.abs((x.pp as number) - aim);
+  // which to predict next: the full combo pp scaled by how predicted scores have come out against it so far, so a
+  // search whose predictions run well under the full combo turns to harder maps (only an order; nothing shown)
+  const scale = () => {
+    const r = ppPredicted.map((x) => (x.pp as number) / (ppFull.get(`${x.candidate.map_hash}:${x.candidate.mods}`) ?? (x.pp as number))).sort((a, b) => a - b);
+    return r.length ? r[Math.floor(r.length / 2)] : 1;
+  };
+  const near = (x: Found, k: number) => Math.abs((x.pp as number) * k - aim);
   let queue: Found[] = [];
   ppPredict = { done: 0, total: 0, inRange: 0 };
   const predictSome = async (all: boolean) => {
-    queue.sort((a, b) => near(a) - near(b));
+    const k = scale();
+    queue.sort((a, b) => near(a, k) - near(b, k));
     while (run === ppRun && ppPredict.inRange < TRAINER.pp_rows && (queue.length >= PREDICT_STEP || (all && queue.length))) {
       const batch = queue.splice(0, PREDICT_STEP);
       const got = await predictedPp(player, batch.map((x) => ({ ask: { map_hash: x.candidate.map_hash, mods: x.candidate.mods }, fullComboPp: x.pp as number })));
@@ -447,7 +454,7 @@ function ppTargetBox(): HTMLElement {
   });
   const low = Math.round(ppAim() * TRAINER.pp_around_top_low);
   const high = Math.round(ppAim() * TRAINER.pp_around_top_high);
-  const row = el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`pp. Maps worth ${low} to ${high} pp are shown, the nearest to this first. ${ppTarget === null ? `This is your top play (${top} pp); type another number to look lower or higher.` : `Your top play is ${top} pp. `}`])]);
+  const row = el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`pp. Every map whose score could be predicted is listed, the nearest to this first; the search stops early once ${TRAINER.pp_rows} land between ${low} and ${high} pp. ${ppTarget === null ? `This is your top play (${top} pp); type another number to look lower or higher.` : `Your top play is ${top} pp. `}`])]);
   if (ppTarget !== null) {
     const back = el("button", { type: "button", class: "sb-link", textContent: "Back to my top play" });
     back.addEventListener("click", () => {
@@ -479,7 +486,7 @@ function ppResults(): HTMLElement {
   const library = new Map(data.library.map((m) => [m.map_hash, m]));
   const rows = ppRows(library);
   if (!rows.length) {
-    if (!ppSearching && ppProgress.total) box.append(el("p", { class: "cs-warn" }, [`None of them is worth about ${Math.round(ppAim())} pp and would add to your total. Change the target, raise the stretch, or allow more mods.`]));
+    if (!ppSearching && ppProgress.total) box.append(el("p", { class: "cs-warn" }, ["None of the maps could be predicted. Raise the stretch, or allow more mods."]));
     return box;
   }
   const cols: { key: PpKey; label: string; n?: boolean; title?: string }[] = [
