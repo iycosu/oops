@@ -8,7 +8,7 @@ import { playPredictionsFor, predictionsFor, progressOf } from "../features/pred
 import { currentPlayer } from "./player";
 import { BOARDS } from "../data/worth";
 import { bySkillOn } from "./by-skill";
-import { ACCURACY_NOTE, PP_NOTE, TOO_FEW, bySkillTable, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
+import { ACCURACY_NOTE, PP_NOTE, bySkillTable, notReadyText, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
 
 function box(id: string): HTMLElement {
   const s = document.createElement("section");
@@ -39,7 +39,7 @@ export function playPredictionBox(p: Play): HTMLElement {
   void (async () => {
     const [got, g] = await Promise.all([playPredictionsFor(player, [p.replay_hash]).catch(() => null), progressOf(player).catch(() => null)]);
     if (!g || !s.isConnected) return;
-    if (!g.ready) return tooFew(s, "Predicted and played");
+    if (!g.ready) return tooFew(s, "Predicted and played", g);
     const pp = got?.get(p.replay_hash);
     s.append(h2("Predicted and played"));
     if (!pp) {
@@ -78,7 +78,7 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
   void (async () => {
     const g = await progressOf(player).catch(() => null);
     if (!g || !s.isConnected) return;
-    if (!g.ready) return tooFew(s, "Predicted for your next play");
+    if (!g.ready) return tooFew(s, "Predicted for your next play", g);
     s.append(h2("Predicted for your next play"));
     // mods with their own settings are asked with the settings of this play's stored prediction (not yet tried on a real play)
     const settings = aloneMods === null && hasSettings(p) ? await settingsOf(player, p) : "";
@@ -113,8 +113,10 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
   return s;
 }
 
-/** A new player's box: why it is empty. */
-function tooFew(s: HTMLElement, title: string) {
-  s.append(h2(title), hint(TOO_FEW));
+/** Why the box is empty: too few plays, or the own numbers still to be made. Nothing when the work is off. */
+function tooFew(s: HTMLElement, title: string, g: Parameters<typeof notReadyText>[0]) {
+  const t = notReadyText(g);
+  if (!t) return;
+  s.append(h2(title), hint(t));
   s.hidden = false;
 }

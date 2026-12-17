@@ -121,8 +121,24 @@ export function nextAttempts(list: NextAttempt[] | undefined): HTMLElement | nul
   ]);
 }
 
+/** Complete plays a player needs before predictions start (app session, Dec 17). */
+export const PLAYS_NEEDED = 50;
+
+/**
+ * Why predictions are not there yet, or null when they are (or the work is off). Before the own numbers exist,
+ * `ready` is false both for a player with too few plays and for one whose own numbers are still to be made.
+ */
+export function notReadyText(g: PredictionProgress | null, short = false): string | null {
+  if (!g || g.ready || g.did === "off") return null;
+  if (g.plays_total < PLAYS_NEEDED) return short ? null : TOO_FEW;
+  return short
+    ? "Predictions: getting ready"
+    : "Getting your predictions ready: your own numbers are made from your latest plays once judging on the Plays tab has finished, then your history is worked through in the background, newest first. This page fills in when the first part is done.";
+}
+
 /** "Working through your history: 40%", or null when there is nothing to say. */
 export function progressText(g: PredictionProgress | null, short = false): string | null {
+  if (g && !g.ready) return notReadyText(g, short);
   if (!g?.ready || g.history_done || !g.plays_total) return null;
   const pc = Math.floor((g.plays_done / g.plays_total) * 100);
   return short ? `History: ${pc}%` : `Working through your history for predictions: ${pc}% (${g.plays_done.toLocaleString("en-US")} of ${g.plays_total.toLocaleString("en-US")} plays).`;

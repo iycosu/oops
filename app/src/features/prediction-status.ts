@@ -3,6 +3,8 @@
 
 import { currentPlayer } from "../panels/player";
 import { progressText } from "../panels/prediction";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { PREDICTIONS_CHANGED } from "../data/predictions";
 import { progressOf } from "./predictions";
 
@@ -19,7 +21,17 @@ async function update() {
   top.title = progressText(g) ?? "";
 }
 
+/**
+ * The background work's steps arrive as a desktop event (lib.rs, prediction_watch); the screens listen on the page,
+ * so each step is passed on to it as `oops:predictions-changed`.
+ */
+async function passStepsOn() {
+  if (!isTauri()) return;
+  await listen(PREDICTIONS_CHANGED, () => document.dispatchEvent(new CustomEvent(PREDICTIONS_CHANGED)));
+}
+
 export function initPredictionStatus() {
+  void passStepsOn();
   void update();
   setInterval(() => void update(), EVERY_MS);
   document.addEventListener("oops:tab-shown", () => void update());

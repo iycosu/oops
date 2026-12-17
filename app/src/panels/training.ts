@@ -81,6 +81,7 @@ let ppPredicted: Found[] = []; // maps predicted in this search, with the predic
 let ppFull = new Map<string, number>(); // the full combo's pp of each map found, by map and mods
 let ppPredict = { done: 0, total: 0, inRange: 0 };
 let ppByPrediction = false; // whether this search's list is by predicted pp
+let ppWhyNoPrediction = ""; // said under the list when predictions are not ready yet
 let ppSort: { key: PpKey; down: boolean } = { key: "near", down: false };
 let ppAccuracy = 0;
 let ppNote = "";
@@ -370,6 +371,7 @@ async function predictFound(run: number) {
   const player = currentPlayer();
   if (!player) return;
   const g = await progressOf(player).catch(() => null);
+  ppWhyNoPrediction = g && !g.ready && g.did !== "off" ? "Predicted pp shows here once your predictions are ready (see the top bar); until then the list is by full combo pp." : "";
   if (!g?.ready) return;
   const aim = ppAim();
   const low = aim * TRAINER.pp_around_top_low;
@@ -462,6 +464,7 @@ function ppResults(): HTMLElement {
       const bar = ppPredict.total ? el("progress", { max: ppPredict.total, value: ppPredict.done, class: "tr-bar" }) : el("progress", { max: ppProgress.total, value: ppProgress.done, class: "tr-bar" });
       box.append(bar, line, stop);
     } else box.append(line);
+    if (ppWhyNoPrediction && !ppSearching) box.append(el("p", { class: "hint" }, [ppWhyNoPrediction]));
   }
   const library = new Map(data.library.map((m) => [m.map_hash, m]));
   const rows = ppRows(library);

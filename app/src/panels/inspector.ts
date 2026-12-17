@@ -5,6 +5,8 @@
 // value of that note), filled with what happened in this play.
 
 import { mapPredictionBox, playPredictionBox } from "./prediction-boxes";
+import { similarBox } from "./similar-maps";
+import type { AlikeMap } from "../features/similar";
 import {
   Inspect,
   InspectNote,
@@ -2151,6 +2153,7 @@ function mapView(): Node[] {
       ]),
       el("div", { class: "pi-side" }, [
         mapPredictionBox(p, mapOnly ? aloneMods : null), // the next play's prediction (iyc 2026-12-17)
+        similarBox(p.map_hash, openSimilar), // the maps most like this one (iyc 2026-12-17)
         el("section", { class: "ci-sub" }, [
           el("h2", {}, [`Your plays of this map (${same.length})`]),
           el("div", { class: "pi-scroll tall" }, [
@@ -2199,6 +2202,12 @@ function build() {
   root.replaceChildren(head, ...(sub === "play" ? playView() : mapView()));
   showPlayButton(); // playback may be running while the screen is rebuilt
   drawAll();
+}
+
+/** A similar map, opened in Map analysis (its name as the library gives it: "Artist - Title [Difficulty]"). */
+function openSimilar(m: AlikeMap) {
+  const parts = (m.name ?? "").match(/^(.*) - (.*) \[(.*)\]$/);
+  void inspectMap({ map_hash: m.map_hash, beatmap_id: m.beatmap_id, artist: parts?.[1] ?? null, title: parts?.[2] ?? m.name ?? null, difficulty_name: parts?.[3] ?? null, bpm: null, length_ms: null, status: null }, "");
 }
 
 /** Open a play in the inspector. From the Plays tab it opens on "This play". */
