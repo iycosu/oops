@@ -15,6 +15,7 @@ import {
   loadPlayPredictions,
   loadPredictionProgress,
   loadPredictions,
+  predictionKey,
   type MapAsk,
   type Marks,
   type OwnLearning,
@@ -25,7 +26,7 @@ import {
 } from "../data/predictions";
 
 /** How a screen finds the answer for one map and mods (asked of the app session to confirm, Dec 17). */
-export const askKey = (a: MapAsk) => `${a.map_hash}:${a.mods}`;
+export const askKey = (a: MapAsk) => predictionKey(a); // the data side's key, settings included
 
 export async function predictionsFor(player: Player, asks: MapAsk[], bySkill = false): Promise<Map<string, Prediction> | null> {
   if (isTauri()) return loadPredictions(player, asks, bySkill);
