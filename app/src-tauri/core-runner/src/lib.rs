@@ -1119,13 +1119,32 @@ fn progress_of(plays: &[oops_db::PredictionPlay], ready: bool, on: bool, did: &'
     PredictionProgress { ready, plays_done: done, plays_total: plays.len() as i64, history_done: on && !plays.is_empty() && done == plays.len() as i64, did }
 }
 
-/// Where the prediction work stands, without doing any.
+/// Where the prediction work stands, without doing any. `did` says what is going on now, so a screen can say
+/// why it is empty: "off" (switched off in the core), "waiting" (plays are still being judged; the work
+/// starts after), "too_few" (the player has fewer plays than own numbers need), "own" (the own numbers are
+/// being made), "block" (the history is being worked through), "nothing" (all done).
 pub fn prediction_progress(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<PredictionProgress, String> {
     let v = core.version()?;
     let stamp = stamp_of(&v)?;
     let on = prediction_sizes(&v).is_some();
     let plays = oops_db::prediction_plays(conn, owner_id, &stamp)?;
-    Ok(progress_of(&plays, on && oops_db::own_numbers(conn, owner_id, &stamp)?.is_some(), on, if on { "nothing" } else { "off" }))
+    let ready = on && oops_db::own_numbers(conn, owner_id, &stamp)?.is_some();
+    let needed = v["prediction"]["min_earlier"].as_u64().unwrap_or(1) as usize;
+    let done = plays.iter().filter(|p| p.done).count();
+    let now = if !on {
+        "off"
+    } else if oops_db::judge_remaining(conn, owner_id, &stamp)? > 0 {
+        "waiting"
+    } else if !ready {
+        // every play with values is counted here, complete or not: a player just over the number with plays
+        // that stopped early is told "own" although none can be made yet
+        if plays.len() < needed { "too_few" } else { "own" }
+    } else if done < plays.len() {
+        "block"
+    } else {
+        "nothing"
+    };
+    Ok(progress_of(&plays, ready, on, now))
 }
 
 /// One step of the background work: the own numbers made again, or one block of plays predicted. Call it
@@ -1741,10 +1760,13 @@ mod tests {
         let unready = prediction_request(&core, &conn, me, &[&data], &dir, &cache, &[(9, String::new())], 5).unwrap();
         assert!(unready["ready"] == false && unready["maps"][0]["reason"] == "not_in_library");
 
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "too_few");
         // sized for the test: the own numbers made again after 2 plays, blocks of 2, and one earlier complete play enough
         unsafe { std::env::set_var("OOPS_PREDICTION_TEST", "2,2,1") };
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "own", "enough plays for the test's sizes, and no own numbers yet");
         let first = step(&mut conn);
         assert_eq!((first.did, first.ready, first.plays_done), ("own", true, 0));
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "block", "the history waits to be worked through");
         let own = oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap();
         assert_eq!((own.newest_date, own.at), (plays[0].date, 3));
         assert!(player_shape(&core, &conn, me).unwrap()["Aim"]["shape"].is_f64());
@@ -1787,6 +1809,11 @@ mod tests {
         let peeking = ask_prediction(&core, &dir, "predict-plays", &serde_json::json!({ "own": own_now, "plays": [newest] }), Some(&cache)).unwrap()["results"][0]["predicted"].clone();
         assert_ne!(stored["predicted_for_this_player"], peeking["predicted_for_this_player"]);
 
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "nothing");
+        // a play not judged yet under this model: the work waits, and says so
+        conn.execute("INSERT INTO plays (replay_hash, user_id, owner_id, date, in_lazer, first_seen, last_seen) VALUES ('not-judged', ?1, ?1, 1, 1, 1, 1)", [me]).unwrap();
+        assert_eq!((prediction_progress(&core, &conn, me).unwrap().did, step(&mut conn).did), ("waiting", "waiting"));
+        conn.execute("DELETE FROM plays WHERE replay_hash = 'not-judged'", []).unwrap();
         // what the screens ask for
         let shown = play_predictions(&core, &conn, me, &hashes).unwrap();
         assert_eq!(shown.as_array().unwrap().len(), n - lone);

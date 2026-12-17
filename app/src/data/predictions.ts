@@ -112,7 +112,11 @@ export interface PredictionProgress {
   plays_total: number;
   /** the whole history is worked through: own learning is shown only then (model session 2026-12-17) */
   history_done: boolean;
-  /** what the last step did: "off", "waiting" (plays are still being judged), "own", "block" or "nothing" */
+  /**
+   * What is going on now: "off" (switched off in the core), "waiting" (plays are still being judged; the work
+   * starts after), "too_few" (fewer plays than own numbers need: 50 complete ones), "own" (the own numbers are
+   * being made), "block" (the history is being worked through), "nothing" (all done).
+   */
   did?: string;
 }
 
