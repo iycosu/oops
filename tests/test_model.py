@@ -84,12 +84,12 @@ def test_plays_are_valued_maps_are_cached_and_levels_follow(tmp_path):
     assert {json.dumps(m["key"]) for m in out["maps"]} == keys
     assert all("expected" not in m and "notes" not in m and "map_level" in m for m in out["maps"])
     # the full entries are in the cache, compressed, one file each
-    files = list(cache.rglob("*.json.gz"))
+    files = [f for f in cache.rglob("*.json.gz") if f.parent.parent.name != "judged"]  # the map entries; the judged plays are kept beside them
     assert len(files) == len(keys)
     # a second run finds every map in the cache and gives the same values
     code, again = call("score-many", "--list", str(tmp_path / "list.json"), "--cache", str(cache))
     assert [r.get("boards") for r in again["results"]] == [r.get("boards") for r in out["results"]]
-    assert len(list(cache.rglob("*.json.gz"))) == len(files)
+    assert len([f for f in cache.rglob("*.json.gz") if f.parent.parent.name != "judged"]) == len(files)
     # levels from the stored plays; a play on a map that isn't ranked is left out, with the reason
     # the status goes in as lazer's own number (1 ranked, 4 loved); a play with no known status waits
     facts = {r["id"]: {"map_status": 1, "signed_in": True} for r in good}
@@ -354,3 +354,82 @@ def test_version_passes_on_the_rule_for_how_alike_two_maps_are():
     assert code == 0
     boards = json.loads((ROOT / "core" / "release" / "fit-v16" / "boards.json").read_text(encoding="utf-8"))
     assert out["map_alike"] == boards["map_alike"] and out["map_alike"]["level_boards"]
+
+
+@pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
+def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(tmp_path):
+    """The app's side of the prediction call (round 15): judging keeps the judged play, the own numbers are
+    made from the kept plays and survive being stored as JSON, a block of plays gets predicted and played,
+    and maps are predicted on demand. Every number is compared with the core asked directly."""
+    sys.path.insert(0, str(ROOT / "core"))
+    import cli
+    import oops
+
+    data = Path(DATA)
+    picks = [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()]
+    items = [{"id": p["replay_hash"], "replay": str(data / p["replay_file"]), "map": str(data / p["map_file"]), "mods": "[]", "played_ts": p["date"]} for p in picks]
+    cache = tmp_path / "cache"
+    (tmp_path / "list.json").write_text(json.dumps(items))
+    code, out = call("score-many", "--list", str(tmp_path / "list.json"), "--cache", str(cache))
+    assert code == 0 and all("notes" not in r for r in out["results"])  # the per-note lists still stay out of the answer
+    scored = [r["id"] for r in out["results"] if r.get("boards")]
+    kept = sorted(cache.glob("*/judged/*/*.json.gz"))
+    assert len(scored) >= 3 and len(kept) >= len(scored)
+    assert max(f.stat().st_size for f in kept) < 40_000  # a few KB a play: six fields, not the whole judged play
+
+    # the own numbers, from the newer plays only; one play's kept file is lost on the way and made again
+    items.sort(key=lambda i: -i["played_ts"])
+    use = [i for i in items if i["id"] in scored]
+    earlier, block = use[1:], use[:1]
+    kept[0].unlink()
+    (tmp_path / "own.json").write_text(json.dumps({"plays": earlier, "shape": True}))
+    code, got = call("own-numbers", "--request", str(tmp_path / "own.json"), "--cache", str(cache))
+    assert code == 0 and got["plays_given"] == len(earlier) and got["plays_read"] == len(earlier) and got["skipped"] == []
+    assert len(sorted(cache.glob("*/judged/*/*.json.gz"))) == len(kept)
+    own = got["own"]
+    assert own["model"] == "fit v16" and own["core_version"] == oops.CORE_VERSION and set(got["shape"]) >= {"Aim", "Streams"}
+    rel = cli.release()
+    direct = [cli.prediction_play(i, str(cache), rel)[0] for i in earlier]
+    assert json.loads(json.dumps(cli.clean(oops.own_numbers(direct, rel)))) == own
+
+    # a play nobody can read is named and the rest goes on
+    (tmp_path / "bad.json").write_text(json.dumps({"plays": [{"id": "nope", "replay": str(tmp_path / "x.osr"), "map": str(tmp_path / "x.osu")}] + earlier}))
+    code, bad = call("own-numbers", "--request", str(tmp_path / "bad.json"), "--cache", str(cache))
+    assert code == 0 and [s["id"] for s in bad["skipped"]] == ["nope"] and bad["own"] == own
+
+    # predicted and played for the block, with own numbers from the plays before it
+    (tmp_path / "block.json").write_text(json.dumps({"own": own, "plays": block}))
+    code, pp = call("predict-plays", "--request", str(tmp_path / "block.json"), "--cache", str(cache))
+    assert code == 0 and len(pp["results"]) == 1
+    r = pp["results"][0]
+    play = cli.prediction_play(block[0], str(cache), rel)[0]
+    want = json.loads(json.dumps(cli.clean(oops.predict(play["map_entry"], own, rel))))
+    assert r["predicted"]["predicted_for_this_player"] == want["predicted_for_this_player"] and r["predicted"]["expected_at_these_levels"] == want["expected_at_these_levels"]
+    assert "next_attempts" not in r["predicted"]  # played less predicted is read against the prediction without the attempts part
+    assert r["played"] == json.loads(json.dumps(cli.clean(oops.played_result(play["map_entry"], play["judged"], rel)))) and r["played"]["complete"] in (True, False)
+    assert set(r["played"]) >= {"accuracy", "misses", "ur", "n100", "n50", "tails_dropped", "ticks_missed"}
+
+    # on demand: one map without and one with earlier attempts, and one that is no map at all
+    (tmp_path / "junk.osu").write_text("not a map")
+    less = {k: r["played"][k] - r["predicted"]["predicted_for_this_player"][k] for k in ("accuracy", "misses", "ur")}
+    maps = [{"id": "a", "map": block[0]["map"], "mods": "", "earlier_attempts": None}, {"id": "b", "map": block[0]["map"], "mods": "", "earlier_attempts": [less]},
+            {"id": "c", "map": block[0]["map"], "mods": "DT", "earlier_attempts": []}, {"id": "d", "map": str(tmp_path / "junk.osu"), "mods": ""}]
+    (tmp_path / "maps.json").write_text(json.dumps({"own": own, "by_skill": True, "next_attempts": 2, "maps": maps}))
+    code, pm = call("predict-maps", "--request", str(tmp_path / "maps.json"), "--cache", str(cache))
+    assert code == 0
+    a, b, c, d = (next(x for x in pm["results"] if x["id"] == i) for i in "abcd")
+    assert "next_attempts" not in a["prediction"] and "by_skill" in a["prediction"]["expected_at_these_levels"]
+    assert len(b["prediction"]["next_attempts"]) == 2 and c["prediction"]["key"][1] == "DT" and "next_attempts" in c["prediction"]
+    assert c["prediction"]["predicted_for_this_player"]["accuracy"] != a["prediction"]["predicted_for_this_player"]["accuracy"]
+    assert "prediction" not in d and (d.get("reason") or d.get("error"))
+
+    # own numbers of another model are refused by the core, and the app hears it per map
+    (tmp_path / "old.json").write_text(json.dumps({"own": dict(own, model="fit v15"), "maps": maps[:1]}))
+    code, old = call("predict-maps", "--request", str(tmp_path / "old.json"), "--cache", str(cache))
+    assert code == 0 and "make them again" in old["results"][0]["error"]
+
+    # what a repeat is worth: the core's answer, passed on
+    history = [{"earlier_attempts": 0, **less}, {"earlier_attempts": 1, **less}]  # here the core takes how many, not the list
+    (tmp_path / "hist.json").write_text(json.dumps({"history": history}))
+    code, ol = call("own-learning", "--request", str(tmp_path / "hist.json"))
+    assert code == 0 and ol["learning"] == json.loads(json.dumps(cli.clean(oops.own_learning(history, rel))))

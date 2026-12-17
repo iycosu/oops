@@ -25,6 +25,7 @@ Every number of the model comes from the release folder beside this file
 (release/<name>/*.json). Nothing of a fit is written into code here.
 """
 import argparse
+import os
 import json
 import math
 import sys
@@ -195,7 +196,10 @@ def score_many(items, cache):
             key = oops.replay_key(osr_bytes, osu_bytes)
             if key is not None:
                 entry, _ = map_entry(cache, osu_bytes, key[1], key[2])
-            got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry if entry and entry.get("key") else None, notes=False)
+            got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry if entry and entry.get("key") else None, notes=True)
+            # the prediction call reads the judged play again later (the own numbers, played less predicted): six
+            # fields per note are kept beside the map entries, so no replay is judged twice for it
+            save_judged(cache, item["id"], got)
             if entry is not None and entry.get("key"):
                 maps[json.dumps(entry["key"])] = map_summary(entry)
             # "stats" is the core's small block of counts and sums for the skill pages; the app stores it and never reads inside it
@@ -222,6 +226,184 @@ def trainer_summary(entry):
     if entry.get("alike"):
         out["alike"] = entry["alike"]  # kept unchanged: the release's rule (boards.json map_alike) is applied to exactly these
     return out
+
+
+# ---------------------------------------------------------------- the prediction call (core 1.0.24, oops.predict and its four companions)
+#
+# The app's side of it, decided by iyc on 2026-12-17 (project doc "round 15, iyc's decisions"):
+#   - the stored history is walked forward in blocks: each block's plays are predicted with own numbers made
+#     only from the plays before it. No play is ever predicted with own numbers sized on that same play.
+#   - library maps are predicted on demand, for a trainer's candidates only.
+#   - an earlier attempt is a complete, judged play of the same map and mods, and nothing else.
+# Nothing here works a number out: every figure is the core's. Which plays the own numbers are sized on is the
+# model's to say (round 15, point 1): these commands use the plays they are given, in the order given.
+
+JUDGED_FIELDS = ("note_idx", "judgement", "hit_err_ms", "reached", "tail_dropped", "ticks_missed")  # what oops._pred_play reads of a judged play
+
+
+def judged_file(cache, play_id):
+    """Where a judged play is kept: under the stamp, like the map entries, so a new model starts clean."""
+    import hashlib
+
+    name = hashlib.sha256(str(play_id).encode()).hexdigest()[:40]
+    return entry_file(cache, ["", "", ""]).parent.parent / "judged" / name[:2] / f"{name}.json.gz"
+
+
+def save_judged(cache, play_id, got):
+    """Keep the six fields of a judged play the prediction call reads. A play with no map key or no notes
+    (unreadable, another ruleset) keeps nothing. Never stops the judging: a file that can't be written is
+    made again from the replay when it is wanted."""
+    import gzip
+
+    notes = got.get("notes") or {}
+    if not got.get("map_key") or not isinstance(notes, dict) or not notes.get("note_idx"):
+        return False
+    try:
+        f = judged_file(cache, play_id)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        part = f.with_suffix(f".{os.getpid()}.part")
+        with gzip.open(part, "wt", encoding="utf-8", compresslevel=6) as h:
+            json.dump(clean({"id": play_id, "map_key": list(got["map_key"]), "notes": {k: notes[k] for k in JUDGED_FIELDS}}), h, separators=(",", ":"))
+        os.replace(part, f)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def load_judged(cache, play_id):
+    import gzip
+
+    try:
+        with gzip.open(judged_file(cache, play_id), "rt", encoding="utf-8") as h:
+            kept = json.load(h)
+        return kept if kept.get("id") == play_id and set(JUDGED_FIELDS) <= set(kept.get("notes") or {}) else None
+    except Exception:  # noqa: BLE001 - missing or damaged: made again
+        return None
+
+
+def prediction_play(item, cache, rel):
+    """One play as the prediction call takes it: {"map_entry", "judged", "played_ts"}, or None with the reason.
+    item: {"id", "replay": <file>, "map": <file>, "played_ts"}. The judged play and the map entry come from the
+    cache; whichever is missing is made again from the files (and kept)."""
+    import oops
+
+    osu_bytes = Path(item["map"]).read_bytes()
+    kept = load_judged(cache, item["id"])
+    if kept is None:
+        osr_bytes = Path(item["replay"]).read_bytes()
+        key = oops.replay_key(osr_bytes, osu_bytes)
+        if key is None:
+            return None, "no_map_key"
+        entry, _ = map_entry(cache, osu_bytes, key[1], key[2])
+        if not entry.get("scored"):
+            return None, "map_not_scored"
+        got = oops.score_play(osr_bytes, osu_bytes, rel, map_entry=entry, notes=True)
+        if not save_judged(cache, item["id"], got):
+            return None, "not_judged"
+        kept = load_judged(cache, item["id"])
+        if kept is None:
+            return None, "not_judged"
+    else:
+        entry, _ = map_entry(cache, osu_bytes, kept["map_key"][1], kept["map_key"][2])
+        if not entry.get("scored"):
+            return None, "map_not_scored"
+    n = kept["notes"]
+    rows = [dict(zip(JUDGED_FIELDS, r)) for r in zip(*[n[k] for k in JUDGED_FIELDS])]
+    return {"map_entry": entry, "judged": {"notes": rows}, "played_ts": item.get("played_ts")}, None
+
+
+def _prediction_plays(items, cache, rel):
+    plays, ids, skipped = [], [], []
+    for item in items:
+        try:
+            play, why = prediction_play(item, cache, rel)
+        except Exception as e:  # noqa: BLE001 - one bad play must not stop the rest
+            play, why = None, f"{type(e).__name__}: {e}"[:200]
+        if play is None:
+            skipped.append({"id": item.get("id"), "reason": why})
+        else:
+            plays.append(play)
+            ids.append(item["id"])
+    return plays, ids, skipped
+
+
+def own_numbers(data, cache):
+    """A player's own numbers and shape from the plays given. data: {"plays": [{"id", "replay", "map",
+    "played_ts"}], "shape": true|false}. Every play given is used that is complete (the core leaves out the
+    rest itself); the app decides nothing about which. Heavy on a long history (measured 2026-12-17: about
+    0.8 MB of memory a play, 138 s for 3,600 plays): the app does not send a full history until the core says
+    how many plays it reads (round 15, point 1)."""
+    import oops
+
+    rel = release()
+    plays, ids, skipped = _prediction_plays(data.get("plays") or [], cache, rel)
+    out = {"stamp": stamp(), "plays_given": len(data.get("plays") or []), "plays_read": len(plays), "skipped": skipped, "own": None, "shape": None}
+    try:
+        out["own"] = oops.own_numbers(plays, rel)
+    except ValueError as e:  # no complete play among them
+        out["reason"] = str(e)
+        return out
+    if data.get("shape"):
+        out["shape"] = oops.player_shape(plays, rel)
+    return out
+
+
+def predict_plays(data, cache):
+    """What was predicted and what was played, for plays already made (a block of the history, or the plays a
+    sync brought). data: {"own": <own numbers made ONLY from plays before these>, "plays": [{"id", "replay",
+    "map"}]}. Per play: "predicted" (the core's whole answer, WITHOUT the attempts part: played less predicted
+    is read against that one, model session 2026-12-17) and "played" (the same quantities as played).
+    Seeing that the own numbers are from earlier plays is the caller's: nothing here can check it."""
+    import oops
+
+    rel = release()
+    results = []
+    for item in data.get("plays") or []:
+        try:
+            play, why = prediction_play(item, cache, rel)
+            if play is None:
+                results.append({"id": item.get("id"), "reason": why})
+                continue
+            results.append({"id": item["id"], "map_key": play["map_entry"].get("key"),
+                            "predicted": oops.predict(play["map_entry"], data["own"], rel),
+                            "played": oops.played_result(play["map_entry"], play["judged"], rel)})
+        except Exception as e:  # noqa: BLE001
+            results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
+    return {"stamp": stamp(), "results": results}
+
+
+def predict_maps(data, cache):
+    """Predictions on demand for maps, played or not (iyc 2026-12-17: "on demand"). data: {"own", "by_skill":
+    bool, "next_attempts": 3, "maps": [{"id", "map": <file>, "mods": "" or "HDDT", "earlier_attempts": null or
+    [{"accuracy", "misses", "ur"} of played less predicted]}]}. earlier_attempts is given only when EVERY
+    earlier complete play of that map and mods has its played less predicted stored (model session
+    2026-12-17); otherwise null, and the answer has no next_attempts. Map entries are kept in the cache: the
+    first prediction of a map costs its scoring (about half a second), later ones almost nothing."""
+    import oops
+
+    rel = release()
+    results = []
+    for item in data.get("maps") or []:
+        try:
+            entry, _ = map_entry(cache, Path(item["map"]).read_bytes(), item.get("mods") or "", item.get("settings") or "")
+            if not entry.get("scored"):
+                results.append({"id": item.get("id"), "reason": "map_not_scored", "reasons": entry.get("reasons")})
+                continue
+            results.append({"id": item["id"], "prediction": oops.predict(entry, data["own"], rel, earlier_attempts=item.get("earlier_attempts"),
+                                                                        next_attempts=int(data.get("next_attempts") or 3), by_skill=bool(data.get("by_skill")))})
+        except Exception as e:  # noqa: BLE001
+            results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
+    return {"stamp": stamp(), "results": results}
+
+
+def own_learning(data):
+    """How much a repeat of a map is worth to this player against the average: a description for a player's
+    page. data: {"history": [{"earlier_attempts": <how many, a number: not the list predict takes>,
+    "accuracy", "misses", "ur"}]}, played less predicted throughout. Right only when the whole history has been walked (model session 2026-12-17): the caller asks
+    for it then, not before."""
+    import oops
+
+    return {"stamp": stamp(), "learning": oops.own_learning(data.get("history") or [], release())}
 
 
 def score_maps(items):
@@ -561,6 +743,14 @@ def run(argv):
     sm = sub.add_parser("score-many", help="judge and value several plays; map entries are kept in the cache folder")
     sm.add_argument("--list", required=True, help='a JSON file: [{"id", "replay": <file>, "map": <file>, "mods": lazer\'s mods}, ...]')
     sm.add_argument("--cache", required=True)
+    for name, text, cached in (("own-numbers", "the prediction call: a player's own numbers (and shape) from the plays given", True),
+                               ("predict-plays", "the prediction call: predicted and played for plays already made", True),
+                               ("predict-maps", "the prediction call: predictions on demand for maps", True),
+                               ("own-learning", "the prediction call: what a repeat of a map is worth to this player", False)):
+        pc = sub.add_parser(name, help=text)
+        pc.add_argument("--request", required=True, help="a JSON file; see the function of the same name in cli.py")
+        if cached:
+            pc.add_argument("--cache", required=True)
     lv = sub.add_parser("levels", help="the display level per board from stored plays")
     lv.add_argument("--plays", required=True, help='a JSON file: {"plays": [...], "facts": {...}, "as_of": null}')
     lv.add_argument("--cache", required=True)
@@ -626,6 +816,12 @@ def run(argv):
 
     if args.command == "score-many":
         return {"ok": True, **score_many(json.loads(Path(args.list).read_text(encoding="utf-8")), args.cache)}
+
+    if args.command in ("own-numbers", "predict-plays", "predict-maps", "own-learning"):
+        data = json.loads(Path(args.request).read_text(encoding="utf-8"))
+        if args.command == "own-learning":
+            return {"ok": True, **own_learning(data)}
+        return {"ok": True, **{"own-numbers": own_numbers, "predict-plays": predict_plays, "predict-maps": predict_maps}[args.command](data, args.cache)}
 
     if args.command == "levels":
         out = {"ok": True, **levels_now(json.loads(Path(args.plays).read_text(encoding="utf-8")), args.cache)}
