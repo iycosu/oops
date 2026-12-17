@@ -96,8 +96,10 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
       s.append(hint("No prediction for this map could be made."));
     } else {
       s.append(marksTable(pr));
+      // the model session's sentences (round 17)
+      s.append(hint("Predicted for you: what your play of a map like this is expected to be, not counting your earlier plays of this map."));
       const next = nextAttempts(pr.next_attempts);
-      if (next) s.append(next);
+      if (next) s.append(next, hint("Your next attempts: the same, moved by how your earlier plays of this map went and by how much a repeat usually helps."));
       else {
         const line = progressLine(g);
         if (line) s.append(hint("Your next attempts show once every earlier play of this map is worked through."), line);

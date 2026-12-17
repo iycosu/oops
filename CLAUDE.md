@@ -11,7 +11,7 @@ Read this before changing anything. It holds the project's standing rules, who o
 - **Numbers come from the core.** Fit values come only from the release folder (`core/release/<fit>/`), never from numbers written in app code. What a screen shows about skill, levels, chances or timing is worked out by the core; the app only draws it. If a screen needs a number the core does not give, ask for it; do not work it out in the app.
 - pp is never used to judge the model.
 - "Finger control" is never shortened to "FC". No emojis in anything a player might paste into Discord.
-- Every graph shows the upright line that follows the pointer, with the graph's values there (`setProbe` in `app/src/charts.ts`). `app/tests/graph-line.test.ts` checks it; its two exceptions need iyc's word to grow.
+- Every graph shows the upright line that follows the pointer, with the graph's values there (`setProbe` in `app/src/charts.ts`). `app/tests/graph-line.test.ts` checks it; its exceptions (three now) need iyc's word to grow.
 
 ## Who owns what
 

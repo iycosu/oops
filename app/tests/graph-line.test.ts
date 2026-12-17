@@ -10,6 +10,7 @@ import { join } from "node:path";
 const EXEMPT: Record<string, string> = {
   drawShares: "horizontal bars that print every value on the bar; nothing lies across an axis",
   drawLanding: "a picture of where presses land around a note, with its shares written in place; not across an axis",
+  drawShapeRadar: "a round chart has no left to right; pointing near a spoke reads that skill instead (iyc 2026-12-17: \"yes I am ok with that exception\")",
 };
 
 const charts = readFileSync(join(__dirname, "../src/charts.ts"), "utf8");
