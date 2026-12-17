@@ -238,6 +238,12 @@ def trainer_summary(entry):
 # Nothing here works a number out: every figure is the core's. Which plays the own numbers are sized on is the
 # model's to say (round 15, point 1): these commands use the plays they are given, in the order given.
 
+# The switch and the two step sizes of the background work. OFF until the core says how many plays it reads for
+# the own numbers (core 1.0.25 is to take the latest N itself): on a long history the call needs gigabytes of
+# memory today. remake_after and block are the model session's proposal of 2026-12-17 (the own numbers are made
+# again after 25 new complete plays; the history is walked in blocks of 50), not yet measured.
+PREDICTION = {"on": False, "remake_after": 25, "block": 50}
+
 JUDGED_FIELDS = ("note_idx", "judgement", "hit_err_ms", "reached", "tail_dropped", "ticks_missed")  # what oops._pred_play reads of a judged play
 
 
@@ -375,7 +381,9 @@ def predict_plays(data, cache):
 def predict_maps(data, cache):
     """Predictions on demand for maps, played or not (iyc 2026-12-17: "on demand"). data: {"own", "by_skill":
     bool, "next_attempts": 3, "maps": [{"id", "map": <file>, "mods": "" or "HDDT", "earlier_attempts": null or
-    [{"accuracy", "misses", "ur"} of played less predicted]}]}. earlier_attempts is given only when EVERY
+    [{"accuracy", "misses", "ur"} of played less predicted], or "attempts": the player's plays of that map
+    under any mods, each {"map_key", "predicted", "played"} as stored, from which earlier_attempts() takes
+    the ones of this map and mods}]}. Earlier attempts are given only when EVERY
     earlier complete play of that map and mods has its played less predicted stored (model session
     2026-12-17); otherwise null, and the answer has no next_attempts. Map entries are kept in the cache: the
     first prediction of a map costs its scoring (about half a second), later ones almost nothing."""
@@ -389,21 +397,53 @@ def predict_maps(data, cache):
             if not entry.get("scored"):
                 results.append({"id": item.get("id"), "reason": "map_not_scored", "reasons": entry.get("reasons")})
                 continue
-            results.append({"id": item["id"], "prediction": oops.predict(entry, data["own"], rel, earlier_attempts=item.get("earlier_attempts"),
+            earlier = item.get("earlier_attempts")
+            if earlier is None and item.get("attempts") is not None:
+                earlier = earlier_attempts([a for a in item["attempts"] if list(a.get("map_key") or []) == list(entry["key"])])
+            results.append({"id": item["id"], "prediction": oops.predict(entry, data["own"], rel, earlier_attempts=earlier,
                                                                         next_attempts=int(data.get("next_attempts") or 3), by_skill=bool(data.get("by_skill")))})
         except Exception as e:  # noqa: BLE001
             results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
     return {"stamp": stamp(), "results": results}
 
 
+def played_less_predicted(played, predicted):
+    """What the core's attempts part takes of an earlier attempt: played less predicted_for_this_player, for
+    accuracy, misses and unstable rate (FIELDS.md, predict). `predicted` is the stored answer of predict made
+    without the attempts part. A play with no unstable rate (under two hits) counts 0 there."""
+    was = predicted["predicted_for_this_player"]
+    return {k: float(played[k] if played.get(k) is not None else was[k]) - float(was[k]) for k in ("accuracy", "misses", "ur")}
+
+
+def earlier_attempts(attempts):
+    """The earlier attempts at one map and mods as the core's attempts part takes them, or None when they
+    can't be given. attempts: the player's earlier plays of that map and mods that have values, each
+    {"predicted": the stored prediction or null, "played": ... or null}. The model session's rule
+    (2026-12-17): the count is only right when EVERY earlier play has been worked through, so one play
+    without a stored prediction means None (no next attempts shown). An attempt is a complete play
+    (iyc 2026-12-17): one that stopped early is passed over."""
+    if any(not a.get("predicted") or not a.get("played") for a in attempts):
+        return None
+    return [played_less_predicted(a["played"], a["predicted"]) for a in attempts if a["played"].get("complete")]
+
+
 def own_learning(data):
     """How much a repeat of a map is worth to this player against the average: a description for a player's
-    page. data: {"history": [{"earlier_attempts": <how many, a number: not the list predict takes>,
-    "accuracy", "misses", "ur"}]}, played less predicted throughout. Right only when the whole history has been walked (model session 2026-12-17): the caller asks
+    page. data: {"plays": the player's stored predictions, oldest first, each {"map_key", "predicted",
+    "played"}} (or "history": [{"earlier_attempts": <how many, a number: not the list predict takes>,
+    "accuracy", "misses", "ur"}], played less predicted, ready made). Right only when the whole history has been walked (model session 2026-12-17): the caller asks
     for it then, not before."""
     import oops
 
-    return {"stamp": stamp(), "learning": oops.own_learning(data.get("history") or [], release())}
+    history = list(data.get("history") or [])
+    seen = {}
+    for play in data.get("plays") or []:  # oldest first
+        before = seen.setdefault(json.dumps(play.get("map_key")), [])
+        earlier = earlier_attempts(before)
+        if earlier is not None and play.get("predicted") and (play.get("played") or {}).get("complete"):
+            history.append({"earlier_attempts": len(earlier), **played_less_predicted(play["played"], play["predicted"])})
+        before.append(play)
+    return {"stamp": stamp(), "learning": oops.own_learning(history, release())}
 
 
 def score_maps(items):
@@ -800,6 +840,10 @@ def run(argv):
                                    "addable": b.get("addable_map_statuses") or []}
             # the release's rule for how alike two maps are (round 13), as it is: the app applies it as written
             out["map_alike"] = b.get("map_alike")
+            out["prediction"] = dict(PREDICTION)
+            test = os.environ.get("OOPS_PREDICTION_TEST")  # for the tests only: "2,2" switches the work on with these two sizes
+            if test:
+                out["prediction"] = dict(zip(("remake_after", "block"), map(int, test.split(","))), on=True)
         except Exception:  # noqa: BLE001
             out["map_statuses"] = None
             out["map_alike"] = None

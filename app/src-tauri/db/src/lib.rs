@@ -25,7 +25,7 @@ use serde::Serialize;
 
 /// Bumped with every change to the tables. Older databases are upgraded in
 /// `migrate`, step by step, and never recreated.
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 /// Why a play is scored but kept off the boards and levels, when it is known
 /// at import. More reasons (loved maps, mods, rates) are added by the scoring.
@@ -411,6 +411,37 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "BEGIN;
              ALTER TABLE library ADD COLUMN mapper TEXT;
              PRAGMA user_version = 16;
+             COMMIT;",
+        )?;
+    }
+    if version < 17 {
+        // The prediction call (core 1.0.24, fit v16; iyc 2026-12-17). Player modelling feeds predictions
+        // only: nothing here is read for a score, a level or a board. Both tables hold the core's answers
+        // as the JSON it returned, under the stamp that made them, and are filled again by a new model.
+        step(conn, &mut repaired,
+            "BEGIN;
+             -- A player's own numbers as they stand now, made from the player's plays up to newest_date.
+             CREATE TABLE own_numbers (
+               owner_id     INTEGER PRIMARY KEY,
+               stamp        TEXT NOT NULL,
+               own          TEXT NOT NULL,      -- JSON: the core's own numbers, given back to it as they are
+               shape        TEXT,               -- JSON: the player's shape (a description for a player's page)
+               plays        INTEGER NOT NULL,   -- how many plays the core read for them
+               newest_date  INTEGER NOT NULL,   -- the date of the newest play they were made from
+               at           INTEGER NOT NULL
+             );
+             -- One play: what the core predicted for it from the plays BEFORE it, and what was played.
+             CREATE TABLE predictions (
+               replay_hash  TEXT PRIMARY KEY REFERENCES plays(replay_hash),
+               stamp        TEXT NOT NULL,
+               map_key      TEXT,               -- JSON [map hash, mods, mod settings]: the same map and mods = the same text
+               predicted    TEXT,               -- JSON: the core's prediction, without the attempts part; NULL when none could be made
+               played       TEXT,               -- JSON: the same quantities as played, with complete true or false
+               why          TEXT,               -- when predicted is NULL: too_few_earlier, or the core's reason
+               at           INTEGER NOT NULL
+             );
+             CREATE INDEX predictions_map ON predictions(map_key);
+             PRAGMA user_version = 17;
              COMMIT;",
         )?;
     }
@@ -1135,6 +1166,8 @@ pub fn forget_other_models(conn: &Connection, stamp: &str) -> Result<usize, Stri
     conn.execute("DELETE FROM map_summaries WHERE stamp != ?1", [stamp]).map_err(e)?;
     conn.execute("DELETE FROM trainer_maps WHERE stamp != ?1", [stamp]).map_err(e)?;
     conn.execute("DELETE FROM levels WHERE stamp != ?1", [stamp]).map_err(e)?;
+    conn.execute("DELETE FROM predictions WHERE stamp != ?1", [stamp]).map_err(e)?;
+    conn.execute("DELETE FROM own_numbers WHERE stamp != ?1", [stamp]).map_err(e)?;
     Ok(plays)
 }
 
@@ -1156,6 +1189,108 @@ pub fn save_judged(
            stamp = excluded.stamp, judged = excluded.judged, header = excluded.header, scored = excluded.scored,
            skill_stats = excluded.skill_stats, at = excluded.at",
         params![replay_hash, stamp, judged as i64, header_json, scored_json, skill_stats_json, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+// ---- the prediction call -----------------------------------------------------------
+
+/// One of the player's plays that has values under the current model, for the prediction work.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PredictionPlay {
+    pub replay_hash: String,
+    pub map_hash: Option<String>,
+    pub date: i64,
+    /// the map and mods as the core keyed them (JSON text), from the play's stored values
+    pub map_key: Option<String>,
+    /// a row in `predictions` under this stamp, with or without a prediction in it
+    pub done: bool,
+}
+
+/// The player's plays with values under `stamp`, newest first.
+pub fn prediction_plays(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Vec<PredictionPlay>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.replay_hash, p.map_hash, p.date, json_extract(j.scored, '$.map_key'), d.replay_hash IS NOT NULL
+             FROM plays p JOIN judged j ON j.replay_hash = p.replay_hash AND j.stamp = ?2 AND j.scored IS NOT NULL
+             LEFT JOIN predictions d ON d.replay_hash = p.replay_hash AND d.stamp = ?2
+             WHERE p.owner_id = ?1 ORDER BY p.date DESC, p.replay_hash",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![owner_id, stamp], |r| Ok(PredictionPlay { replay_hash: r.get(0)?, map_hash: r.get(1)?, date: r.get(2)?, map_key: r.get(3)?, done: r.get(4)? }))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// A stored row of `predictions`: (replay hash, map key, predicted, played, why).
+pub type PredictionRow = (String, Option<String>, Option<String>, Option<String>, Option<String>);
+
+/// Store a block's predictions in one go: all of it or none, so a block stopped halfway is done again whole.
+pub fn save_predictions(conn: &mut Connection, stamp: &str, rows: &[PredictionRow], now: i64) -> Result<(), String> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    for (replay_hash, map_key, predicted, played, why) in rows {
+        tx.execute(
+            "INSERT INTO predictions (replay_hash, stamp, map_key, predicted, played, why, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(replay_hash) DO UPDATE SET stamp = excluded.stamp, map_key = excluded.map_key, predicted = excluded.predicted,
+               played = excluded.played, why = excluded.why, at = excluded.at",
+            params![replay_hash, stamp, map_key, predicted, played, why, now],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// The stored predictions of these plays under `stamp`; a play with none is left out.
+pub fn predictions(conn: &Connection, stamp: &str, replay_hashes: &[String]) -> Result<Vec<PredictionRow>, String> {
+    let mut stmt = conn
+        .prepare("SELECT replay_hash, map_key, predicted, played, why FROM predictions WHERE replay_hash = ?1 AND stamp = ?2")
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for hash in replay_hashes {
+        let row = stmt.query_row(params![hash, stamp], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional().map_err(|e| e.to_string())?;
+        out.extend(row);
+    }
+    Ok(out)
+}
+
+/// Every stored prediction of the player under `stamp`, oldest play first: (date, row).
+pub fn predictions_of(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Vec<(i64, PredictionRow)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT p.date, d.replay_hash, d.map_key, d.predicted, d.played, d.why FROM predictions d JOIN plays p ON p.replay_hash = d.replay_hash
+             WHERE p.owner_id = ?1 AND d.stamp = ?2 ORDER BY p.date, p.replay_hash",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(params![owner_id, stamp], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// A player's stored own numbers under `stamp`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnNumbers {
+    pub own: String,
+    pub shape: Option<String>,
+    pub plays: i64,
+    pub newest_date: i64,
+    pub at: i64,
+}
+
+pub fn own_numbers(conn: &Connection, owner_id: i64, stamp: &str) -> Result<Option<OwnNumbers>, String> {
+    conn.query_row("SELECT own, shape, plays, newest_date, at FROM own_numbers WHERE owner_id = ?1 AND stamp = ?2", params![owner_id, stamp], |r| {
+        Ok(OwnNumbers { own: r.get(0)?, shape: r.get(1)?, plays: r.get(2)?, newest_date: r.get(3)?, at: r.get(4)? })
+    })
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn save_own_numbers(conn: &Connection, owner_id: i64, stamp: &str, own: &OwnNumbers) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO own_numbers (owner_id, stamp, own, shape, plays, newest_date, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(owner_id) DO UPDATE SET stamp = excluded.stamp, own = excluded.own, shape = excluded.shape, plays = excluded.plays,
+           newest_date = excluded.newest_date, at = excluded.at",
+        params![owner_id, stamp, own.own, own.shape, own.plays, own.newest_date, own.at],
     )
     .map(|_| ())
     .map_err(|e| e.to_string())

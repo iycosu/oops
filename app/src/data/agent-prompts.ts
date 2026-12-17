@@ -12,7 +12,7 @@ import { PLAN_FORMAT } from "./plan";
 /** What the prompts were last checked against. Change these only after reading the prompts again. */
 export const DESCRIBES = {
   /** the database's format number (PRAGMA user_version in src-tauri/db) */
-  data_format: 16,
+  data_format: 17,
   /** the pasted-session format number */
   session_format: 1,
   /** the core's own version (core/oops.py) */
@@ -196,6 +196,15 @@ suggested: maps the app's own trainer has shown. owner_id, map_hash, mods, at.
 strain: only filled if the player switched the Strain tab on. Per play, an
   estimate of load on the tapping and aiming hand. It is a volume estimate, not
   a health measure.
+
+own_numbers, predictions: only filled once the app's predictions are switched
+  on. predictions has, per play, what the model predicted for that play from
+  the player's earlier plays (predicted) and what was played in the same terms
+  (played), both as JSON. Accuracy there counts note results only, so it is not
+  the game's accuracy. predicted is NULL where no prediction could be made, and
+  why says the reason. own_numbers is the model's working data about the
+  player: do not read meaning into it. A prediction is never a level or a
+  score.
 
 exported, map_summaries: bookkeeping. Ignore.
 

@@ -1,14 +1,16 @@
 // The prediction call (core 1.0.24, release fit v16): the shapes the screens will get, and the calls they make.
 //
-// NOT SWITCHED ON YET. Every call here answers null until the app keeps a player's own numbers, which waits on
-// the model session saying how many plays the core reads for them (round 15, point 1). The shapes are the
-// core's own answers, passed on as they are, so a screen can be built against them today. The project doc
-// "oO!ps app session to the UI session, the prediction call (core 1.0.24)" says what each number means.
+// NOT SWITCHED ON YET. The calls are real, but the core has the work switched off (PREDICTION in core/cli.py)
+// until the model session says how many plays it reads for a player's own numbers (round 15, point 1), so
+// every call answers null for now. The shapes are the core's own answers, passed on as they are, so a
+// screen can be built against them today. The project doc "oO!ps app session to the UI session, the
+// prediction call (core 1.0.24)" says what each number means.
 //
 // Player modelling feeds predictions only: nothing here changes a score, a level or a board (iyc 2026-12-15).
 // Every number is worked out by the core. A screen draws them; the one thing it may work out is "played less
 // predicted" for a single play, which is a subtraction of two numbers given side by side.
 
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Player } from "./player";
 
 /** One side of a prediction, or what was played, in the same terms. Counts are expected counts, so not whole. */
@@ -104,35 +106,58 @@ export interface PredictionProgress {
   plays_total: number;
   /** the whole history is worked through: own learning is shown only then (model session 2026-12-17) */
   history_done: boolean;
+  /** what the last step did: "off", "waiting" (plays are still being judged), "own", "block" or "nothing" */
+  did?: string;
 }
 
 export interface MapAsk {
   map_hash: string;
   /** "" or "HDDT", as the trainers write mods */
   mods: string;
+  /**
+   * For mods with their own settings (a changed speed): the settings exactly as the core's map key has them,
+   * which is the third part of a stored play's `predicted.key`. Left out or "" for none.
+   */
+  settings?: string;
 }
 
-/** Predictions for maps, played or not: made on demand (iyc 2026-12-17). Null while not switched on. */
-export async function loadPredictions(_player: Player, _maps: MapAsk[], _bySkill = false): Promise<Map<string, Prediction> | null> {
-  return null;
+/** The screens hear this event (with a PredictionProgress) after each step of the background work that did something. */
+export const PREDICTIONS_CHANGED = "oops:predictions-changed";
+
+/** The key of a map in loadPredictions' answer: `${map_hash}:${mods}` as asked, with `:${settings}` after it only when settings were given. */
+export const predictionKey = (m: MapAsk) => `${m.map_hash}:${m.mods}${m.settings ? `:${m.settings}` : ""}`;
+
+/**
+ * Predictions for maps, played or not: made on demand (iyc 2026-12-17). Keyed by predictionKey(),
+ * `${map_hash}:${mods}` as asked. Null while there are no own numbers (and outside the desktop app); a map whose file is gone or that
+ * can't be scored is left out. Ask for a trainer's candidates or an open map, not for the whole library.
+ */
+export async function loadPredictions(player: Player, maps: MapAsk[], bySkill = false): Promise<Map<string, Prediction> | null> {
+  if (!isTauri()) return null;
+  const got = await invoke<{ id: [string, string, string]; prediction?: Prediction }[] | null>("predict_maps", { userId: player.user_id, maps: maps.map((m) => [m.map_hash, m.mods, m.settings ?? ""]), bySkill });
+  if (!got) return null;
+  return new Map(got.filter((r) => r.prediction).map((r) => [predictionKey({ map_hash: r.id[0], mods: r.id[1], settings: r.id[2] }), r.prediction as Prediction]));
 }
 
-/** Predicted and played for stored plays. A play with no stored prediction is left out. Null while not switched on. */
-export async function loadPlayPredictions(_player: Player, _replayHashes: string[]): Promise<Map<string, PlayPrediction> | null> {
-  return null;
+/** Predicted and played for stored plays, by replay hash. A play with no stored prediction is left out. Null while there are no own numbers. */
+export async function loadPlayPredictions(player: Player, replayHashes: string[]): Promise<Map<string, PlayPrediction> | null> {
+  if (!isTauri()) return null;
+  const got = await invoke<PlayPrediction[] | null>("play_predictions", { userId: player.user_id, replayHashes });
+  return got && new Map(got.map((p) => [p.replay_hash, p]));
 }
 
-/** The player's shape. Null while not switched on. */
-export async function loadPlayerShape(_player: Player): Promise<PlayerShape | null> {
-  return null;
+/** The player's shape. Null while there are no own numbers. */
+export async function loadPlayerShape(player: Player): Promise<PlayerShape | null> {
+  return isTauri() ? invoke<PlayerShape | null>("player_shape", { userId: player.user_id }) : null;
 }
 
-/** What a repeat is worth to this player. Null while not switched on and until the whole history is worked through. */
-export async function loadOwnLearning(_player: Player): Promise<OwnLearning | null> {
-  return null;
+/** What a repeat is worth to this player. Null until the whole history is worked through. */
+export async function loadOwnLearning(player: Player): Promise<OwnLearning | null> {
+  return isTauri() ? invoke<OwnLearning | null>("own_learning", { userId: player.user_id }) : null;
 }
 
-/** How far the background work is. Answers `ready: false` while not switched on. */
-export async function loadPredictionProgress(_player: Player): Promise<PredictionProgress> {
-  return { ready: false, plays_done: 0, plays_total: 0, history_done: false };
+/** How far the background work is. `ready: false` while the core has the work switched off, and outside the desktop app. */
+export async function loadPredictionProgress(player: Player): Promise<PredictionProgress> {
+  if (!isTauri()) return { ready: false, plays_done: 0, plays_total: 0, history_done: false };
+  return invoke<PredictionProgress>("prediction_progress", { userId: player.user_id });
 }
