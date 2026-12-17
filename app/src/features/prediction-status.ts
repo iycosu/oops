@@ -3,6 +3,7 @@
 
 import { currentPlayer } from "../panels/player";
 import { progressText } from "../panels/prediction";
+import { PREDICTIONS_CHANGED } from "../data/predictions";
 import { progressOf } from "./predictions";
 
 const EVERY_MS = 60_000;
@@ -23,4 +24,5 @@ export function initPredictionStatus() {
   setInterval(() => void update(), EVERY_MS);
   document.addEventListener("oops:tab-shown", () => void update());
   document.addEventListener("oops:player-changed", () => void update());
+  document.addEventListener(PREDICTIONS_CHANGED, () => void update()); // each step of the background work
 }

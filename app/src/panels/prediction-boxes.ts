@@ -3,11 +3,12 @@
 
 import type { Play } from "../data/plays";
 import { modList } from "../data/plays";
-import { askKey, playPredictionsFor, predictionsFor, progressOf } from "../features/predictions";
+import { predictionKey } from "../data/predictions";
+import { playPredictionsFor, predictionsFor, progressOf } from "../features/predictions";
 import { currentPlayer } from "./player";
 import { BOARDS } from "../data/worth";
 import { bySkillOn } from "./by-skill";
-import { ACCURACY_NOTE, bySkillTable, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
+import { ACCURACY_NOTE, PP_NOTE, TOO_FEW, bySkillTable, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
 
 function box(id: string): HTMLElement {
   const s = document.createElement("section");
@@ -37,7 +38,8 @@ export function playPredictionBox(p: Play): HTMLElement {
   if (!player || !p.replay_hash) return s;
   void (async () => {
     const [got, g] = await Promise.all([playPredictionsFor(player, [p.replay_hash]).catch(() => null), progressOf(player).catch(() => null)]);
-    if (!g?.ready || !s.isConnected) return;
+    if (!g || !s.isConnected) return;
+    if (!g.ready) return tooFew(s, "Predicted and played");
     const pp = got?.get(p.replay_hash);
     s.append(h2("Predicted and played"));
     if (!pp) {
@@ -53,32 +55,42 @@ export function playPredictionBox(p: Play): HTMLElement {
   return s;
 }
 
-/** Mods a prediction can be asked for: none with their own settings (a changed speed, say). */
-function plainMods(p: Play): string | null {
-  const m = modList(p);
-  if (m.some((x) => x.length > 2)) return null;
-  return m.sort().join("");
+/** The play's mods as the trainers write them ("HDDT"), without their settings. */
+const modLetters = (p: Play) => modList(p).map((x) => x.slice(0, 2)).sort().join("");
+const hasSettings = (p: Play) => modList(p).some((x) => x.length > 2);
+
+/**
+ * The settings of mods with their own (a changed speed, say), exactly as the core's map key has them: the third part
+ * of this play's stored prediction key (app session, Dec 17). Null when the play has no stored prediction.
+ */
+async function settingsOf(player: NonNullable<ReturnType<typeof currentPlayer>>, p: Play): Promise<string | null> {
+  if (!p.replay_hash) return null;
+  const got = await playPredictionsFor(player, [p.replay_hash]).catch(() => null);
+  return got?.get(p.replay_hash)?.predicted.key[2] || null;
 }
 
 /** Map analysis: the prediction for your next play of this map under these mods. */
 export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement {
   const s = box("pi-map-predicted");
   const player = currentPlayer();
-  const mods = aloneMods ?? plainMods(p);
+  const mods = aloneMods ?? modLetters(p);
   if (!player || !p.map_hash) return s;
   void (async () => {
     const g = await progressOf(player).catch(() => null);
-    if (!g?.ready || !s.isConnected) return;
+    if (!g || !s.isConnected) return;
+    if (!g.ready) return tooFew(s, "Predicted for your next play");
     s.append(h2("Predicted for your next play"));
-    if (mods === null) {
-      s.append(hint("No prediction for mods with their own settings, such as a changed speed."));
+    // mods with their own settings are asked with the settings of this play's stored prediction (not yet tried on a real play)
+    const settings = aloneMods === null && hasSettings(p) ? await settingsOf(player, p) : "";
+    if (settings === null) {
+      s.append(hint("No prediction yet for these mod settings: it comes once this play has its own prediction."));
       s.hidden = false;
       return;
     }
-    const ask = { map_hash: p.map_hash!, mods };
+    const ask = { map_hash: p.map_hash!, mods, ...(settings ? { settings } : {}) };
     const bySkill = bySkillOn(); // the map's "By skill" switch also splits the prediction by skill (iyc 2026-12-17)
     const got = await predictionsFor(player, [ask], bySkill).catch(() => null);
-    const pr = got?.get(askKey(ask));
+    const pr = got?.get(predictionKey(ask));
     if (!s.isConnected) return;
     if (!pr) {
       s.append(hint("No prediction for this map could be made."));
@@ -94,9 +106,15 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
       if (skills) s.append(skills);
       const limits = pastLimits(pr);
       if (limits) s.append(limits);
-      s.append(hint(ACCURACY_NOTE));
+      s.append(hint(typeof pr.predicted_for_this_player.pp === "number" ? `${ACCURACY_NOTE} ${PP_NOTE}` : ACCURACY_NOTE));
     }
     s.hidden = false;
   })();
   return s;
+}
+
+/** A new player's box: why it is empty. */
+function tooFew(s: HTMLElement, title: string) {
+  s.append(h2(title), hint(TOO_FEW));
+  s.hidden = false;
 }

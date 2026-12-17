@@ -15,6 +15,7 @@ import {
   loadPlayPredictions,
   loadPredictionProgress,
   loadPredictions,
+  predictionKey,
   type MapAsk,
   type Marks,
   type OwnLearning,
@@ -25,7 +26,7 @@ import {
 } from "../data/predictions";
 
 /** How a screen finds the answer for one map and mods (asked of the app session to confirm, Dec 17). */
-export const askKey = (a: MapAsk) => `${a.map_hash}:${a.mods}`;
+export const askKey = (a: MapAsk) => predictionKey(a); // the data side's key, settings included
 
 export async function predictionsFor(player: Player, asks: MapAsk[], bySkill = false): Promise<Map<string, Prediction> | null> {
   if (isTauri()) return loadPredictions(player, asks, bySkill);
@@ -116,14 +117,14 @@ function demoBySkill(s: number, worse: number): NonNullable<Marks["by_skill"]> {
 function demoPrediction(mapHash: string, mods: string, bySkill = false): Prediction {
   const s = seed(mapHash + mods);
   const sides = bySkill
-    ? { expected_at_these_levels: { ...demoMarks(s, 0), by_skill: demoBySkill(s, 0) }, predicted_for_this_player: { ...demoMarks(s, 1.6), by_skill: demoBySkill(s, 1.6) } }
+    ? { expected_at_these_levels: { ...demoMarks(s, 0), pp: 250 + (s % 150), by_skill: demoBySkill(s, 0) }, predicted_for_this_player: { ...demoMarks(s, 1.6), pp: 232 + (s % 150), by_skill: demoBySkill(s, 1.6) } }
     : null;
   return {
     model: "fit-v16",
     core_version: "1.0.24",
     key: [mapHash, mods || "NM", ""],
-    expected_at_these_levels: demoMarks(s, 0),
-    predicted_for_this_player: demoMarks(s, 1.6),
+    expected_at_these_levels: { ...demoMarks(s, 0), pp: 250 + (s % 150) },
+    predicted_for_this_player: { ...demoMarks(s, 1.6), pp: 232 + (s % 150) },
     ...(sides ?? {}),
     notes_past_limits: {
       "stream limit": { notes_of_this_kind: 170, past_own_limit: 151, past_fastest_played: 0, limit_starts_bpm: 185, fastest_played_bpm: 205 },
@@ -147,6 +148,8 @@ function demoPlay(replayHash: string): PlayPrediction {
   const s = seed(replayHash);
   const predicted = demoPrediction(`map-of-${replayHash}`, "");
   delete predicted.next_attempts;
+  delete predicted.expected_at_these_levels.pp; // not on stored plays
+  delete predicted.predicted_for_this_player.pp;
   const p = predicted.predicted_for_this_player;
   return {
     replay_hash: replayHash,
