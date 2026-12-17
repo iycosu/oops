@@ -41,7 +41,7 @@ describe("the prompts for an AI agent", () => {
     expect(DESCRIBES.session_format, `The pasted-session format is now ${PLAN_FORMAT}. ${FIX}`).toBe(PLAN_FORMAT);
     expect(PROMPT_SESSION).toContain(`"${PLAN_MARK}": ${PLAN_FORMAT}`);
     // the block in the prompt, with its placeholders filled in, loads
-    const block = PROMPT_SESSION.slice(PROMPT_SESSION.indexOf(`{"${PLAN_MARK}"`), PROMPT_SESSION.indexOf("]}") + 2)
+    const block = PROMPT_SESSION.slice(PROMPT_SESSION.indexOf(`{"${PLAN_MARK}"`), PROMPT_SESSION.indexOf("]}", PROMPT_SESSION.indexOf(`{"${PLAN_MARK}"`)) + 2)
       .replace(/<beatmap_id>/, "123456").replace(/<tries in a row, or leave out for 1>/, "2").replace(/<[^>]*>/g, "text");
     expect(parsePlan(block).tries.map((t) => t.map)).toEqual([123456, 123456]);
   });

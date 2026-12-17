@@ -444,6 +444,33 @@ rows. Put them back to back or apart, whichever the player prefers; if they
 have no preference, say which you chose and why. Keep the total close to the
 length they asked for, using each map's length and the number of tries.
 
+ASKING FOR REAL PREDICTIONS (OPTIONAL)
+The app can predict how this player will do on a map: accuracy, misses and
+unstable rate, from the model and the player's own play history. If such
+numbers would change which maps you pick, ask for them before you write the
+session. Send ONE block in exactly this form, inside a code block:
+
+{"oops_prediction_request": 1,
+ "maps": [
+  {"map": <beatmap_id>, "mods": "<letters, or leave out for none>"}
+ ]}
+
+- At most 100 maps. Ask only for maps you are seriously considering.
+- "map" is the difficulty's beatmap_id from the library table, as a number.
+- Ask the player to paste the block into oO!ps (Training tab, Pasted session)
+  and tell you when it is done.
+- The answers are then in prediction-answers.json in the app's data folder.
+  Each map has "expected_at_these_levels" (what a player at these levels gets)
+  and "predicted_for_this_player" (the same with this player's own numbers),
+  or a "reason" why there is none. "not_in_library" means the player does not
+  have the map; "not_ready" means the app has no predictions for this player
+  yet, and you should go on without them.
+- Accuracy in a prediction counts note results only, so it is not the game's
+  accuracy. A prediction is not a level or a score: use it to judge how hard a
+  map will be for this player, not to rank the player.
+- If you cannot read the folder, ask the player to use the copy button and
+  paste the answers to you.
+
 WHAT TO SEND BACK
 1. Two or three sentences: what the session is for and how it follows from what
    they asked and what the data shows.

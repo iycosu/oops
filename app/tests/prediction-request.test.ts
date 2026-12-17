@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PREDICTION_REQUEST_FORMAT, PREDICTION_REQUEST_MAX, isPredictionRequest, parsePredictionRequest } from "../src/data/prediction-request";
 import { parsePlan } from "../src/data/plan";
+import { PROMPT_APP } from "../src/data/agent-prompts";
+import * as prompts from "../src/data/agent-prompts";
 
 const block = (maps: unknown) => `Here is the list.\n\`\`\`\n${JSON.stringify({ oops_prediction_request: PREDICTION_REQUEST_FORMAT, maps })}\n\`\`\`\nPaste it into oO!ps.`;
 
@@ -27,5 +29,15 @@ describe("a pasted prediction request", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ map: 10000 + i }));
     expect(parsePredictionRequest(block(many(PREDICTION_REQUEST_MAX)))).toHaveLength(100);
     expect(() => parsePredictionRequest(block(many(101)))).toThrow(/101 maps; the most one request can name is 100/);
+  });
+
+  it("is described to the agent in the form the app reads, with the same cap", () => {
+    const all = Object.values(prompts).filter((v): v is string => typeof v === "string").join("\n");
+    expect(PROMPT_APP.length).toBeGreaterThan(0);
+    expect(all).toContain(`{"oops_prediction_request": ${PREDICTION_REQUEST_FORMAT},`);
+    expect(all).toContain(`At most ${PREDICTION_REQUEST_MAX} maps.`);
+    expect(all).toContain("prediction-answers.json");
+    const shown = /\{"oops_prediction_request": 1,[\s\S]*?\n \]\}/.exec(all)![0].replace("<beatmap_id>", "4242").replace("<letters, or leave out for none>", "HD");
+    expect(parsePredictionRequest(shown)).toEqual([{ map: 4242, mods: "HD" }]);
   });
 });
