@@ -379,3 +379,78 @@ What adds up. With every level equal, on every note: the seven skill rows' `miss
 A release with five miss rulers (fit v15 and before): the rows are returned, read with the any-miss chance; the sums above hold only for a release with one miss ruler. A release whose rulers read the state of the play apart returns `p_miss_carried` null.
 
 Test: `test_by_skill.py <folder with the reference maps> [release]`.
+
+## Core 1.0.23 and release fit v16 (2026-12-16)
+
+### The hit windows, read from the game (`game_rules.py`)
+
+Until core 1.0.22 the expected side read the 100 and the 50 window off `od_eff` (the OD whose 300 window is right at the rate of play). That is right for the 300 window only: under Double Time the 100 window was read 11.1 ms too wide and the 50 window 22.2 ms too wide, under Half Time the same amounts too narrow. From 1.0.23 all three windows are the map's own windows divided by the rate of play. Plays without a rate change are not touched. The judge was right all along: no judged result changes.
+
+| Field | Where | Meaning |
+|---|---|---|
+| `rate` | every note of a map entry (both `notes='scoring'` and `notes='all'`) | The rate of play (1.5 with Double Time, 0.75 with Half Time, the set speed with a custom rate). The windows are worked from it. A map entry made by a core before 1.0.23 has none: the calls that need the windows raise `KeyError('rate: ... score the map again')` instead of assuming 1 |
+| `od_eff` (unchanged) | every note, `map.od_eff` | The OD whose 300 window is right at the rate of play. NOT the OD for the 100 or 50 window |
+
+What changes for a play or map with Double Time, Half Time or a custom rate: expected 300s, 100s and 50s, expected accuracy and unstable rate, map levels (a few points down under Double Time, a hair up under Half Time), and the sorting of a miss into its kinds ("a press within the 50 window of the missed note").
+
+`game_rules.py` holds every number the core takes from the game, with the lazer release it was read at (`LAZER_RELEASE`). `test_game_rules.py` checks the core against it.
+
+### Per note, added for the prediction call (fit v16 releases only)
+
+| Field | Meaning |
+|---|---|
+| `run_ln` | Place in the run: log2(1 + notes before it in the run / 2); 0 for a note not in a run |
+| `run_dist` | Distance from the note before, in circle diameters, as the limits read it (under 2 = close together) |
+| `chain_length` | The stream chain reading of the note |
+| `slider_head` | true for a slider's head |
+| `reading_od` | The OD the reading was made with (the same as `od_eff`) |
+| `own_acl`, `own_vis_ms`, `own_rho`, `own_hd_on`, `own_stamina`, `own_lowar`, `own_ov_far`, `own_ov_adj` | What a player's own numbers are sized on: the map side of each own term |
+
+### The prediction call (five calls; player modelling feeds predictions only, never a score or a level)
+
+| Call | Takes | Returns |
+|---|---|---|
+| `own_numbers(plays, release)` | `plays` = a list of `dict(map_entry=, judged=, played_ts=)`, complete plays only | The player's own numbers as plain numbers and lists; keep as JSON; make again as plays come in (not on every play). Recent plays count more (half every 150 plays) |
+| `predict(map_entry, own, release, earlier_attempts=None, next_attempts=3, by_skill=False, all_stages=False)` | A map entry, the own numbers; optionally the player's earlier attempts at this map and mods, each `dict(accuracy=, misses=, ur=)` of played less predicted | `expected_at_these_levels` and `predicted_for_this_player`, each with `misses`, `n100`, `n50`, `accuracy`, `ur`, `tails_dropped`, `ticks_missed`; `notes_past_limits`; with `by_skill=True` the expected marks lost per skill board; with `earlier_attempts` given, `next_attempts`: accuracy, misses and unstable rate for the next attempts |
+| `played_result(map_entry, judged, release)` | A map entry and a judged play | What was played in the prediction's own terms (accuracy from note results only, misses, 100s, 50s, unstable rate, dropped tails, missed ticks). Keep beside what `predict` said: the two make "played less predicted" |
+| `player_shape(plays, release)` | As `own_numbers` | A description for a player's page: per skill board, misses made over misses expected on the notes the board claims, under the level that moves with time |
+| `own_learning(history, release)` | The player's plays, each `dict(earlier_attempts=, accuracy=, misses=, ur=)` of played less predicted | A description for a player's page: how much a repeat of a map is worth to this player against the average (1 = as the average) |
+
+Notes on the prediction call:
+
+- `tails_dropped` and `ticks_missed` are always there in both parts of a prediction; on a map without sliders they are 0 (and with `by_skill=True` the Slider tech row is all zeros).
+- The steps of "evolution over attempts" are in the release (`boards.json`, `attempts`); the code's own numbers are only the fallback for a release without them.
+- A prediction is made before the play: nothing in it knows what was missed during the play. `played_result` gives the same quantities as played.
+- The first prediction for a player needs own numbers; with few plays the own numbers stay near the levels, so the two parts of a prediction are close.
+
+### Release fit v16 (`release/fit-v16`)
+
+Three rulers on one input table (misses, timing, slider marks), 13 players, the tapping limits (stream, jump, burst), the boards' anchors sized on all 13 players. The boards keep the hand-built claims; the fit-built claims are not in the release (`claims16.py` is kept).
+
+Known and accepted for this release (iyc 2026-12-16):
+
+- Double Time on maps with notes at about 440 to 450 BPM reads at the top of the scale on Speed (3 of 240 calls in the many-maps test).
+- Maps with fast doubles (two notes under 60 ms apart) read much harder than under release fit v15 reduced, because the second note of the double sits far past the tapping limits (about 2% of maps up by more than 300 points of General; https://osu.ppy.sh/b/1857321 General 1177 to 1720).
+- Half Time can read a map as harder on Cursor control (spaced streams stop being streams when slowed).
+- A map scored under the same mods costs about twice the time of release fit v15 reduced (the one input table).
+
+A release made before fit v16 gives the same numbers under core 1.0.23 as under 1.0.22 for plays without a rate change; its outputs differ only by `core_version` and the new `rate` field (checked on the reference plays of fit v15 reduced).
+
+## Core 1.0.24 (2026-12-16): three numbers taken from the game as lazer has them
+
+iyc 2026-12-16 22:57: "change them on the core but do not refit the ruler". No field is added or removed; release fit v16 is the same four files. The rulers were NOT fitted again and the boards were NOT sized again.
+
+| What | Until core 1.0.23 | From core 1.0.24 (lazer) | Size |
+|---|---|---|---|
+| The hit windows: whether a press is a hit at all, and the expected side's 300, 100 and 50 windows | 80 − 6 × OD, 140 − 8 × OD, 200 − 10 × OD, unrounded (the judge's 300/100/50 grades already used lazer's rounding) | Each rounded down to a whole ms, then 0.5 ms taken off; over the rate of play | 0.5 to 1.5 ms |
+| Circle radius | 64 px × scale | 64 px × scale × 1.00041 | 0.04% (0.015 px at CS 4) |
+| Time a note is on screen | From the approach rate, as it comes | The same, cut to a whole ms | Under 1 ms; none at most approach rates |
+
+What this moves:
+
+- **Judged results:** a press that lands in the last 0.5 to 1.5 ms of the old 50 window is now a miss. On the three reference plays no result changed.
+- **Expected 300s, 100s and 50s:** a little fewer 300s expected, because the game's 300 window is 0.5 to 1.5 ms tighter than the unrounded one the expected side used. This brings the expected side in step with the judge's grades.
+- **Map levels:** a few points up on every board (the three reference maps: General +4 to +13).
+- **Ruler inputs:** the 300 window as an input, and timing errors measured against it, stay unrounded, as the rulers were fitted. Distances in circle radii shrink by 0.04%.
+
+Every map entry and every play has to be worked out again with core 1.0.24 (the stamp `core_version` says which core made an output).

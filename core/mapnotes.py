@@ -7,6 +7,7 @@ Standard library only. No paths, no tables, nothing about a play or a player. Ma
 definitions copied unchanged) plus the front at the end; checked map for map against the stored note features, slider checkpoints and note positions (test_map.py).
 lazer's own strain values (the lz_ columns) are not produced: nothing on the scoring path reads them."""
 import struct, lzma, json, math, statistics, re, bisect, collections
+import game_rules
 from collections import defaultdict
 # ---- from replay-ur.py (unchanged) ----
 MAP_MOD_ORDER = ["EZ", "HD", "HR", "DT", "HT", "FL", "DA", "TC"]
@@ -319,8 +320,8 @@ def mod_flags(md):
 def prep(osu_text, md):
     mp = read_osu(osu_text)
     OD, AR, CS, rate, hr = apply_mods(mp, md)
-    scale = (1.0 - 0.7 * (CS - 5) / 5) / 2; radius = 64 * scale
-    preempt = 1200 + 600 * (5 - AR) / 5 if AR < 5 else 1200 - 750 * (AR - 5) / 5
+    scale = game_rules.circle_scale(CS); radius = game_rules.OBJECT_RADIUS * scale
+    preempt = game_rules.preempt(AR)
     objs = [dict(o) for o in mp['objs']]
     if hr:
         for o in objs:

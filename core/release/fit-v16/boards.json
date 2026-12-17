@@ -1,6 +1,6 @@
 {
- "model": "fit v15 reduced",
- "made": "2026-12-09",
+ "model": "fit v16",
+ "made": "2026-12-16",
  "reading": "expected carry-over (adopted by iyc 2026-11-29)",
  "boards": [
   {
@@ -82,12 +82,12 @@
   ]
  },
  "anchors": {
-  "any": -4.572062099557754,
-  "timing": 0.6075434820134026
+  "any": -5.881516630265294,
+  "timing": 0.8569779306924266
  },
  "timing_line": {
-  "kappa": 0.2804984566089602,
-  "intercept": -0.6807852488431343
+  "kappa": 0.3496628527328881,
+  "intercept": -0.5263726922224945
  },
  "knee_fast_position": {
   "mean": 26.125334347172064,
@@ -97,12 +97,12 @@
  },
  "slider_lines": {
   "tails": {
-   "mean": -3.5638197692761633,
-   "slope": -1.0965294648367196
+   "mean": -3.7418695280214807,
+   "slope": -0.8720131414525804
   },
   "ticks": {
-   "mean": -4.551794089208779,
-   "slope": -1.130490945856621
+   "mean": -4.700939418440474,
+   "slope": -1.0262182180764947
   }
  },
  "slider_marks": {
@@ -132,7 +132,7 @@
  },
  "evidence_fraction": {
   "General": 0.10146832931346482,
-  "Aim": 0.6031577352323009,
+  "Aim": 0.7208434242404266,
   "Cursor control": 1.2304700821763361,
   "Speed": 0.35334649214140307,
   "Streams": 0.6031577352323009,
@@ -174,15 +174,15 @@
  "map_level_floor_points": 0.0,
  "operating_range_top": {
   "points": {
-   "Aim": 1011,
-   "Cursor control": 1124,
-   "Speed": 1211,
-   "Streams": 1157,
-   "Spaced streams": 1001,
-   "Finger control": 1079,
-   "Reading": 1129,
-   "General": 1114,
-   "Slider tech": 1019
+   "Aim": 1485,
+   "Cursor control": 1433,
+   "Speed": 1447,
+   "Streams": 1167,
+   "Spaced streams": 980,
+   "Finger control": 1009,
+   "Reading": 998,
+   "General": 1171,
+   "Slider tech": 1273
   },
   "note": "the highest counted play value among the fit's players on each board. A map level above it is the model's expectation with no play behind it: marked low confidence."
  },
@@ -307,20 +307,20 @@
  "miss_timing_floor": 0.8333333333333334,
  "limit_positions": {
   "stream limit": {
-   "mean": 21.72291164753277,
-   "slope": 3.496093377966185,
+   "mean": 19.912850876861647,
+   "slope": 3.4524452323548505,
    "low": 6.0,
    "high": 45.0
   },
   "jump limit": {
-   "mean": 14.995651315178636,
-   "slope": 5.834921161272401,
+   "mean": 9.786407004210721,
+   "slope": 0.6608015016520451,
    "low": 6.0,
    "high": 45.0
   },
   "burst limit": {
-   "mean": 20.80615258285124,
-   "slope": 0.3251500882791199,
+   "mean": 22.58712142599354,
+   "slope": -0.8945566205762895,
    "low": 6.0,
    "high": 45.0
   }
@@ -328,31 +328,31 @@
  "carried_misses_read": true,
  "evidence_fraction_sizing": {
   "Aim": {
-   "f": 0.6031577352323009,
+   "f": 0.7208434242404266,
    "f_on_the_eight": 0.7208434242404266,
-   "going_in": 0.7208434242404266,
+   "going_in": 0.6031577352323009,
    "per_player": {
     "iyc": 0.8614914671873325,
     "tobydog444": 0.8614914671873325,
-    "grog on osu": 0.35334649214140307,
+    "grog on osu": 0.24738918267886076,
     "Dr Noxie": 0.8614914671873325,
     "net_flex": 0.5046855410436799,
-    "AdrianLabubu67": 0.6031577352323009,
-    "SirDoobi": 1.2304700821763361,
-    "mad_sparrow_d2": 0.7208434242404266,
+    "AdrianLabubu67": 0.7208434242404266,
+    "SirDoobi": 1.4705544099832826,
+    "mad_sparrow_d2": 0.8614914671873325,
     "existqnce": 0.8614914671873325,
-    "Sir Pastatest": 0.4222900254117666,
-    "Aim_control_osu": 0.6031577352323009,
-    "sndy": 0.6031577352323009,
-    "lilybannanas9": 0.7208434242404266
+    "Sir Pastatest": 0.29565875582046297,
+    "Aim_control_osu": 0.5046855410436799,
+    "sndy": 0.7208434242404266,
+    "lilybannanas9": 0.8614914671873325
    },
-   "luckiest_1pct": 0.6757602302590414,
-   "unluckiest_1pct": 2.6185708922537856
+   "luckiest_1pct": 1.1638092854461268,
+   "unluckiest_1pct": 3.0252784382430233
   },
   "Cursor control": {
    "f": 1.2304700821763361,
-   "f_on_the_eight": 1.029582185366574,
-   "going_in": 1.4705544099832826,
+   "f_on_the_eight": 1.2304700821763361,
+   "going_in": 1.2304700821763361,
    "per_player": {
     "iyc": 1.2304700821763361,
     "tobydog444": 1.029582185366574,
@@ -362,36 +362,36 @@
     "AdrianLabubu67": 1.4705544099832826,
     "SirDoobi": 0.8614914671873325,
     "mad_sparrow_d2": 1.2304700821763361,
-    "existqnce": 1.029582185366574,
+    "existqnce": 1.2304700821763361,
     "Sir Pastatest": 1.2304700821763361,
     "Aim_control_osu": 1.2304700821763361,
     "sndy": 1.4705544099832826,
     "lilybannanas9": 1.2304700821763361
    },
-   "luckiest_1pct": 1.0790129825466426,
-   "unluckiest_1pct": 3.5551543289484995
+   "luckiest_1pct": 1.1391969736050211,
+   "unluckiest_1pct": 3.4648783423609317
   },
   "Speed": {
    "f": 0.35334649214140307,
-   "f_on_the_eight": 0.29565875582046297,
-   "going_in": 0.4222900254117666,
+   "f_on_the_eight": 0.35334649214140307,
+   "going_in": 0.35334649214140307,
    "per_player": {
     "iyc": 0.6031577352323009,
     "tobydog444": 0.8614914671873325,
-    "grog on osu": 0.12126641785685283,
+    "grog on osu": 0.14492742907398407,
     "Dr Noxie": 0.35334649214140307,
-    "net_flex": 0.29565875582046297,
-    "AdrianLabubu67": 0.20700015305374186,
+    "net_flex": 0.35334649214140307,
+    "AdrianLabubu67": 0.24738918267886076,
     "SirDoobi": 0.8614914671873325,
     "mad_sparrow_d2": 0.29565875582046297,
     "existqnce": 0.4222900254117666,
     "Sir Pastatest": 0.29565875582046297,
-    "Aim_control_osu": 0.6031577352323009,
-    "sndy": 0.5046855410436799,
-    "lilybannanas9": 0.24738918267886076
+    "Aim_control_osu": 0.5046855410436799,
+    "sndy": 0.6031577352323009,
+    "lilybannanas9": 0.20700015305374186
    },
-   "luckiest_1pct": 2.6133658158462985,
-   "unluckiest_1pct": 3.7484081723049663
+   "luckiest_1pct": 2.386357344554565,
+   "unluckiest_1pct": 3.410663861358729
   },
   "Streams": {
    "f": 0.6031577352323009,
@@ -399,134 +399,133 @@
    "going_in": 0.6031577352323009,
    "per_player": {
     "iyc": 0.8614914671873325,
-    "tobydog444": 1.2304700821763361,
-    "grog on osu": 0.20700015305374186,
+    "tobydog444": 1.4705544099832826,
+    "grog on osu": 0.24738918267886076,
     "Dr Noxie": 0.5046855410436799,
     "net_flex": 0.5046855410436799,
-    "AdrianLabubu67": 0.5046855410436799,
-    "SirDoobi": 1.2304700821763361,
-    "mad_sparrow_d2": 0.7208434242404266,
-    "existqnce": 0.7208434242404266,
+    "AdrianLabubu67": 0.4222900254117666,
+    "SirDoobi": 0.8614914671873325,
+    "mad_sparrow_d2": 0.6031577352323009,
+    "existqnce": 0.8614914671873325,
     "Sir Pastatest": 0.4222900254117666,
-    "Aim_control_osu": 0.7208434242404266,
-    "sndy": 1.2304700821763361,
+    "Aim_control_osu": 0.6031577352323009,
+    "sndy": 1.029582185366574,
     "lilybannanas9": 0.5046855410436799
    },
-   "luckiest_1pct": 3.027494593759654,
-   "unluckiest_1pct": 3.8770466481309858
+   "luckiest_1pct": 2.610441767068273,
+   "unluckiest_1pct": 3.7225826382452887
   },
   "Spaced streams": {
    "f": 1.2304700821763361,
-   "f_on_the_eight": 1.2304700821763361,
-   "going_in": 1.4705544099832826,
+   "f_on_the_eight": 1.4705544099832826,
+   "going_in": 1.2304700821763361,
    "per_player": {
     "iyc": 1.4705544099832826,
     "tobydog444": 1.7574830173005151,
-    "grog on osu": 0.7208434242404266,
+    "grog on osu": 0.8614914671873325,
     "Dr Noxie": 1.7574830173005151,
-    "net_flex": 1.029582185366574,
-    "AdrianLabubu67": 1.4705544099832826,
+    "net_flex": 1.2304700821763361,
+    "AdrianLabubu67": 1.7574830173005151,
     "SirDoobi": 2.5102167056647526,
     "mad_sparrow_d2": 1.2304700821763361,
     "existqnce": 1.2304700821763361,
-    "Sir Pastatest": 0.7208434242404266,
-    "Aim_control_osu": 1.029582185366574,
-    "sndy": 1.4705544099832826,
+    "Sir Pastatest": 0.6031577352323009,
+    "Aim_control_osu": 0.8614914671873325,
+    "sndy": 1.7574830173005151,
     "lilybannanas9": 0.8614914671873325
    },
-   "luckiest_1pct": 1.2601662346947895,
-   "unluckiest_1pct": 3.3872553400661367
+   "luckiest_1pct": 1.1886674412369291,
+   "unluckiest_1pct": 3.1906336580570205
   },
   "Finger control": {
    "f": 0.6031577352323009,
    "f_on_the_eight": 0.6031577352323009,
-   "going_in": 0.8614914671873325,
+   "going_in": 0.6031577352323009,
    "per_player": {
     "iyc": 0.6031577352323009,
     "tobydog444": 0.7208434242404266,
-    "grog on osu": 0.35334649214140307,
-    "Dr Noxie": 0.6031577352323009,
+    "grog on osu": 0.4222900254117666,
+    "Dr Noxie": 0.7208434242404266,
     "net_flex": 0.6031577352323009,
-    "AdrianLabubu67": 0.7208434242404266,
+    "AdrianLabubu67": 0.8614914671873325,
     "SirDoobi": 0.7208434242404266,
-    "mad_sparrow_d2": 0.6031577352323009,
+    "mad_sparrow_d2": 0.7208434242404266,
     "existqnce": 0.6031577352323009,
     "Sir Pastatest": 0.7208434242404266,
-    "Aim_control_osu": 0.5046855410436799,
-    "sndy": 0.8614914671873325,
-    "lilybannanas9": 0.5046855410436799
+    "Aim_control_osu": 0.4222900254117666,
+    "sndy": 1.029582185366574,
+    "lilybannanas9": 0.6031577352323009
    },
-   "luckiest_1pct": 0.7995450287702396,
-   "unluckiest_1pct": 2.549177037334404
+   "luckiest_1pct": 0.8263080422855614,
+   "unluckiest_1pct": 2.5291047771979125
   },
   "Reading": {
    "f": 0.8614914671873325,
    "f_on_the_eight": 0.8614914671873325,
-   "going_in": 1.029582185366574,
+   "going_in": 0.8614914671873325,
    "per_player": {
     "iyc": 0.8614914671873325,
-    "tobydog444": 0.8614914671873325,
-    "grog on osu": 0.5046855410436799,
+    "tobydog444": 0.7208434242404266,
+    "grog on osu": 0.4222900254117666,
     "Dr Noxie": 0.8614914671873325,
     "net_flex": 0.8614914671873325,
-    "AdrianLabubu67": 1.4705544099832826,
-    "SirDoobi": 0.7208434242404266,
+    "AdrianLabubu67": 1.2304700821763361,
+    "SirDoobi": 0.8614914671873325,
     "mad_sparrow_d2": 1.029582185366574,
     "existqnce": 1.029582185366574,
-    "Sir Pastatest": 1.029582185366574,
-    "Aim_control_osu": 0.6031577352323009,
+    "Sir Pastatest": 0.8614914671873325,
+    "Aim_control_osu": 0.5046855410436799,
     "sndy": 1.2304700821763361,
-    "lilybannanas9": 1.029582185366574
+    "lilybannanas9": 1.2304700821763361
    },
-   "luckiest_1pct": 0.920896547418368,
-   "unluckiest_1pct": 2.828244989698445
+   "luckiest_1pct": 1.0145470437659987,
+   "unluckiest_1pct": 2.8625835050259103
   },
   "General": {
    "f": 0.10146832931346482,
-   "f_on_the_eight": 0.08490249844618396,
+   "f_on_the_eight": 0.10146832931346482,
    "going_in": 0.10146832931346482,
    "per_player": {
-    "iyc": 0.08490249844618396,
+    "iyc": 0.10146832931346482,
     "tobydog444": 0.12126641785685283,
-    "grog on osu": 0.04161791450287819,
-    "Dr Noxie": 0.08490249844618396,
+    "grog on osu": 0.04973823304851721,
+    "Dr Noxie": 0.10146832931346482,
     "net_flex": 0.10146832931346482,
-    "AdrianLabubu67": 0.10146832931346482,
-    "SirDoobi": 0.12126641785685283,
+    "AdrianLabubu67": 0.12126641785685283,
+    "SirDoobi": 0.14492742907398407,
     "mad_sparrow_d2": 0.08490249844618396,
-    "existqnce": 0.10146832931346482,
-    "Sir Pastatest": 0.10146832931346482,
-    "Aim_control_osu": 0.08490249844618396,
+    "existqnce": 0.12126641785685283,
+    "Sir Pastatest": 0.08490249844618396,
+    "Aim_control_osu": 0.07104122331742888,
     "sndy": 0.12126641785685283,
-    "lilybannanas9": 0.08490249844618396
+    "lilybannanas9": 0.10146832931346482
    },
-   "luckiest_1pct": 1.0968643655809431,
-   "unluckiest_1pct": 2.807486631016043
+   "luckiest_1pct": 1.0512882839086048,
+   "unluckiest_1pct": 2.886485172581429
   },
   "Slider tech": {
    "f": 0.24738918267886076,
-   "f_on_the_eight": 0.20700015305374186,
+   "f_on_the_eight": 0.24738918267886076,
    "going_in": 0.24738918267886076,
    "per_player": {
-    "iyc": 0.20700015305374186,
+    "iyc": 0.24738918267886076,
     "tobydog444": 0.24738918267886076,
-    "grog on osu": 0.14492742907398407,
-    "Dr Noxie": 0.20700015305374186,
+    "grog on osu": 0.17320508075688779,
+    "Dr Noxie": 0.24738918267886076,
     "net_flex": 0.24738918267886076,
-    "AdrianLabubu67": 0.29565875582046297,
+    "AdrianLabubu67": 0.24738918267886076,
     "SirDoobi": 0.24738918267886076,
     "mad_sparrow_d2": 0.29565875582046297,
     "existqnce": 0.24738918267886076,
-    "Sir Pastatest": 0.24738918267886076,
-    "Aim_control_osu": 0.20700015305374186,
+    "Sir Pastatest": 0.20700015305374186,
+    "Aim_control_osu": 0.14492742907398407,
     "sndy": 0.29565875582046297,
-    "lilybannanas9": 0.24738918267886076
+    "lilybannanas9": 0.29565875582046297
    },
-   "luckiest_1pct": 0.76038632531044,
-   "unluckiest_1pct": 2.848382646021769
+   "luckiest_1pct": 0.8830292810056724,
+   "unluckiest_1pct": 2.8545147938065307
   }
  },
- "sized": "board_size.py 2026-12-09: anchors, the shared timing line, the slider lines, the evidence fractions and the top of the range sized again on the one ruler of the reduced fit v15 by fit v14's methods, the zero point for misses sized on the misses made (iyc 2026-12-08 23:19)",
  "map_alike": {
   "about": "round 13, how alike two maps are. The app applies this rule itself on the alike numbers score_map gives per map (iyc 2026-12-09 20:22 \"1. yes in the app\"); oops.alike_distance is the core's own working of it. Smaller = more alike.",
   "decided": "iyc 2026-12-09 11:42 (measure 2, levels and make-up; other difficulties of the same song allowed) and 20:22 (a map with no level on a board is not ruled out, and tends toward maps that have none there either)",
@@ -568,5 +567,44 @@
   "notes_weight": 0.5,
   "notes_log_spread": 0.6618,
   "spreads_from": "6384 no-mod maps played by the 13 players of fit v15, 2026-12-09"
+ },
+ "window_bound": true,
+ "state_reading": null,
+ "sized_of_the_base_release": "board_size.py 2026-12-09: anchors, the shared timing line, the slider lines, the evidence fractions and the top of the range sized again on the one ruler of the reduced fit v15 by fit v14's methods, the zero point for misses sized on the misses made (iyc 2026-12-08 23:19)",
+ "claims": "today",
+ "slider_after": false,
+ "sized": "board_size.py 2026-12-16 (fit v16 step 82): anchors on all thirteen players (iyc 2026-12-16 07:49), the shared timing line, the slider lines, the evidence fractions and the top of the range sized on the rulers of fit v16 with the true hit windows, by fit v14 methods.",
+ "attempts": {
+  "accuracy": {
+   "K": 1.0,
+   "steps": [
+    0.0,
+    0.7364,
+    1.2765,
+    1.6471,
+    1.5636
+   ]
+  },
+  "misses": {
+   "K": 1.0,
+   "steps": [
+    0.0,
+    -1.4665,
+    -2.5588,
+    -3.0387,
+    -3.2274
+   ]
+  },
+  "ur": {
+   "K": 1.0,
+   "steps": [
+    0.0,
+    -4.9727,
+    -8.0594,
+    -10.4524,
+    -11.4291
+   ]
+  },
+  "about": "Evolution over attempts in the prediction call: the pooled steps by attempts at the map before (none, 1, 2, 3 to 5, 6 and more), sized on 13 players (fit-runner predict_attempts_sessions16.py, step 82, 2026-12-16). Points of accuracy, misses, unstable rate."
  }
 }

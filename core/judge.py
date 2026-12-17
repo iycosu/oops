@@ -8,6 +8,7 @@ Known: unstable_rate() hands three values to slider_breaks() through module glob
 call, so one call cannot leak into the next; a lock at the end of this file lets only one call run at a time, so threads are safe. Parts of the old per-play metrics (v8 and what it calls) are
 carried along because unstable_rate() runs them; they are not part of the output."""
 import struct, lzma, json, math, statistics, re, bisect, collections
+import game_rules
 from collections import defaultdict
 # ---- from replay-ur.py (unchanged) ----
 MAP_MOD_ORDER = ["EZ", "HD", "HR", "DT", "HT", "FL", "DA", "TC"]
@@ -665,10 +666,10 @@ def unstable_rate(osr_bytes, osu_text, detail=False):
     play got and its mods - what lzpp needs to rebuild the live pp. Nothing else changes."""
     r=read_osr(osr_bytes); mp=read_osu(osu_text)
     mods=_mods(r['extra'], r['mods']); OD,AR,CS,rate,hr=apply_mods(mp,mods)
-    w300=80-6*OD; w100=140-8*OD; w50=200-10*OD; wmiss=400
+    w300, w100, w50 = game_rules.hit_windows_map(OD); wmiss=game_rules.MISS_WINDOW
     globals()['_W50']=w50   # for slider_breaks: when a missed slider head is judged
-    scale=(1.0-0.7*(CS-5)/5)/2; radius=64*scale
-    preempt=1200+600*(5-AR)/5 if AR<5 else 1200-750*(AR-5)/5
+    scale=game_rules.circle_scale(CS); radius=game_rules.OBJECT_RADIUS*scale
+    preempt=game_rules.preempt(AR)
     globals()['_PREEMPT']=preempt   # for slider_breaks: from when a slider is on screen
     objs=[dict(o) for o in mp['objs']]
     if hr:
@@ -800,8 +801,8 @@ def mods_dict(mods, mod_settings):
 def prep(osu_text, md):
     mp = read_osu(osu_text)
     OD, AR, CS, rate, hr = apply_mods(mp, md)
-    scale = (1.0 - 0.7 * (CS - 5) / 5) / 2; radius = 64 * scale
-    preempt = 1200 + 600 * (5 - AR) / 5 if AR < 5 else 1200 - 750 * (AR - 5) / 5
+    scale = game_rules.circle_scale(CS); radius = game_rules.OBJECT_RADIUS * scale
+    preempt = game_rules.preempt(AR)
     objs = [dict(o) for o in mp['objs']]
     if hr:
         for o in objs:
@@ -821,7 +822,7 @@ def note_outcomes(osr, osu_text, r=None, md=None, P=None):   # patched: one judg
     if P is None: P = prep(osu_text, md)
     targets, objs = P['targets'], P['objs']; mp = P['mp']; head_t = {}   # head_t: when each missed head was judged (the reference pass used to hand this to slider_breaks)
     OD, rate, radius = P['OD'], P['rate'], P['radius']
-    w300 = 80 - 6 * OD; w100 = 140 - 8 * OD; w50 = 200 - 10 * OD; wmiss = 400
+    w300, w100, w50 = game_rules.hit_windows_map(OD); wmiss = game_rules.MISS_WINDOW
     # ---- copied from replay-ur.py unstable_rate (presses, cursor, judging); results checked against it below
     t = 0; prev = 0; presses = []; pkeys = []; track_t = []; track_xy = []; kt = []; kk = []; prel = []; openp = {}
     for fr in r['frames'].split(','):
@@ -1016,7 +1017,7 @@ def _seg_min(px, py, ax, ay, bx, by):
 def _cursor_on_misses(r, osu_text, md, missed_idx, P=None):
     """for every missed note, where the cursor was while the note could be hit (v7cursor.py): cur_min = the closest it came to the note's centre inside the note's 50 window,
     in radii (the path taken as straight between frames); cur_min_dt = when, ms from the note's time (real time); cur_at = how far it was at the note's own time, in radii"""
-    P = P or prep(osu_text, md); radius, rate = P['radius'], P['rate']; w50 = 200 - 10 * P['OD']; t = 0; tt = []; xy = []; out = {}
+    P = P or prep(osu_text, md); radius, rate = P['radius'], P['rate']; w50 = game_rules.hit_windows_map(P['OD'])[2]; t = 0; tt = []; xy = []; out = {}
     for fr in r['frames'].split(','):
         if not fr: continue
         w, x, y, z = fr.split('|'); w = int(float(w))

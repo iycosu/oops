@@ -97,16 +97,21 @@ def apply_mods(beatmap, mods):
         OD = s.get("overall_difficulty", OD)
         AR = s.get("approach_rate", AR)
         CS = s.get("circle_size", CS)
+    # The numbers a mod changes a map by are the game's, kept in one place for the whole core
+    # (game_rules.py, tied to the lazer release they were read at). None is written here.
+    import game_rules as G
+
     if "HR" in mods:
-        OD = min(10, OD * 1.4)
-        AR = min(10, AR * 1.4)
-        CS = min(10, CS * 1.3)
+        hr = G.HARD_ROCK
+        OD = min(hr["cap"], OD * hr["od"])
+        AR = min(hr["cap"], AR * hr["ar"])
+        CS = min(hr["cap"], CS * hr["cs"])
     if "EZ" in mods:
-        OD *= 0.5
-        AR *= 0.5
-        CS *= 0.5
+        OD *= G.EASY["od"]
+        AR *= G.EASY["ar"]
+        CS *= G.EASY["cs"]
     rate = 1.0
-    for a, default in (("DT", 1.5), ("NC", 1.5), ("HT", 0.75), ("DC", 0.75)):
+    for a, default in (("DT", G.DOUBLE_TIME_RATE), ("NC", G.DOUBLE_TIME_RATE), ("HT", G.HALF_TIME_RATE), ("DC", G.HALF_TIME_RATE)):
         if a in mods:
             rate = mods[a].get("speed_change", default)
     return OD, AR, CS, rate, ("HR" in mods)
