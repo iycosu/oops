@@ -247,6 +247,31 @@ def trainer_summary(entry):
 #   min_earlier   a play with fewer than 50 complete plays before it gets no prediction (a proposal, not measured)
 PREDICTION = {"on": True, "own_plays": 600, "remake_after": 25, "block": 25, "min_earlier": 50}
 
+# The usual range of the player's shape per skill board: second lowest to second highest of the 13 players of
+# fit v16, each shape made as the app makes it (the core's player_shape on the latest 600 complete plays).
+# Measured by the model session on 2026-12-17 (fit v17 step 2, shape-range.txt; project doc "round 17, the
+# model session's first answer"). Release fit-v16 is frozen, so iyc decided (16:55) that the app takes the
+# seven pairs from that page for this release only. From the next core on they are in boards.json as
+# shape_range, made again with every release, and this table is not read.
+SHAPE_RANGE_FIT_V16 = {
+    "Aim": [0.83, 1.07], "Cursor control": [0.88, 1.05], "Speed": [0.94, 1.11], "Streams": [1.06, 1.70],
+    "Spaced streams": [0.97, 1.63], "Finger control": [0.89, 1.00], "Reading": [0.87, 1.03],
+}
+# iyc 2026-12-17 16:55: the band is shown where the board's misses expected for this player are at least 50
+SHAPE_RANGE_MIN_MISSES = 50
+
+
+def shape_range(folder_name, boards):
+    """The usual range of the shape for the release in use: {"boards": {board: [low, high]}, "min_misses_expected",
+    "from": what it rests on, in words}, or None for a release that has none."""
+    ranges = boards.get("shape_range")
+    if isinstance(ranges, dict) and isinstance(ranges.get("boards"), dict):
+        return {"boards": ranges["boards"], "min_misses_expected": ranges.get("min_misses_expected", SHAPE_RANGE_MIN_MISSES), "from": ranges.get("from")}
+    if folder_name == "fit-v16":
+        return {"boards": SHAPE_RANGE_FIT_V16, "min_misses_expected": SHAPE_RANGE_MIN_MISSES, "from": "release fit-v16, 13 players, latest 600 plays"}
+    return None
+
+
 JUDGED_FIELDS = ("note_idx", "judgement", "hit_err_ms", "reached", "tail_dropped", "ticks_missed")  # what oops._pred_play reads of a judged play
 
 
@@ -888,6 +913,7 @@ def run(argv):
             # the release's rule for how alike two maps are (round 13), as it is: the app applies it as written
             out["map_alike"] = b.get("map_alike")
             out["prediction"] = prediction_sizes()
+            out["shape_range"] = shape_range(release_folder().name, b)
         except Exception:  # noqa: BLE001
             out["map_statuses"] = None
             out["map_alike"] = None

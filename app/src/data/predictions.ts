@@ -92,6 +92,17 @@ export interface PlayerShape {
     misses_made: number;
     misses_expected: number;
     notes_claimed: number;
+    /**
+     * The band to draw behind the bar: [low, high], the second lowest to the second highest shape among the
+     * players the release was built on (for fit v16: 11 of its 13 players sit in it), each shape made as this
+     * one is. Null with `usual_too_few` true where this player has too few misses expected on the board to
+     * be set against it (under 50, iyc 2026-12-17). Left out altogether by a release that has no ranges.
+     * On Streams and Spaced streams the band does not sit around 1: read the bar against the band there.
+     */
+    usual?: [number, number] | null;
+    usual_too_few?: boolean;
+    /** what the ranges rest on, in words: "release fit-v16, 13 players, latest 600 plays" */
+    usual_from?: string | null;
   };
 }
 

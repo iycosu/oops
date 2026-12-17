@@ -1247,10 +1247,29 @@ pub fn play_predictions(core: &Core, conn: &oops_db::Connection, owner_id: i64, 
         .collect())
 }
 
-/// The player's shape as stored with the own numbers; null when there is none.
+/// The player's shape as stored with the own numbers; null when there is none. Each board also gets the
+/// usual range the release has for it (`usual`: [low, high], see `shape_range` in core/cli.py), or, where
+/// this player's misses expected on the board are under the number the range needs, `usual: null` with
+/// `usual_too_few: true` (iyc 2026-12-17: the band is shown from 50 misses expected). `usual_from` says in
+/// words what the ranges rest on. A release with no ranges adds nothing.
 pub fn player_shape(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<Value, String> {
-    let own = oops_db::own_numbers(conn, owner_id, &core_stamp(core)?)?;
-    Ok(own.and_then(|o| o.shape).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
+    let v = core.version()?;
+    let own = oops_db::own_numbers(conn, owner_id, &stamp_of(&v)?)?;
+    let Some(mut shape) = own.and_then(|o| o.shape).and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return Ok(Value::Null);
+    };
+    let ranges = &v["shape_range"];
+    let least = ranges["min_misses_expected"].as_f64().unwrap_or(0.0);
+    if let (Some(boards), Some(of)) = (shape.as_object_mut(), ranges["boards"].as_object()) {
+        for (name, board) in boards.iter_mut() {
+            let (Some(range), true) = (of.get(name), board.is_object()) else { continue };
+            let enough = board["misses_expected"].as_f64().is_some_and(|m| m >= least);
+            board["usual"] = if enough { range.clone() } else { Value::Null };
+            board["usual_too_few"] = (!enough).into();
+            board["usual_from"] = ranges["from"].clone();
+        }
+    }
+    Ok(shape)
 }
 
 /// The player's stored plays of the current model as the core's attempts rule wants them, by map hash,
@@ -1770,6 +1789,16 @@ mod tests {
         let own = oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap();
         assert_eq!((own.newest_date, own.at), (plays[0].date, 3));
         assert!(player_shape(&core, &conn, me).unwrap()["Aim"]["shape"].is_f64());
+        // each board comes with the release's usual range, or says this player has too few misses expected there to set against it
+        let shape = player_shape(&core, &conn, me).unwrap();
+        let ranges = core.version().unwrap()["shape_range"].clone();
+        assert!(ranges["min_misses_expected"] == 50 && ranges["boards"].as_object().unwrap().len() == 7);
+        for (name, range) in ranges["boards"].as_object().unwrap() {
+            let board = &shape[name];
+            let enough = board["misses_expected"].as_f64().unwrap() >= 50.0;
+            assert_eq!((&board["usual"], board["usual_too_few"].as_bool().unwrap()), (if enough { range } else { &Value::Null }, !enough), "{name}");
+            assert!(range[0].as_f64().unwrap() < range[1].as_f64().unwrap() && board["usual_from"].as_str().unwrap().contains("13 players"));
+        }
         // the history, newest block first
         let mut did = Vec::new();
         loop {
