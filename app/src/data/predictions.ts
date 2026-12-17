@@ -114,23 +114,29 @@ export interface MapAsk {
   map_hash: string;
   /** "" or "HDDT", as the trainers write mods */
   mods: string;
+  /**
+   * For mods with their own settings (a changed speed): the settings exactly as the core's map key has them,
+   * which is the third part of a stored play's `predicted.key`. Left out or "" for none.
+   */
+  settings?: string;
 }
 
 /** The screens hear this event (with a PredictionProgress) after each step of the background work that did something. */
 export const PREDICTIONS_CHANGED = "oops:predictions-changed";
 
-const key = (m: MapAsk) => `${m.map_hash}|${m.mods}`;
+/** The key of a map in loadPredictions' answer: `${map_hash}:${mods}` as asked, with `:${settings}` after it only when settings were given. */
+export const predictionKey = (m: MapAsk) => `${m.map_hash}:${m.mods}${m.settings ? `:${m.settings}` : ""}`;
 
 /**
- * Predictions for maps, played or not: made on demand (iyc 2026-12-17). Keyed by `${map_hash}|${mods}` as
- * asked. Null while there are no own numbers (and outside the desktop app); a map whose file is gone or that
+ * Predictions for maps, played or not: made on demand (iyc 2026-12-17). Keyed by predictionKey(),
+ * `${map_hash}:${mods}` as asked. Null while there are no own numbers (and outside the desktop app); a map whose file is gone or that
  * can't be scored is left out. Ask for a trainer's candidates or an open map, not for the whole library.
  */
 export async function loadPredictions(player: Player, maps: MapAsk[], bySkill = false): Promise<Map<string, Prediction> | null> {
   if (!isTauri()) return null;
-  const got = await invoke<{ id: [string, string]; prediction?: Prediction }[] | null>("predict_maps", { userId: player.user_id, maps: maps.map((m) => [m.map_hash, m.mods]), bySkill });
+  const got = await invoke<{ id: [string, string, string]; prediction?: Prediction }[] | null>("predict_maps", { userId: player.user_id, maps: maps.map((m) => [m.map_hash, m.mods, m.settings ?? ""]), bySkill });
   if (!got) return null;
-  return new Map(got.filter((r) => r.prediction).map((r) => [key({ map_hash: r.id[0], mods: r.id[1] }), r.prediction as Prediction]));
+  return new Map(got.filter((r) => r.prediction).map((r) => [predictionKey({ map_hash: r.id[0], mods: r.id[1], settings: r.id[2] }), r.prediction as Prediction]));
 }
 
 /** Predicted and played for stored plays, by replay hash. A play with no stored prediction is left out. Null while there are no own numbers. */

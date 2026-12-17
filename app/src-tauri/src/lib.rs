@@ -594,7 +594,7 @@ async fn play_predictions(app: tauri::AppHandle, user_id: i64, replay_hashes: Ve
 
 /// Predictions on demand for maps under mods ("" or "HDDT"); null while the player has no own numbers.
 #[tauri::command]
-async fn predict_maps(app: tauri::AppHandle, user_id: i64, maps: Vec<(String, String)>, by_skill: bool) -> Result<Value, String> {
+async fn predict_maps(app: tauri::AppHandle, user_id: i64, maps: Vec<(String, String, String)>, by_skill: bool) -> Result<Value, String> {
     let data = store::data_dir(&app)?;
     let (archive, osu) = (data.join("archive"), lazer::osu_folder(&app)?);
     oops_core_runner::predict_maps(&scoring_core(&app)?, &open_db(&app)?, user_id, &[&osu, &archive], &data.join("work"), &data.join("model-cache"), &maps, by_skill)

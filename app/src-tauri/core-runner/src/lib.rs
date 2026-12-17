@@ -1252,10 +1252,11 @@ fn attempts_by_map(conn: &oops_db::Connection, owner_id: i64, stamp: &str) -> Re
     Ok(by_map)
 }
 
-/// Predictions on demand for maps, played or not (iyc 2026-12-17): [{id: [map hash, mods], prediction}] with
+/// Predictions on demand for maps, played or not (iyc 2026-12-17), each (map hash, mods as "" or "HDDT", the
+/// mods' own settings as the core's map key writes them, "" for none): [{id: [map hash, mods, settings], prediction}] with
 /// the next attempts where every earlier play of the map and mods has been worked through. Null while there
 /// are no own numbers. A map whose file is gone is left out.
-pub fn predict_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, folders: &[&Path], work_folder: &Path, cache_folder: &Path, maps: &[(String, String)], by_skill: bool) -> Result<Value, String> {
+pub fn predict_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, folders: &[&Path], work_folder: &Path, cache_folder: &Path, maps: &[(String, String, String)], by_skill: bool) -> Result<Value, String> {
     let stamp = core_stamp(core)?;
     let Some(own) = oops_db::own_numbers(conn, owner_id, &stamp)? else {
         return Ok(Value::Null);
@@ -1264,9 +1265,9 @@ pub fn predict_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, fold
     let attempts = attempts_by_map(conn, owner_id, &stamp)?;
     let items: Vec<Value> = maps
         .iter()
-        .filter_map(|(hash, mods)| {
+        .filter_map(|(hash, mods, settings)| {
             let file = folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file())?;
-            Some(serde_json::json!({ "id": [hash, mods], "map": file, "mods": mods, "attempts": attempts.get(hash).cloned().unwrap_or_default() }))
+            Some(serde_json::json!({ "id": [hash, mods, settings], "map": file, "mods": mods, "settings": settings, "attempts": attempts.get(hash).cloned().unwrap_or_default() }))
         })
         .collect();
     if items.is_empty() {
@@ -1700,7 +1701,7 @@ mod tests {
         // switched off in the core: nothing is done and nothing can be asked for
         let off = step(&mut conn);
         assert_eq!((off.did, off.ready, off.plays_done, off.plays_total, off.history_done), ("off", false, 0, n as i64, false));
-        assert!(predict_maps(&core, &conn, me, &[&data], &dir, &cache, &[(plays[0].map_hash.clone().unwrap(), String::new())], false).unwrap().is_null());
+        assert!(predict_maps(&core, &conn, me, &[&data], &dir, &cache, &[(plays[0].map_hash.clone().unwrap(), String::new(), String::new())], false).unwrap().is_null());
         assert!(player_shape(&core, &conn, me).unwrap().is_null() && own_learning(&core, &conn, me, &dir).unwrap().is_null());
 
         // switched on for the test, with the own numbers made again after 2 plays and blocks of 2
@@ -1754,7 +1755,7 @@ mod tests {
         assert_eq!(shown.as_array().unwrap().len(), n - lone);
         assert!(shown[0]["replay_hash"] == hashes[0].as_str() && shown[0]["played"]["misses"].is_i64());
         // on demand: the newest play's map has every earlier play of it worked through, the oldest play's has one that could not be
-        let asked = [(plays[0].map_hash.clone().unwrap(), String::new()), (plays[n - 1].map_hash.clone().unwrap(), String::new()), ("0".repeat(64), String::new())];
+        let asked = [(plays[0].map_hash.clone().unwrap(), String::new(), String::new()), (plays[n - 1].map_hash.clone().unwrap(), String::new(), String::new()), ("0".repeat(64), String::new(), String::new())];
         let on_demand = predict_maps(&core, &conn, me, &[&data], &dir, &cache, &asked, true).unwrap();
         let on_demand = on_demand.as_array().unwrap();
         assert_eq!(on_demand.len(), 2, "the map whose file is gone is left out");
