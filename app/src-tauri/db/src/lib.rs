@@ -1267,6 +1267,26 @@ pub fn predictions_of(conn: &Connection, owner_id: i64, stamp: &str) -> Result<V
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
+/// The library maps with these beatmap ids (the numbers of osu.ppy.sh/b/<id>) that osu! has on this PC:
+/// (beatmap id, map hash, "Artist - Title [Difficulty]" when the library knows it). An id not there is left out.
+pub fn library_by_beatmap_ids(conn: &Connection, beatmap_ids: &[i64]) -> Result<Vec<(i64, String, Option<String>)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT map_hash, artist, title, difficulty_name FROM library WHERE beatmap_id = ?1 AND in_lazer = 1 ORDER BY map_hash LIMIT 1")
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for id in beatmap_ids {
+        let row = stmt
+            .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some((hash, artist, title, difficulty)) = row {
+            let name = artist.zip(title).map(|(a, t)| format!("{a} - {t} [{}]", difficulty.as_deref().unwrap_or("?")));
+            out.push((*id, hash, name));
+        }
+    }
+    Ok(out)
+}
+
 /// A player's stored own numbers under `stamp`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnNumbers {
