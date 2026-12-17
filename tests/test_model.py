@@ -357,7 +357,7 @@ def test_version_passes_on_the_rule_for_how_alike_two_maps_are():
 
 
 @pytest.mark.skipif(not DATA, reason="OOPS_TEST_DATA is not set")
-def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(tmp_path):
+def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(tmp_path, monkeypatch):
     """The app's side of the prediction call (round 15): judging keeps the judged play, the own numbers are
     made from the kept plays and survive being stored as JSON, a block of plays gets predicted and played,
     and maps are predicted on demand. Every number is compared with the core asked directly."""
@@ -366,6 +366,10 @@ def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(
     import oops
 
     data = Path(DATA)
+    # the real sizes: own numbers from the latest 600 complete plays, none under 50. The handful of test plays is under that.
+    code, v = call("version")
+    assert v["prediction"] == {"on": True, "own_plays": 600, "remake_after": 25, "block": 25, "min_earlier": 50}
+    monkeypatch.setenv("OOPS_PREDICTION_TEST", "2,2,1")
     picks = [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()]
     items = [{"id": p["replay_hash"], "replay": str(data / p["replay_file"]), "map": str(data / p["map_file"]), "mods": "[]", "played_ts": p["date"]} for p in picks]
     cache = tmp_path / "cache"
@@ -384,13 +388,19 @@ def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(
     kept[0].unlink()
     (tmp_path / "own.json").write_text(json.dumps({"plays": earlier, "shape": True}))
     code, got = call("own-numbers", "--request", str(tmp_path / "own.json"), "--cache", str(cache))
-    assert code == 0 and got["plays_given"] == len(earlier) and got["plays_read"] == len(earlier) and got["skipped"] == []
+    assert code == 0 and got["plays_given"] == len(earlier) and got["plays_read"] + got["stopped_early"] == len(earlier) and got["plays_read"] >= 2 and got["skipped"] == []
     assert len(sorted(cache.glob("*/judged/*/*.json.gz"))) == len(kept)
     own = got["own"]
     assert own["model"] == "fit v16" and own["core_version"] == oops.CORE_VERSION and set(got["shape"]) >= {"Aim", "Streams"}
     rel = cli.release()
     direct = [cli.prediction_play(i, str(cache), rel)[0] for i in earlier]
     assert json.loads(json.dumps(cli.clean(oops.own_numbers(direct, rel)))) == own
+
+    # with the real sizes these few plays are too few for own numbers, and the answer says so
+    monkeypatch.delenv("OOPS_PREDICTION_TEST")
+    code, few = call("own-numbers", "--request", str(tmp_path / "own.json"), "--cache", str(cache))
+    assert code == 0 and few["own"] is None and few["reason"] == "too_few_complete_plays" and few["plays_read"] == got["plays_read"]
+    monkeypatch.setenv("OOPS_PREDICTION_TEST", "2,2,1")
 
     # a play nobody can read is named and the rest goes on
     (tmp_path / "bad.json").write_text(json.dumps({"plays": [{"id": "nope", "replay": str(tmp_path / "x.osr"), "map": str(tmp_path / "x.osu")}] + earlier}))
@@ -422,6 +432,20 @@ def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(
     assert len(b["prediction"]["next_attempts"]) == 2 and c["prediction"]["key"][1] == "DT" and "next_attempts" in c["prediction"]
     assert c["prediction"]["predicted_for_this_player"]["accuracy"] != a["prediction"]["predicted_for_this_player"]["accuracy"]
     assert "prediction" not in d and (d.get("reason") or d.get("error"))
+
+    # the pp of the score the model expects, on both sides: the pp formula on the expected counts as they are
+    import lazerpp
+    osu_bytes = Path(block[0]["map"]).read_bytes()
+    for got_map, mods_text in ((a, ""), (c, "DT")):
+        sides = [got_map["prediction"]["expected_at_these_levels"], got_map["prediction"]["predicted_for_this_player"]]
+        assert [x["pp"] for x in sides] == cli.prediction_pp(osu_bytes, mods_text, sides) and all(x["pp"] > 1 for x in sides)
+    worse = dict(a["prediction"]["predicted_for_this_player"], misses=a["prediction"]["predicted_for_this_player"]["misses"] + 5)
+    assert cli.prediction_pp(osu_bytes, "", [worse])[0] < a["prediction"]["predicted_for_this_player"]["pp"] < c["prediction"]["predicted_for_this_player"]["pp"] * 10
+    # the core's slider ticks and the pp formula's large ticks are the same things: a slider's ticks and repeats
+    entry = cli.map_entry(str(cache), osu_bytes, "", "")[0]
+    _, playable = lazerpp.map_attributes(osu_bytes.decode("utf-8-sig", errors="replace"), {})
+    in_formula = sum(1 for o in playable.objects for part in o.nested if part.kind in ("tick", "repeat"))
+    assert sum(t or 0 for t in entry["notes"]["ticks_and_repeats"]) == in_formula
 
     # own numbers of another model are refused by the core, and the app hears it per map
     (tmp_path / "old.json").write_text(json.dumps({"own": dict(own, model="fit v15"), "maps": maps[:1]}))
