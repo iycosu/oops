@@ -369,6 +369,9 @@ def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(
     # the real sizes: own numbers from the latest 600 complete plays, none under 50. The handful of test plays is under that.
     code, v = call("version")
     assert v["prediction"] == {"on": True, "own_plays": 600, "remake_after": 25, "block": 25, "min_earlier": 50}
+    # the usual range of the shape: the seven pairs the model session measured for fit v16, unless the release brings its own
+    assert v["shape_range"]["boards"]["Streams"] == [1.06, 1.70] and v["shape_range"]["min_misses_expected"] == 50 and len(v["shape_range"]["boards"]) == 7
+    assert cli.shape_range("fit-v17", {}) is None and cli.shape_range("fit-v16", {"shape_range": {"boards": {"Aim": [0.9, 1.1]}}})["boards"] == {"Aim": [0.9, 1.1]}
     monkeypatch.setenv("OOPS_PREDICTION_TEST", "2,2,1")
     picks = [p for p in json.loads((data / "picks.json").read_text()) if (data / p["map_file"]).is_file()]
     items = [{"id": p["replay_hash"], "replay": str(data / p["replay_file"]), "map": str(data / p["map_file"]), "mods": "[]", "played_ts": p["date"]} for p in picks]

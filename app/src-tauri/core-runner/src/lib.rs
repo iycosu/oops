@@ -1119,13 +1119,32 @@ fn progress_of(plays: &[oops_db::PredictionPlay], ready: bool, on: bool, did: &'
     PredictionProgress { ready, plays_done: done, plays_total: plays.len() as i64, history_done: on && !plays.is_empty() && done == plays.len() as i64, did }
 }
 
-/// Where the prediction work stands, without doing any.
+/// Where the prediction work stands, without doing any. `did` says what is going on now, so a screen can say
+/// why it is empty: "off" (switched off in the core), "waiting" (plays are still being judged; the work
+/// starts after), "too_few" (the player has fewer plays than own numbers need), "own" (the own numbers are
+/// being made), "block" (the history is being worked through), "nothing" (all done).
 pub fn prediction_progress(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<PredictionProgress, String> {
     let v = core.version()?;
     let stamp = stamp_of(&v)?;
     let on = prediction_sizes(&v).is_some();
     let plays = oops_db::prediction_plays(conn, owner_id, &stamp)?;
-    Ok(progress_of(&plays, on && oops_db::own_numbers(conn, owner_id, &stamp)?.is_some(), on, if on { "nothing" } else { "off" }))
+    let ready = on && oops_db::own_numbers(conn, owner_id, &stamp)?.is_some();
+    let needed = v["prediction"]["min_earlier"].as_u64().unwrap_or(1) as usize;
+    let done = plays.iter().filter(|p| p.done).count();
+    let now = if !on {
+        "off"
+    } else if oops_db::judge_remaining(conn, owner_id, &stamp)? > 0 {
+        "waiting"
+    } else if !ready {
+        // every play with values is counted here, complete or not: a player just over the number with plays
+        // that stopped early is told "own" although none can be made yet
+        if plays.len() < needed { "too_few" } else { "own" }
+    } else if done < plays.len() {
+        "block"
+    } else {
+        "nothing"
+    };
+    Ok(progress_of(&plays, ready, on, now))
 }
 
 /// One step of the background work: the own numbers made again, or one block of plays predicted. Call it
@@ -1228,10 +1247,29 @@ pub fn play_predictions(core: &Core, conn: &oops_db::Connection, owner_id: i64, 
         .collect())
 }
 
-/// The player's shape as stored with the own numbers; null when there is none.
+/// The player's shape as stored with the own numbers; null when there is none. Each board also gets the
+/// usual range the release has for it (`usual`: [low, high], see `shape_range` in core/cli.py), or, where
+/// this player's misses expected on the board are under the number the range needs, `usual: null` with
+/// `usual_too_few: true` (iyc 2026-12-17: the band is shown from 50 misses expected). `usual_from` says in
+/// words what the ranges rest on. A release with no ranges adds nothing.
 pub fn player_shape(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<Value, String> {
-    let own = oops_db::own_numbers(conn, owner_id, &core_stamp(core)?)?;
-    Ok(own.and_then(|o| o.shape).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
+    let v = core.version()?;
+    let own = oops_db::own_numbers(conn, owner_id, &stamp_of(&v)?)?;
+    let Some(mut shape) = own.and_then(|o| o.shape).and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return Ok(Value::Null);
+    };
+    let ranges = &v["shape_range"];
+    let least = ranges["min_misses_expected"].as_f64().unwrap_or(0.0);
+    if let (Some(boards), Some(of)) = (shape.as_object_mut(), ranges["boards"].as_object()) {
+        for (name, board) in boards.iter_mut() {
+            let (Some(range), true) = (of.get(name), board.is_object()) else { continue };
+            let enough = board["misses_expected"].as_f64().is_some_and(|m| m >= least);
+            board["usual"] = if enough { range.clone() } else { Value::Null };
+            board["usual_too_few"] = (!enough).into();
+            board["usual_from"] = ranges["from"].clone();
+        }
+    }
+    Ok(shape)
 }
 
 /// The player's stored plays of the current model as the core's attempts rule wants them, by map hash,
@@ -1741,13 +1779,26 @@ mod tests {
         let unready = prediction_request(&core, &conn, me, &[&data], &dir, &cache, &[(9, String::new())], 5).unwrap();
         assert!(unready["ready"] == false && unready["maps"][0]["reason"] == "not_in_library");
 
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "too_few");
         // sized for the test: the own numbers made again after 2 plays, blocks of 2, and one earlier complete play enough
         unsafe { std::env::set_var("OOPS_PREDICTION_TEST", "2,2,1") };
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "own", "enough plays for the test's sizes, and no own numbers yet");
         let first = step(&mut conn);
         assert_eq!((first.did, first.ready, first.plays_done), ("own", true, 0));
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "block", "the history waits to be worked through");
         let own = oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap();
         assert_eq!((own.newest_date, own.at), (plays[0].date, 3));
         assert!(player_shape(&core, &conn, me).unwrap()["Aim"]["shape"].is_f64());
+        // each board comes with the release's usual range, or says this player has too few misses expected there to set against it
+        let shape = player_shape(&core, &conn, me).unwrap();
+        let ranges = core.version().unwrap()["shape_range"].clone();
+        assert!(ranges["min_misses_expected"] == 50 && ranges["boards"].as_object().unwrap().len() == 7);
+        for (name, range) in ranges["boards"].as_object().unwrap() {
+            let board = &shape[name];
+            let enough = board["misses_expected"].as_f64().unwrap() >= 50.0;
+            assert_eq!((&board["usual"], board["usual_too_few"].as_bool().unwrap()), (if enough { range } else { &Value::Null }, !enough), "{name}");
+            assert!(range[0].as_f64().unwrap() < range[1].as_f64().unwrap() && board["usual_from"].as_str().unwrap().contains("13 players"));
+        }
         // the history, newest block first
         let mut did = Vec::new();
         loop {
@@ -1787,6 +1838,11 @@ mod tests {
         let peeking = ask_prediction(&core, &dir, "predict-plays", &serde_json::json!({ "own": own_now, "plays": [newest] }), Some(&cache)).unwrap()["results"][0]["predicted"].clone();
         assert_ne!(stored["predicted_for_this_player"], peeking["predicted_for_this_player"]);
 
+        assert_eq!(prediction_progress(&core, &conn, me).unwrap().did, "nothing");
+        // a play not judged yet under this model: the work waits, and says so
+        conn.execute("INSERT INTO plays (replay_hash, user_id, owner_id, date, in_lazer, first_seen, last_seen) VALUES ('not-judged', ?1, ?1, 1, 1, 1, 1)", [me]).unwrap();
+        assert_eq!((prediction_progress(&core, &conn, me).unwrap().did, step(&mut conn).did), ("waiting", "waiting"));
+        conn.execute("DELETE FROM plays WHERE replay_hash = 'not-judged'", []).unwrap();
         // what the screens ask for
         let shown = play_predictions(&core, &conn, me, &hashes).unwrap();
         assert_eq!(shown.as_array().unwrap().len(), n - lone);
