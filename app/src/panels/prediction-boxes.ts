@@ -5,7 +5,9 @@ import type { Play } from "../data/plays";
 import { modList } from "../data/plays";
 import { askKey, playPredictionsFor, predictionsFor, progressOf } from "../features/predictions";
 import { currentPlayer } from "./player";
-import { ACCURACY_NOTE, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
+import { BOARDS } from "../data/worth";
+import { bySkillOn } from "./by-skill";
+import { ACCURACY_NOTE, bySkillTable, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
 
 function box(id: string): HTMLElement {
   const s = document.createElement("section");
@@ -74,7 +76,8 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
       return;
     }
     const ask = { map_hash: p.map_hash!, mods };
-    const got = await predictionsFor(player, [ask]).catch(() => null);
+    const bySkill = bySkillOn(); // the map's "By skill" switch also splits the prediction by skill (iyc 2026-12-17)
+    const got = await predictionsFor(player, [ask], bySkill).catch(() => null);
     const pr = got?.get(askKey(ask));
     if (!s.isConnected) return;
     if (!pr) {
@@ -87,6 +90,8 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
         const line = progressLine(g);
         if (line) s.append(hint("Your next attempts show once every earlier play of this map is worked through."), line);
       }
+      const skills = bySkill ? bySkillTable(pr, new Map(BOARDS.map((b) => [b.id, b.name]))) : null;
+      if (skills) s.append(skills);
       const limits = pastLimits(pr);
       if (limits) s.append(limits);
       s.append(hint(ACCURACY_NOTE));

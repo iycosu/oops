@@ -10,7 +10,7 @@ import { mostAlike } from "./similar";
 import { notice } from "./notice";
 
 /** Maps started this long ago or less are skipped, so the key does not send back a map just played. */
-export const RECENT_SECONDS = 24 * 3600;
+export const RECENT_SECONDS = 30 * 60; // iyc 2026-12-17: "30 minutes"
 /** How long to wait for a play to end before giving up on sending, and how often to look. */
 const WAIT_SECONDS = 15 * 60;
 const LOOK_MS = 2000;
@@ -36,13 +36,13 @@ export async function pressSimilar(): Promise<void> {
     const now = Date.now() / 1000;
     const started = (await loadAttempts(now - RECENT_SECONDS, now + 60)).filter((a) => a.map_hash);
     const lastStart = started[started.length - 1];
-    if (!lastStart?.map_hash) return say("Similar map: no map started in osu!lazer in the last day that oO!ps could match.");
+    if (!lastStart?.map_hash) return say("Similar map: no map started in osu!lazer in the last 30 minutes that oO!ps could match.");
     const from = lib.maps.find((m) => m.map_hash === lastStart.map_hash);
     if (!from) return say(`Similar map: ${lastStart.map_text ?? "the last map you started"} isn't rated in your library yet.`);
     const skip = new Set([...sent, ...started.map((a) => a.map_hash as string)]);
     const pick = mostAlike(from, lib.maps, lib.rule, skip);
     const link = pick ? beatmapInGame(pick.beatmap_id) : null;
-    if (!pick || !link) return say("Similar map: nothing left to send. Every close map was sent already or played in the last day.");
+    if (!pick || !link) return say("Similar map: nothing left to send. Every close map was sent already or played in the last 30 minutes.");
     // between plays only, as the training session's auto-next
     for (let waited = 0; (await nowPlaying()).in_play; waited += LOOK_MS / 1000) {
       if (waited > WAIT_SECONDS) return say("Similar map: a play has been going on for a while, so nothing was sent. Press again after it.");

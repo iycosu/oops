@@ -173,6 +173,63 @@ export const TERMS: Term[] = [
       "Reading a replay note by note to see what happened on each one: how early or late the press was, where the cursor was, whether a slider was held to its end. UR, slider breaks and the Play inspector all come from it. It happens on this PC and nothing is sent anywhere.",
     ],
   },
+  // the prediction words (iyc 2026-12-17)
+  {
+    id: "prediction",
+    name: "Expected at these levels / Predicted for you",
+    group: "oO!ps numbers",
+    also: ["prediction", "predicted", "expected"],
+    text: [
+      "Two guesses at a play before it is made, shown side by side. \"Expected at these levels\" is what a player at your levels would get on the map. \"Predicted for you\" is the same, made with your own numbers from your plays: where you miss more or less than your levels say, and how your timing runs.",
+      "A prediction is made before the play, so it knows nothing about how the play went. Counts are expected counts, so they are not whole numbers (9.7 misses). A prediction is not a score or a level and moves neither.",
+    ],
+  },
+  {
+    id: "played-less-predicted",
+    name: "Played less predicted",
+    group: "oO!ps numbers",
+    also: ["against the prediction"],
+    text: [
+      "For one play: what you got, minus what was predicted for you. Green is better than predicted (fewer misses, higher accuracy, lower UR) and red is worse. A play you stopped early is not compared, since it covers only part of the map.",
+    ],
+  },
+  {
+    id: "accuracy-notes-only",
+    name: "Accuracy (notes only)",
+    group: "oO!ps numbers",
+    also: ["note accuracy"],
+    text: [
+      "The accuracy in predictions counts the notes' 300s, 100s, 50s and misses only. Slider ends and ticks are counted apart, so it sits a little away from the accuracy on osu!lazer's score screen, most on maps with many sliders.",
+    ],
+  },
+  {
+    id: "your-shape",
+    name: "Your shape",
+    group: "oO!ps numbers",
+    also: ["shape", "made over expected"],
+    text: [
+      "Per skill, the misses you made over the misses your level would expect, on the notes that skill claims. 1 is as your level says; over 1 is a weaker side, under 1 a stronger one. It shows how uneven your skills are, not whether you are getting better.",
+      "It is used for predictions only: it is not a level or a score. A skill with few expected misses stays near 1 whatever happens, so read it with the counts beside it.",
+    ],
+  },
+  {
+    id: "repeat-worth",
+    name: "What a repeat is worth to you",
+    group: "oO!ps numbers",
+    also: ["own learning", "repeat"],
+    text: [
+      "How much playing a map again helps you compared with the average player: 1× is the same, 2× twice as much. Given for accuracy, misses and UR, once your whole history has been worked through. It describes you; predictions do not use it.",
+    ],
+  },
+  {
+    id: "prediction-request",
+    name: "Prediction request",
+    group: "Sessions and check-ins",
+    also: ["oops_prediction_request", "AI"],
+    text: [
+      "A list of up to 100 maps your AI would like real predictions on before it makes your session. Paste it where a session is pasted (Training, Pasted session). The app saves the answers where your AI can read them, or you can copy them to it.",
+    ],
+  },
   {
     id: "accuracy",
     name: "Accuracy",

@@ -48,3 +48,8 @@
 .pq-missing { margin: 2px 0 10px; padding-left: 18px; font-size: 13px; }
 .pq-missing li { margin: 3px 0; }
 .pq-box code { font-size: 12px; word-break: break-all; }
+
+/* Map analysis: a prediction by skill, behind the By skill switch (iyc 2026-12-17) */
+.pr-byskill td span { display: block; }
+.pr-split { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.pr-you span { font-weight: 600; }
