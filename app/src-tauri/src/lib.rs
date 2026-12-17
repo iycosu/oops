@@ -545,6 +545,73 @@ async fn alike_library(app: tauri::AppHandle) -> Result<Value, String> {
     oops_core_runner::alike_library(&scoring_core(&app)?, &conn, &also_statuses(&app)?)
 }
 
+// ---- the prediction call: data commands (the screens are the UI session's) ----------------------------
+
+/// The chosen player, from the settings file.
+fn chosen_player(app: &tauri::AppHandle) -> Option<i64> {
+    let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE).ok()?, "settings").ok()?;
+    settings.iter().find(|s| s["id"] == "player")?["value"]["user_id"].as_i64()
+}
+
+/// The background work on predictions (iyc 2026-12-17): runs for as long as the app does, with no approval
+/// asked, one step at a time on one core at the lowest priority, each step saved. It looks once a minute
+/// whether there is something to do for the chosen player; while the core has the work switched off, or
+/// something fails, every five minutes. The screens hear `oops:predictions-changed` after a step that did something.
+fn prediction_watch(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20)); // let the app start first
+        loop {
+            let step = (|| -> Result<oops_core_runner::PredictionProgress, String> {
+                let user_id = chosen_player(&app).ok_or("no player chosen")?;
+                let data = store::data_dir(&app)?;
+                let (archive, osu) = (data.join("archive"), lazer::osu_folder(&app)?);
+                oops_core_runner::prediction_step(&scoring_core(&app)?, &mut open_db(&app)?, user_id, &[&archive, &osu], &data.join("work"), &data.join("model-cache"), now())
+            })();
+            let wait = match step.as_ref().map(|p| p.did) {
+                Ok("own") | Ok("block") => {
+                    let _ = app.emit("oops:predictions-changed", step.ok());
+                    1
+                }
+                Ok("nothing") | Ok("waiting") => 60,
+                _ => 300,
+            };
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+        }
+    });
+}
+
+/// Where the background work on predictions stands for a player.
+#[tauri::command]
+async fn prediction_progress(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    serde_json::to_value(oops_core_runner::prediction_progress(&scoring_core(&app)?, &open_db(&app)?, user_id)?).map_err(|e| e.to_string())
+}
+
+/// Predicted and played for stored plays; null while the player has no own numbers.
+#[tauri::command]
+async fn play_predictions(app: tauri::AppHandle, user_id: i64, replay_hashes: Vec<String>) -> Result<Value, String> {
+    oops_core_runner::play_predictions(&scoring_core(&app)?, &open_db(&app)?, user_id, &replay_hashes)
+}
+
+/// Predictions on demand for maps under mods ("" or "HDDT"); null while the player has no own numbers.
+#[tauri::command]
+async fn predict_maps(app: tauri::AppHandle, user_id: i64, maps: Vec<(String, String)>, by_skill: bool) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let (archive, osu) = (data.join("archive"), lazer::osu_folder(&app)?);
+    oops_core_runner::predict_maps(&scoring_core(&app)?, &open_db(&app)?, user_id, &[&osu, &archive], &data.join("work"), &data.join("model-cache"), &maps, by_skill)
+}
+
+/// The player's shape (a description for a player's page); null when there is none yet.
+#[tauri::command]
+async fn player_shape(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    oops_core_runner::player_shape(&scoring_core(&app)?, &open_db(&app)?, user_id)
+}
+
+/// What a repeat of a map is worth to this player; null until the whole history has been worked through.
+#[tauri::command]
+async fn own_learning(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
+    oops_core_runner::own_learning(&scoring_core(&app)?, &open_db(&app)?, user_id, &store::data_dir(&app)?.join("work"))
+}
+
 /// The trainer: what the player can expect from the chosen maps, and a note that they were suggested.
 #[tauri::command]
 async fn trainer_estimate(app: tauri::AppHandle, user_id: i64, picks: Vec<(String, String)>, levels: Value, log: bool) -> Result<Value, String> {
@@ -712,7 +779,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let _ = hotkey_read(&handle); // no settings yet, or none readable: no key is bound
-            hotkey_watch(handle);
+            hotkey_watch(handle.clone());
+            prediction_watch(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -742,6 +810,11 @@ pub fn run() {
             library_step,
             trainer_data,
             alike_library,
+            prediction_progress,
+            play_predictions,
+            predict_maps,
+            player_shape,
+            own_learning,
             trainer_estimate,
             trainer_pp,
             export_plays,

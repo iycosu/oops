@@ -1070,6 +1070,227 @@ pub fn levels_stored(
 /// The setting that says which map statuses beyond ranked and approved count: its id in the app's settings.
 pub const ALSO_STATUSES_SETTING: &str = "also_map_statuses";
 
+// ---- the prediction call (core 1.0.24, fit v16) ---------------------------------------------------
+//
+// iyc 2026-12-17: the stored history gets predictions too, worked through in the background, one core at
+// the lowest priority, newest plays first, saved block by block, started with no approval asked. Each
+// block's plays are predicted with own numbers made ONLY from plays before the block. Player modelling
+// feeds predictions only: nothing here is read for a score, a level or a board.
+
+/// Where the prediction work stands for a player, and what the last step did.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct PredictionProgress {
+    /// the player's own numbers exist: predictions can be asked for
+    pub ready: bool,
+    /// plays with values under the current model that have been worked through, and all of them
+    pub plays_done: i64,
+    pub plays_total: i64,
+    /// every such play has been worked through: own learning means something only now
+    pub history_done: bool,
+    /// what this step did: "off" (the core has the work switched off), "own" (the own numbers were made
+    /// again), "block" (a block of plays was predicted), "waiting" (plays are still being judged; it starts after),
+    /// "nothing" (nothing was waiting)
+    pub did: &'static str,
+}
+
+/// The core's switch for the work and its two sizes: (own numbers made again after this many new plays,
+/// plays in a block). None while the core has it switched off.
+fn prediction_sizes(version: &Value) -> Option<(usize, usize)> {
+    let p = &version["prediction"];
+    (p["on"].as_bool() == Some(true)).then(|| (p["remake_after"].as_u64().unwrap_or(25).max(1) as usize, p["block"].as_u64().unwrap_or(50).max(1) as usize))
+}
+
+fn ask_prediction(core: &Core, work_folder: &Path, command: &str, request: &Value, cache_folder: Option<&Path>) -> Result<Value, String> {
+    std::fs::create_dir_all(work_folder).map_err(|e| format!("can't create {}: {e}", work_folder.display()))?;
+    let file = work_folder.join(format!("{command}-{}.json", std::process::id()));
+    std::fs::write(&file, request.to_string()).map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    let mut args: Vec<OsString> = vec![command.into(), "--request".into(), file.clone().into()];
+    if let Some(cache) = cache_folder {
+        args.extend(["--cache".into(), cache.into()]);
+    }
+    // the own numbers of a long history take minutes: the usual limit for a call is too short for them
+    let answer = core.run_within(&args, Duration::from_secs(3600));
+    let _ = std::fs::remove_file(&file);
+    answer
+}
+
+fn progress_of(plays: &[oops_db::PredictionPlay], ready: bool, on: bool, did: &'static str) -> PredictionProgress {
+    let done = plays.iter().filter(|p| p.done).count() as i64;
+    PredictionProgress { ready, plays_done: done, plays_total: plays.len() as i64, history_done: on && !plays.is_empty() && done == plays.len() as i64, did }
+}
+
+/// Where the prediction work stands, without doing any.
+pub fn prediction_progress(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<PredictionProgress, String> {
+    let v = core.version()?;
+    let stamp = stamp_of(&v)?;
+    let on = prediction_sizes(&v).is_some();
+    let plays = oops_db::prediction_plays(conn, owner_id, &stamp)?;
+    Ok(progress_of(&plays, on && oops_db::own_numbers(conn, owner_id, &stamp)?.is_some(), on, if on { "nothing" } else { "off" }))
+}
+
+/// One step of the background work: the own numbers made again, or one block of plays predicted. Call it
+/// until it says "nothing". Every step is saved whole, so stopping between steps loses nothing and
+/// stopping inside one loses that step only.
+pub fn prediction_step(core: &Core, conn: &mut oops_db::Connection, owner_id: i64, folders: &[&Path], work_folder: &Path, cache_folder: &Path, now: i64) -> Result<PredictionProgress, String> {
+    let v = core.version()?;
+    let stamp = stamp_of(&v)?;
+    let plays = oops_db::prediction_plays(conn, owner_id, &stamp)?; // newest first
+    let Some((remake_after, block)) = prediction_sizes(&v) else {
+        return Ok(progress_of(&plays, false, false, "off"));
+    };
+    // not while plays still wait to be judged under this model (they are judged newest first): the own
+    // numbers would be made from a part of the history, and blocks would be cut where the judging happens to be
+    if oops_db::judge_remaining(conn, owner_id, &stamp)? > 0 {
+        return Ok(progress_of(&plays, oops_db::own_numbers(conn, owner_id, &stamp)?.is_some(), true, "waiting"));
+    }
+    let core = core.in_background();
+    let find = |hash: &str| folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file());
+    let item = |p: &oops_db::PredictionPlay| Some(serde_json::json!({ "id": p.replay_hash, "replay": find(&p.replay_hash)?, "map": find(p.map_hash.as_deref()?)?, "played_ts": p.date }));
+    // the own numbers from the plays older than `before` (all of them when None), with the date of the newest
+    let make_own = |before: Option<i64>, shape: bool| -> Result<Option<oops_db::OwnNumbers>, String> {
+        let from: Vec<&oops_db::PredictionPlay> = plays.iter().filter(|p| before.is_none_or(|b| p.date < b)).collect();
+        let items: Vec<Value> = from.iter().filter_map(|p| item(p)).collect();
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let got = ask_prediction(&core, work_folder, "own-numbers", &serde_json::json!({ "plays": items, "shape": shape }), Some(cache_folder))?;
+        Ok(got["own"].is_object().then(|| oops_db::OwnNumbers {
+            own: got["own"].to_string(),
+            shape: got["shape"].is_object().then(|| got["shape"].to_string()),
+            plays: got["plays_read"].as_i64().unwrap_or(0),
+            newest_date: from[0].date,
+            at: now,
+        }))
+    };
+    let stored = oops_db::own_numbers(conn, owner_id, &stamp)?;
+    let Some(own) = stored else {
+        // first of all the own numbers as they stand now, so predictions can be asked for
+        return Ok(match make_own(None, true)? {
+            Some(made) => {
+                oops_db::save_own_numbers(conn, owner_id, &stamp, &made)?;
+                progress_of(&plays, true, true, "own")
+            }
+            None => progress_of(&plays, false, true, "nothing"), // no complete play yet
+        });
+    };
+    let waiting: Vec<&oops_db::PredictionPlay> = plays.iter().filter(|p| !p.done).collect();
+    let stale = plays.iter().filter(|p| p.date > own.newest_date).count() >= remake_after;
+    let new_waiting = waiting.iter().any(|p| p.date > own.newest_date);
+    if stale && !new_waiting {
+        // the new plays have their predictions (made with the numbers as they stood before them): now the numbers move on
+        if let Some(made) = make_own(None, true)? {
+            oops_db::save_own_numbers(conn, owner_id, &stamp, &made)?;
+        }
+        return Ok(progress_of(&plays, true, true, "own"));
+    }
+    if waiting.is_empty() {
+        return Ok(progress_of(&plays, true, true, "nothing"));
+    }
+    // the newest block still waiting, and own numbers from before its oldest play
+    let batch = &waiting[..waiting.len().min(block)];
+    let oldest = batch[batch.len() - 1].date;
+    let between = plays.iter().filter(|p| p.date > own.newest_date && p.date < oldest).count();
+    let before = if own.newest_date < oldest && between < remake_after { Some(own.own.clone()) } else { make_own(Some(oldest), false)?.map(|o| o.own) };
+    let mut rows: Vec<oops_db::PredictionRow> = Vec::new();
+    match before {
+        // the oldest plays of a history: nothing before them to size own numbers on
+        None => rows.extend(batch.iter().map(|p| (p.replay_hash.clone(), p.map_key.clone(), None, None, Some("too_few_earlier".to_string())))),
+        Some(own_json) => {
+            let own_value: Value = serde_json::from_str(&own_json).map_err(|e| format!("the stored own numbers can't be read: {e}"))?;
+            let items: Vec<Value> = batch.iter().filter_map(|p| item(p)).collect();
+            let got = if items.is_empty() { Value::Null } else { ask_prediction(&core, work_folder, "predict-plays", &serde_json::json!({ "own": own_value, "plays": items }), Some(cache_folder))? };
+            for p in batch {
+                let r = got["results"].as_array().into_iter().flatten().find(|r| r["id"] == p.replay_hash.as_str());
+                rows.push(match r {
+                    Some(r) if r["predicted"].is_object() => (p.replay_hash.clone(), Some(r["map_key"].to_string()), Some(r["predicted"].to_string()), Some(r["played"].to_string()), None),
+                    Some(r) => (p.replay_hash.clone(), p.map_key.clone(), None, None, Some(r["reason"].as_str().or(r["error"].as_str()).unwrap_or("not_predicted").to_string())),
+                    None => (p.replay_hash.clone(), p.map_key.clone(), None, None, Some("files_gone".to_string())),
+                });
+            }
+        }
+    }
+    oops_db::save_predictions(conn, &stamp, &rows, now)?;
+    let plays = oops_db::prediction_plays(conn, owner_id, &stamp)?;
+    Ok(progress_of(&plays, true, true, "block"))
+}
+
+/// Predicted and played for these plays, as stored: [{replay_hash, predicted, played}]. A play with no stored
+/// prediction is left out. Null while there are no own numbers.
+pub fn play_predictions(core: &Core, conn: &oops_db::Connection, owner_id: i64, replay_hashes: &[String]) -> Result<Value, String> {
+    let stamp = core_stamp(core)?;
+    if oops_db::own_numbers(conn, owner_id, &stamp)?.is_none() {
+        return Ok(Value::Null);
+    }
+    let parse = |t: &Option<String>| t.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok());
+    Ok(oops_db::predictions(conn, &stamp, replay_hashes)?
+        .iter()
+        .filter_map(|(hash, _, predicted, played, _)| Some(serde_json::json!({ "replay_hash": hash, "predicted": parse(predicted)?, "played": parse(played)? })))
+        .collect())
+}
+
+/// The player's shape as stored with the own numbers; null when there is none.
+pub fn player_shape(core: &Core, conn: &oops_db::Connection, owner_id: i64) -> Result<Value, String> {
+    let own = oops_db::own_numbers(conn, owner_id, &core_stamp(core)?)?;
+    Ok(own.and_then(|o| o.shape).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
+}
+
+/// The player's stored plays of the current model as the core's attempts rule wants them, by map hash,
+/// oldest first: each {map_key, predicted or null, played or null}.
+fn attempts_by_map(conn: &oops_db::Connection, owner_id: i64, stamp: &str) -> Result<std::collections::HashMap<String, Vec<Value>>, String> {
+    let stored: std::collections::HashMap<String, oops_db::PredictionRow> = oops_db::predictions_of(conn, owner_id, stamp)?.into_iter().map(|(_, row)| (row.0.clone(), row)).collect();
+    let parse = |t: &Option<String>| t.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let mut by_map: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+    for p in oops_db::prediction_plays(conn, owner_id, stamp)?.iter().rev() {
+        let Some(map_hash) = &p.map_hash else { continue };
+        let row = stored.get(&p.replay_hash);
+        by_map.entry(map_hash.clone()).or_default().push(serde_json::json!({
+            "map_key": parse(&row.and_then(|r| r.1.clone()).or(p.map_key.clone())),
+            "predicted": row.and_then(|r| parse(&r.2)),
+            "played": row.and_then(|r| parse(&r.3)),
+        }));
+    }
+    Ok(by_map)
+}
+
+/// Predictions on demand for maps, played or not (iyc 2026-12-17): [{id: [map hash, mods], prediction}] with
+/// the next attempts where every earlier play of the map and mods has been worked through. Null while there
+/// are no own numbers. A map whose file is gone is left out.
+pub fn predict_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, folders: &[&Path], work_folder: &Path, cache_folder: &Path, maps: &[(String, String)], by_skill: bool) -> Result<Value, String> {
+    let stamp = core_stamp(core)?;
+    let Some(own) = oops_db::own_numbers(conn, owner_id, &stamp)? else {
+        return Ok(Value::Null);
+    };
+    let own_value: Value = serde_json::from_str(&own.own).map_err(|e| format!("the stored own numbers can't be read: {e}"))?;
+    let attempts = attempts_by_map(conn, owner_id, &stamp)?;
+    let items: Vec<Value> = maps
+        .iter()
+        .filter_map(|(hash, mods)| {
+            let file = folders.iter().map(|f| f.join(oops_lazer_reader::store_path(hash))).find(|p| p.is_file())?;
+            Some(serde_json::json!({ "id": [hash, mods], "map": file, "mods": mods, "attempts": attempts.get(hash).cloned().unwrap_or_default() }))
+        })
+        .collect();
+    if items.is_empty() {
+        return Ok(Value::Array(Vec::new()));
+    }
+    let got = ask_prediction(core, work_folder, "predict-maps", &serde_json::json!({ "own": own_value, "by_skill": by_skill, "maps": items }), Some(cache_folder))?;
+    Ok(got["results"].clone())
+}
+
+/// What a repeat of a map is worth to this player against the average. Null until the whole history has
+/// been worked through (the model session, 2026-12-17: it is right only then).
+pub fn own_learning(core: &Core, conn: &oops_db::Connection, owner_id: i64, work_folder: &Path) -> Result<Value, String> {
+    if !prediction_progress(core, conn, owner_id)?.history_done {
+        return Ok(Value::Null);
+    }
+    let stamp = core_stamp(core)?;
+    let parse = |t: &Option<String>| t.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let plays: Vec<Value> = oops_db::predictions_of(conn, owner_id, &stamp)?
+        .iter()
+        .map(|(_, (_, key, predicted, played, _))| serde_json::json!({ "map_key": parse(key), "predicted": parse(predicted), "played": parse(played) }))
+        .collect();
+    Ok(ask_prediction(core, work_folder, "own-learning", &serde_json::json!({ "plays": plays }), None)?["learning"].clone())
+}
+
 /// The map statuses the player asked to count as well, from the app's saved
 /// settings (`[{"id": ..., "value": ...}]`): a list of the core's status
 /// names (`"loved"`, `"graveyard"`, ...). Nothing saved means none.
@@ -1451,6 +1672,115 @@ mod tests {
         let again = export_plays(&core, &mut conn, 4049894, &[&data], &dir, &out, "test", false, 7).unwrap();
         assert_eq!((again["plays"].as_i64(), again["already_sent"].as_i64(), again["file"].is_null()), (Some(0), Some(wanted), true));
         assert!(!dir.join("export.json").exists());
+    }
+
+    #[test]
+    fn the_history_is_predicted_block_by_block_from_earlier_plays_only() {
+        let Some(data) = std::env::var_os("OOPS_TEST_DATA").map(PathBuf::from) else {
+            return eprintln!("skipped: OOPS_TEST_DATA is not set");
+        };
+        let dir = std::env::temp_dir().join(format!("oops-predict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = oops_db::open(&dir.join("oops.db")).unwrap();
+        // the plays the test data has both files for
+        let picks: Value = serde_json::from_str(&std::fs::read_to_string(data.join("picks.json")).unwrap()).unwrap();
+        let picked: Vec<&str> = picks.as_array().unwrap().iter().filter(|p| data.join(p["map_file"].as_str().unwrap()).is_file()).map(|p| p["replay_hash"].as_str().unwrap()).collect();
+        let some: Vec<_> = oops_lazer_reader::scores(&data.join("client.realm"), 4049894, None).unwrap().into_iter().filter(|s| picked.contains(&s.replay_hash.as_str())).collect();
+        oops_db::sync_plays(&mut conn, 4049894, 4049894, &some, None, 1).unwrap();
+        let core = core();
+        let (cache, me) = (dir.join("cache"), 4049894);
+        while judge_step(&core, &conn, me, &[&data], &dir, &cache, 15, 1, 2).unwrap().remaining > 0 {}
+        let stamp = core_stamp(&core).unwrap();
+        let plays = oops_db::prediction_plays(&conn, me, &stamp).unwrap();
+        let n = plays.len();
+        assert!(n >= 5 && plays.windows(2).all(|w| w[0].date > w[1].date), "newest first, no two at the same moment");
+        let step = |conn: &mut oops_db::Connection| prediction_step(&core, conn, me, &[&data], &dir, &cache, 3).unwrap();
+
+        // switched off in the core: nothing is done and nothing can be asked for
+        let off = step(&mut conn);
+        assert_eq!((off.did, off.ready, off.plays_done, off.plays_total, off.history_done), ("off", false, 0, n as i64, false));
+        assert!(predict_maps(&core, &conn, me, &[&data], &dir, &cache, &[(plays[0].map_hash.clone().unwrap(), String::new())], false).unwrap().is_null());
+        assert!(player_shape(&core, &conn, me).unwrap().is_null() && own_learning(&core, &conn, me, &dir).unwrap().is_null());
+
+        // switched on for the test, with the own numbers made again after 2 plays and blocks of 2
+        unsafe { std::env::set_var("OOPS_PREDICTION_TEST", "2,2") };
+        let first = step(&mut conn);
+        assert_eq!((first.did, first.ready, first.plays_done), ("own", true, 0));
+        let own = oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap();
+        assert_eq!((own.newest_date, own.at), (plays[0].date, 3));
+        assert!(player_shape(&core, &conn, me).unwrap()["Aim"]["shape"].is_f64());
+        // the history, newest block first
+        let mut did = Vec::new();
+        loop {
+            let p = step(&mut conn);
+            if p.did == "nothing" {
+                assert!(p.history_done && p.plays_done == n as i64);
+                break;
+            }
+            did.push((p.did, p.plays_done));
+            assert!(did.len() < 20);
+        }
+        assert_eq!(did, (1..=n.div_ceil(2)).map(|b| ("block", (2 * b).min(n) as i64)).collect::<Vec<_>>());
+        let hashes: Vec<String> = plays.iter().map(|p| p.replay_hash.clone()).collect();
+        let rows = oops_db::predictions(&conn, &stamp, &hashes).unwrap();
+        // a play with nothing before its block has no prediction, and says why; every other play has one
+        let lone = 2 - n % 2; // the plays of the oldest block
+        for (i, (hash, key, predicted, played, why)) in rows.iter().enumerate() {
+            assert_eq!(hash, &hashes[i]);
+            if i >= n - lone {
+                assert!(predicted.is_none() && played.is_none() && why.as_deref() == Some("too_few_earlier"));
+            } else {
+                assert!(why.is_none() && key.as_deref() == plays[i].map_key.as_deref());
+                let (was, got): (Value, Value) = (serde_json::from_str(predicted.as_deref().unwrap()).unwrap(), serde_json::from_str(played.as_deref().unwrap()).unwrap());
+                assert!(was["predicted_for_this_player"]["accuracy"].is_f64() && was.get("next_attempts").is_none() && got["complete"].is_boolean());
+            }
+        }
+        // the newest play was predicted from the plays before its block, not from the own numbers that include it
+        let before = {
+            let items: Vec<Value> = plays[2..].iter().map(|p| serde_json::json!({ "id": p.replay_hash, "replay": data.join(oops_lazer_reader::store_path(&p.replay_hash)), "map": data.join(oops_lazer_reader::store_path(p.map_hash.as_deref().unwrap())), "played_ts": p.date })).collect();
+            ask_prediction(&core, &dir, "own-numbers", &serde_json::json!({ "plays": items }), Some(&cache)).unwrap()["own"].clone()
+        };
+        let newest = serde_json::json!({ "id": plays[0].replay_hash, "replay": data.join(oops_lazer_reader::store_path(&plays[0].replay_hash)), "map": data.join(oops_lazer_reader::store_path(plays[0].map_hash.as_deref().unwrap())) });
+        let honest = ask_prediction(&core, &dir, "predict-plays", &serde_json::json!({ "own": before, "plays": [newest.clone()] }), Some(&cache)).unwrap()["results"][0]["predicted"].clone();
+        let stored: Value = serde_json::from_str(rows[0].2.as_deref().unwrap()).unwrap();
+        assert_eq!(stored["predicted_for_this_player"], honest["predicted_for_this_player"]);
+        let own_now: Value = serde_json::from_str(&own.own).unwrap();
+        let peeking = ask_prediction(&core, &dir, "predict-plays", &serde_json::json!({ "own": own_now, "plays": [newest] }), Some(&cache)).unwrap()["results"][0]["predicted"].clone();
+        assert_ne!(stored["predicted_for_this_player"], peeking["predicted_for_this_player"]);
+
+        // what the screens ask for
+        let shown = play_predictions(&core, &conn, me, &hashes).unwrap();
+        assert_eq!(shown.as_array().unwrap().len(), n - lone);
+        assert!(shown[0]["replay_hash"] == hashes[0].as_str() && shown[0]["played"]["misses"].is_i64());
+        // on demand: the newest play's map has every earlier play of it worked through, the oldest play's has one that could not be
+        let asked = [(plays[0].map_hash.clone().unwrap(), String::new()), (plays[n - 1].map_hash.clone().unwrap(), String::new()), ("0".repeat(64), String::new())];
+        let on_demand = predict_maps(&core, &conn, me, &[&data], &dir, &cache, &asked, true).unwrap();
+        let on_demand = on_demand.as_array().unwrap();
+        assert_eq!(on_demand.len(), 2, "the map whose file is gone is left out");
+        for r in on_demand {
+            let key = r["prediction"]["key"].to_string();
+            let of_it: Vec<usize> = (0..n).filter(|&i| plays[i].map_key.as_deref() == Some(key.as_str())).collect();
+            assert_eq!(r["prediction"]["next_attempts"].is_array(), of_it.iter().all(|&i| i < n - lone), "next attempts only when every play of the map and mods was worked through");
+            assert!(r["prediction"]["expected_at_these_levels"]["by_skill"].is_object());
+        }
+        assert!(own_learning(&core, &conn, me, &dir).unwrap()["accuracy"].is_f64());
+
+        // two new plays come in: they are predicted with the numbers as they stood, and only then do the numbers move on
+        conn.execute("UPDATE own_numbers SET newest_date = ?1, own = ?2", (plays[2].date, before.to_string())).unwrap();
+        conn.execute("DELETE FROM predictions WHERE replay_hash IN (?1, ?2)", [&hashes[0], &hashes[1]]).unwrap();
+        assert_eq!(step(&mut conn).did, "block");
+        assert_eq!(oops_db::predictions(&conn, &stamp, &hashes[..1]).unwrap()[0].2, rows[0].2);
+        assert_eq!(oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap().newest_date, plays[2].date);
+        assert_eq!(step(&mut conn).did, "own");
+        assert_eq!(oops_db::own_numbers(&conn, me, &stamp).unwrap().unwrap().newest_date, plays[0].date);
+        assert_eq!(step(&mut conn).did, "nothing");
+
+        // a new model: its numbers go with the rest
+        oops_db::forget_other_models(&conn, "another stamp").unwrap();
+        assert!(oops_db::own_numbers(&conn, me, &stamp).unwrap().is_none() && oops_db::predictions(&conn, &stamp, &hashes).unwrap().is_empty());
+        unsafe { std::env::remove_var("OOPS_PREDICTION_TEST") };
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
