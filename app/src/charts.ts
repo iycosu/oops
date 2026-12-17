@@ -905,3 +905,251 @@ export function drawArComfort(canvas: HTMLCanvasElement, height: number, curves:
   g.fillRect(lx + 64, head / 2 - 1, 12, 2);
   g.fillText("timing", lx + 80, head / 2);
 }
+
+/** One skill on the shape graph: its made-over-expected, and the usual range for a player (when the core gives it). */
+export interface ShapeBar {
+  label: string;
+  value: number;
+  /** the range most players sit in, from the model session; absent until it is given */
+  usual?: [number, number];
+  /** too few misses expected on this skill to set it against the range: drawn pale */
+  tooFew?: boolean;
+}
+
+/**
+ * Your shape (iyc 2026-12-17: "can we add some sort of graphic here"): a bar per skill from 1 (as your level says)
+ * to its made over expected, on a scale where 0.5 and 2 sit the same distance either side. Left is a stronger side,
+ * right a weaker one. A usual range, when given, is a pale band behind each bar.
+ */
+export function drawShape(canvas: HTMLCanvasElement, height: number, bars: ShapeBar[]) {
+  if (!bars.length) return nothing(canvas, height, "Nothing to show yet");
+  const { g, W, H } = fit(canvas, height);
+  const [lw, pad, top, bottom] = [130, 46, 6, 24];
+  const rh = Math.min(30, (H - top - bottom) / bars.length);
+  const lo = Math.min(0.5, ...bars.map((b) => b.value), ...bars.flatMap((b) => b.usual ?? []));
+  const hi = Math.max(2, ...bars.map((b) => b.value), ...bars.flatMap((b) => b.usual ?? []));
+  const span = Math.max(Math.log(1 / lo), Math.log(hi)); // the same reach either side of 1
+  const [x0, x1] = [lw, W - pad];
+  const xAt = (v: number) => x0 + ((Math.log(v) / span + 1) / 2) * (x1 - x0);
+  const vAt = (x: number) => Math.exp((((x - x0) / (x1 - x0)) * 2 - 1) * span);
+  const mid = xAt(1);
+  const bot = top + bars.length * rh;
+  g.font = "13px sans-serif";
+  g.textBaseline = "middle";
+  bars.forEach((b, i) => {
+    const y = top + i * rh;
+    g.fillStyle = css("--text");
+    g.textAlign = "left";
+    g.fillText(b.label, 4, y + rh / 2);
+    if (b.usual) {
+      g.fillStyle = css("--hover");
+      g.fillRect(xAt(b.usual[0]), y + 3, xAt(b.usual[1]) - xAt(b.usual[0]), rh - 6);
+    }
+    const x = xAt(b.value);
+    g.fillStyle = b.value > 1 ? css("--band-orange") : css("--band-green");
+    g.fillRect(Math.min(mid, x), y + 8, Math.max(1.5, Math.abs(x - mid)), rh - 16);
+    g.fillStyle = css("--text");
+    g.textAlign = b.value >= 1 ? "left" : "right";
+    g.fillText(b.value.toFixed(2), b.value >= 1 ? x + 5 : x - 5, y + rh / 2);
+  });
+  // 1, and the scale
+  g.strokeStyle = css("--muted");
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(mid + 0.5, top);
+  g.lineTo(mid + 0.5, bot);
+  g.stroke();
+  g.fillStyle = css("--muted");
+  g.font = "12px sans-serif";
+  g.textBaseline = "top";
+  g.textAlign = "center";
+  for (const v of [2 / 3, 1, 1.5]) g.fillText(v === 1 ? "1 (as your level says)" : v.toFixed(2).replace(/0$/, ""), xAt(v), bot + 6);
+  g.textAlign = "left";
+  g.fillText("\u2190 stronger", x0, bot + 6);
+  g.textAlign = "right";
+  g.fillText("weaker \u2192", x1, bot + 6);
+  setProbe(canvas, (x) => {
+    if (x < x0 || x > x1) return null;
+    const v = vAt(x);
+    return {
+      x, top, bottom: bot,
+      title: `${v.toFixed(2)} × the misses your level expects`,
+      rows: bars.map((b) => ({ colour: b.value > 1 ? css("--band-orange") : css("--band-green"), text: `${b.label}: ${b.value.toFixed(2)}${b.usual ? ` (most players ${b.usual[0].toFixed(2)} to ${b.usual[1].toFixed(2)})` : ""}` })),
+    };
+  });
+}
+
+/**
+ * Your shape as a round chart (iyc 2026-12-17: "can you make this one of the round things"): a spoke per skill, the
+ * player's shape as an outline and, where given, the band most players sit in as a shaded ring. Distance from the
+ * centre is on a scale where halving and doubling sit the same step either side of 1, drawn as a ring.
+ *
+ * It has no upright line: a round chart has no left to right to follow. Pointing near a spoke shows that skill's
+ * numbers instead (iyc 2026-12-17: "yes I am ok with that exception").
+ */
+export function drawShapeRadar(canvas: HTMLCanvasElement, height: number, bars: ShapeBar[], bandLabel: string) {
+  if (bars.length < 3) return drawShape(canvas, 26 * bars.length + 34, bars);
+  const { g, W, H } = fit(canvas, height);
+  const [cx, cy] = [W / 2, H / 2 + 4];
+  const R = Math.min(W / 2 - 110, H / 2 - 30);
+  const vals = bars.flatMap((b) => [b.value, ...(b.usual ?? [])]);
+  const [lo, hi] = [Math.min(0.67, ...vals) * 0.85, Math.max(1.5, ...vals) * 1.08];
+  const rAt = (v: number) => (Math.log(Math.max(v, lo) / lo) / Math.log(hi / lo)) * R;
+  const ang = (i: number) => -Math.PI / 2 + (i / bars.length) * Math.PI * 2;
+  const at = (i: number, v: number): [number, number] => [cx + Math.cos(ang(i)) * rAt(v), cy + Math.sin(ang(i)) * rAt(v)];
+  const ring = (vOf: (b: ShapeBar, i: number) => number) => {
+    g.beginPath();
+    bars.forEach((b, i) => {
+      const [x, y] = at(i, vOf(b, i));
+      if (i) g.lineTo(x, y);
+      else g.moveTo(x, y);
+    });
+    g.closePath();
+  };
+  // the grid: rings at 0.5, 1 and 2, and the spokes
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  for (const v of [0.5, 0.75, 1.5, 2]) if (v > lo && v < hi) (ring(() => v), g.stroke());
+  bars.forEach((_, i) => {
+    const [x, y] = at(i, hi);
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.lineTo(x, y);
+    g.stroke();
+  });
+  // the band most players sit in: a thick stroke along each spoke that has one, and a shaded ring when all have
+  const bandColour = "rgba(160, 150, 220, 0.55)";
+  g.strokeStyle = bandColour;
+  g.lineWidth = 9;
+  g.lineCap = "round";
+  bars.forEach((b, i) => {
+    if (!b.usual) return;
+    const [[x0, y0], [x1, y1]] = [at(i, b.usual[0]), at(i, b.usual[1])];
+    g.beginPath();
+    g.moveTo(x0, y0);
+    g.lineTo(x1, y1);
+    g.stroke();
+  });
+  g.lineCap = "butt";
+  g.lineWidth = 1;
+  const banded = bars.every((b) => b.usual);
+  if (banded) {
+    g.fillStyle = "rgba(160, 150, 220, 0.22)";
+    ring((b) => b.usual![1]);
+    const inner = new Path2D();
+    bars.forEach((b, i) => {
+      const [x, y] = at(i, b.usual![0]);
+      if (i) inner.lineTo(x, y);
+      else inner.moveTo(x, y);
+    });
+    inner.closePath();
+    const outer = new Path2D();
+    bars.forEach((b, i) => {
+      const [x, y] = at(i, b.usual![1]);
+      if (i) outer.lineTo(x, y);
+      else outer.moveTo(x, y);
+    });
+    outer.closePath();
+    outer.addPath(inner);
+    g.fill(outer, "evenodd");
+  }
+  // 1, as your level says
+  g.strokeStyle = css("--muted");
+  g.setLineDash([4, 4]);
+  ring(() => 1);
+  g.stroke();
+  g.setLineDash([]);
+  // the player
+  g.strokeStyle = css("--accent");
+  g.lineWidth = 2;
+  g.fillStyle = "rgba(255, 138, 92, 0.18)";
+  ring((b) => b.value);
+  g.fill();
+  g.stroke();
+  bars.forEach((b, i) => {
+    const [x, y] = at(i, b.value);
+    g.fillStyle = b.tooFew ? css("--muted") : css("--accent");
+    g.beginPath();
+    g.arc(x, y, 3, 0, Math.PI * 2);
+    g.fill();
+  });
+  // names at the spokes' ends
+  g.font = "13px sans-serif";
+  g.textBaseline = "middle";
+  bars.forEach((b, i) => {
+    const a = ang(i);
+    const [x, y] = [cx + Math.cos(a) * (R + 12), cy + Math.sin(a) * (R + 12)];
+    g.textAlign = Math.abs(Math.cos(a)) < 0.2 ? "center" : Math.cos(a) > 0 ? "left" : "right";
+    g.fillStyle = css("--text");
+    g.fillText(b.label, x, y);
+    g.fillStyle = css("--muted");
+    g.fillText(b.tooFew ? `${b.value.toFixed(2)} (too few misses to say)` : b.value.toFixed(2), x, y + 15);
+  });
+  // the key
+  g.textAlign = "left";
+  g.font = "12px sans-serif";
+  const key: [string, string][] = [[css("--accent"), "You"], [css("--muted"), "1: as your level says"], ...(bars.some((b) => b.usual) ? [[bandColour, bandLabel] as [string, string]] : [])];
+  key.forEach(([c, t], k) => {
+    g.fillStyle = c;
+    g.fillRect(8, 10 + k * 18, 10, 10);
+    g.fillStyle = css("--text");
+    g.fillText(t, 24, 15 + k * 18);
+  });
+  // pointing near a spoke reads that skill
+  setProbe(canvas, null);
+  spokeReading(canvas, (px, py) => {
+    const d = Math.hypot(px - cx, py - cy);
+    if (d < 12 || d > R + 60) return null;
+    let a = Math.atan2(py - cy, px - cx) + Math.PI / 2;
+    if (a < 0) a += Math.PI * 2;
+    const i = Math.round((a / (Math.PI * 2)) * bars.length) % bars.length;
+    const b = bars[i];
+    return {
+      x: px, y: py, title: b.label,
+      rows: [
+        { colour: css("--accent"), text: `You: ${b.value.toFixed(2)} × the misses your level expects` },
+        b.usual ? { colour: bandColour, text: `${bandLabel}: ${b.usual[0].toFixed(2)} to ${b.usual[1].toFixed(2)}` } : b.tooFew ? { text: "Too few misses expected to say" } : { text: "No band for this skill" },
+      ],
+    };
+  });
+}
+
+const spokeReaders = new WeakMap<HTMLCanvasElement, (x: number, y: number) => { x: number; y: number; title: string; rows: { colour?: string; text: string }[] } | null>();
+
+/** A reading box that follows the pointer anywhere on the canvas (the round chart's own, without an upright line). */
+function spokeReading(canvas: HTMLCanvasElement, read: (x: number, y: number) => { x: number; y: number; title: string; rows: { colour?: string; text: string }[] } | null) {
+  const first = !spokeReaders.has(canvas);
+  spokeReaders.set(canvas, read);
+  if (!first) return;
+  let tip: HTMLElement | null = null;
+  const hide = () => tip && (tip.hidden = true);
+  canvas.addEventListener("mouseleave", hide);
+  canvas.addEventListener("mousemove", (e) => {
+    const r = canvas.getBoundingClientRect();
+    const k = r.width ? canvas.clientWidth / r.width : 1;
+    const got = spokeReaders.get(canvas)?.((e.clientX - r.left) * k, (e.clientY - r.top) * k);
+    const parent = canvas.parentElement;
+    if (!got || !parent) return hide();
+    if (!tip || !tip.isConnected) {
+      if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
+      tip = document.createElement("div");
+      tip.className = "gr-tip";
+      parent.append(tip);
+    }
+    tip.hidden = false;
+    const title = document.createElement("strong");
+    title.textContent = got.title;
+    tip.replaceChildren(title, ...got.rows.map((row) => {
+      const line = document.createElement("span");
+      if (row.colour) {
+        const dot = document.createElement("i");
+        dot.style.background = row.colour;
+        line.append(dot);
+      }
+      line.append(row.text);
+      return line;
+    }));
+    const leftSide = got.x > canvas.clientWidth / 2;
+    Object.assign(tip.style, { top: `${canvas.offsetTop + got.y + 12}px`, left: leftSide ? "" : `${canvas.offsetLeft + got.x + 14}px`, right: leftSide ? `${parent.clientWidth - (canvas.offsetLeft + got.x) + 14}px` : "" });
+  });
+}

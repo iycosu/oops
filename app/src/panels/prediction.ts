@@ -6,6 +6,7 @@
 // - the one number worked out here is "played less predicted" for a single play (a subtraction);
 // - the accuracy counts notes only, so it is labelled apart from the score screen's.
 
+import { drawShapeRadar } from "../charts";
 import type { Marks, NextAttempt, OwnLearning, PlayerShape, PlayPrediction, Prediction, PredictionProgress } from "../data/predictions";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {}, children: (Node | string)[] = []): HTMLElementTagNameMap[K] {
@@ -20,6 +21,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 export const EXPECTED = "Expected at these levels";
 export const PREDICTED = "Predicted for you";
 export const ACCURACY_NOTE = "Accuracy here counts notes only, not slider ends or ticks, so it sits a little apart from the score screen's.";
+/** The shape's band (model session round 17, iyc 2026-12-17 16:55: the label "ok"); fit v16's 11 of 13 players. */
+export const BAND_LABEL = "11 of the 13 players oO!ps was built on";
 export const PP_NOTE = "The pp of the expected score is osu!'s formula run on the expected counts: it reads a little high against your average pp on the map, and like all pp here it is an estimate, not official pp.";
 /** What the screens say while a player has too few plays for predictions (app session, Dec 17). */
 export const TOO_FEW = "Predictions start once you have 50 complete plays.";
@@ -121,8 +124,27 @@ export function nextAttempts(list: NextAttempt[] | undefined): HTMLElement | nul
   ]);
 }
 
+/** Complete plays a player needs before predictions start (app session, Dec 17). */
+export const PLAYS_NEEDED = 50;
+
+/**
+ * Why predictions are not there yet, or null when they are (or the work is off). Before the own numbers exist,
+ * `ready` is false both for a player with too few plays and for one whose own numbers are still to be made.
+ */
+export function notReadyText(g: PredictionProgress | null, short = false): string | null {
+  if (!g || g.ready || g.did === "off") return null;
+  // what the background work is doing (app session, Dec 17: `did`)
+  if (g.did === "too_few" || (g.did === undefined && g.plays_total < PLAYS_NEEDED)) return short ? null : TOO_FEW;
+  if (g.did === "waiting")
+    return short ? "Predictions: waiting for judging" : "Predictions start once judging on the Plays tab has finished: your own numbers are made from your judged plays.";
+  return short
+    ? "Predictions: getting ready"
+    : "Getting your predictions ready: your own numbers are being made from your latest plays. After that your history is worked through in the background, newest first.";
+}
+
 /** "Working through your history: 40%", or null when there is nothing to say. */
 export function progressText(g: PredictionProgress | null, short = false): string | null {
+  if (g && !g.ready) return notReadyText(g, short);
   if (!g?.ready || g.history_done || !g.plays_total) return null;
   const pc = Math.floor((g.plays_done / g.plays_total) * 100);
   return short ? `History: ${pc}%` : `Working through your history for predictions: ${pc}% (${g.plays_done.toLocaleString("en-US")} of ${g.plays_total.toLocaleString("en-US")} plays).`;
@@ -137,17 +159,24 @@ export function progressLine(g: PredictionProgress | null): HTMLElement | null {
 export function shapeSection(shape: PlayerShape | null, learning: OwnLearning | null, names: Map<string, string>, g: PredictionProgress | null): HTMLElement | null {
   if (!shape && !learning) return null;
   const parts: (Node | string)[] = [el("h2", {}, ["Your shape"])];
-  parts.push(el("p", { class: "hint" }, ["For predictions only: this is not a level or a score. Per skill, the misses you made over the misses your level would expect on the notes that skill claims. 1 is as your level says; over 1 is a weaker side, under 1 a stronger one. Getting better over time does not show here, only how uneven the skills are."]));
+  parts.push(el("p", { class: "hint" }, ["For predictions only: this is not a level or a score. Per skill, the misses you made over the misses your level would expect on the notes that skill claims. 1 is as your level says. Read each skill against the shaded band, where 11 of the 13 players oO!ps was built on sit: on Streams and Spaced streams nearly every player is over 1. Getting better over time does not show here, only how uneven the skills are."]));
   if (shape) {
     const order = [...names.keys()].filter((id) => shape[id]).concat(Object.keys(shape).filter((id) => !names.has(id)));
+    // the graphic (iyc 2026-12-17); drawn once the canvas is on the page
+    const canvas = el("canvas", { class: "pr-shape-graph" });
+    // the band most players sit in (model session round 17, iyc 2026-12-17), shown where 50 or more misses are expected
+    // the data side applies the 50-misses rule: `usual` is null with `usual_too_few` where there are too few
+    const bars = order.map((id) => ({ label: names.get(id) ?? id, value: shape[id].shape, usual: shape[id].usual ?? undefined, tooFew: !!shape[id].usual_too_few }));
+    requestAnimationFrame(() => canvas.isConnected && drawShapeRadar(canvas, 420, bars, BAND_LABEL));
+    parts.push(el("div", { class: "pr-shape-box" }, [canvas]));
     const rows = order.map((id) => {
       const s = shape[id];
       return el("tr", {}, [
         el("th", { scope: "row" }, [names.get(id) ?? id]),
         el("td", { class: "n pr-shape" }, [s.shape.toFixed(2)]),
-        el("td", { class: "n" }, [s.misses_made.toLocaleString("en-US")]),
+        el("td", { class: "n" }, [Math.round(s.misses_made).toLocaleString("en-US")]),
         el("td", { class: "n" }, [s.misses_expected.toLocaleString("en-US", { maximumFractionDigits: 1 })]),
-        el("td", { class: "n" }, [s.notes_claimed.toLocaleString("en-US")]),
+        el("td", { class: "n" }, [Math.round(s.notes_claimed).toLocaleString("en-US")]),
       ]);
     });
     parts.push(

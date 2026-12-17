@@ -338,3 +338,6 @@
   cursor: pointer;
   font-weight: 600;
 }
+
+/* the pp trainer: full combo pp is a reference beside the predicted pp (iyc 2026-12-17) */
+.tr-pp-table td.tr-ref { color: var(--muted); font-size: 12px; }

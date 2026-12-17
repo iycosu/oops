@@ -4,8 +4,7 @@
 import type { Player } from "../data/player";
 import type { OwnLearning, PlayerShape, PredictionProgress } from "../data/predictions";
 import { ownLearningOf, progressOf, shapeOf } from "../features/predictions";
-import { TOO_FEW, progressLine, shapeSection } from "./prediction";
-import { isTauri } from "@tauri-apps/api/core";
+import { notReadyText, progressLine, shapeSection } from "./prediction";
 import { PREDICTIONS_CHANGED } from "../data/predictions";
 import { drawArComfort, drawLanding, drawLimit, drawRows, drawShares, drawTime, type ArChartCurve, type LimitLine, type Spot, type TimeSeries } from "../charts";
 import { keepPlace, recordPlace } from "../nav";
@@ -653,7 +652,8 @@ function paint() {
       const line = progressLine(prediction.progress);
       if (line) main.append(line);
     }
-    if (prediction.progress && !prediction.progress.ready && isTauri()) main.append(el("p", { class: "hint" }, [TOO_FEW]));
+    const waiting = notReadyText(prediction.progress);
+    if (waiting) main.append(el("p", { class: "hint" }, [waiting]));
     const out = leftOut(l);
     if (out) main.append(out);
     if (l.stamp) main.append(el("p", { class: "hint" }, [`Model ${l.stamp.model}, core ${l.stamp.core_version}.`]));

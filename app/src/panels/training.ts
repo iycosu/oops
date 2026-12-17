@@ -3,10 +3,10 @@
 import { PREDICTION_REQUEST_FORMAT, PREDICTION_REQUEST_MARK, PREDICTION_REQUEST_MAX, isPredictionRequest } from "../data/prediction-request";
 import { requestBox, runRequest } from "./prediction-request";
 import { predictionKey } from "../data/predictions";
-import { PREDICT_STEP, SHAPE_POOL, alikeFor, predictedPp, shapePool } from "../features/pp-search";
+import { PREDICT_STEP, SHAPE_POOL, alikeFor, everyFound, predictedPp, shapePool, type ShapeFit } from "../features/pp-search";
 import type { Prediction, PredictionProgress } from "../data/predictions";
 import { askKey, predictionsFor, progressOf } from "../features/predictions";
-import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, progressLine } from "./prediction";
+import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, notReadyText, progressLine } from "./prediction";
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
@@ -15,7 +15,7 @@ import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
 import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
 import { cancelOpen, nextMap, openWhenFree, setQuickWatch, tryToOpen } from "../data/autonext";
 import { onHotkey } from "../data/hotkey";
-import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppProfile, ppTotal, rankAroundTop, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
+import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppProfile, ppTotal, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -81,6 +81,9 @@ let ppPredicted: Found[] = []; // maps predicted in this search, with the predic
 let ppFull = new Map<string, number>(); // the full combo's pp of each map found, by map and mods
 let ppPredict = { done: 0, total: 0, inRange: 0 };
 let ppByPrediction = false; // whether this search's list is by predicted pp
+let ppWhyNoPrediction = ""; // said under the list when predictions are not ready yet
+/** How far under the target's low end a full combo may sit and still be predicted. */
+const FULL_COMBO_ROOM = 0.85;
 let ppSort: { key: PpKey; down: boolean } = { key: "near", down: false };
 let ppAccuracy = 0;
 let ppNote = "";
@@ -303,7 +306,8 @@ const ppAim = () => ppTarget ?? Math.max(0, ...bestPp().values());
 /** The maps to show, from what the search has found so far, in the order the player chose. */
 function ppRows(library: Map<string, LibraryMap>): PpPick[] {
   const hidden = new Set(hiddenNow());
-  const list = rankAroundTop((ppByPrediction ? ppPredicted : ppFound).filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
+  // only maps with the pp of your predicted score are listed (iyc 2026-12-17: "show nothing until predictions are ready")
+  const list = everyFound((ppByPrediction ? ppPredicted : []).filter((x) => !hidden.has(x.candidate.map_hash)), bestPp(), ppAim());
   if (ppSort.key === "near") return ppSort.down ? list.reverse() : list;
   const of = (p: PpPick): number | string => {
     const m = library.get(p.candidate.map_hash);
@@ -333,6 +337,9 @@ async function findPp() {
   const profile = ppProfile(data.top_pp, TRAINER.pp_profile_maps);
   if (!profile.length) return (ppNote = "None of your plays has both pp and a value from the model yet (let judging finish on the Plays tab), so there is nothing to compare maps with."), paint();
   const skills = levels.board_list.map((b) => b.id).filter((b) => b !== "general");
+  const player = currentPlayer();
+  const g = player ? await progressOf(player).catch(() => null) : null;
+  if (!g?.ready) return (ppNote = notReadyText(g) ?? "The pp trainer works from your predictions, which are not available yet."), paint();
   const hidden = new Set(hiddenNow());
   // the maps shaped like your best pp maps, at most the stretch harder overall, the 1,000 most alike (iyc 2026-12-17)
   const alike = await alikeFor(data.candidates).catch(() => null);
@@ -345,15 +352,7 @@ async function findPp() {
   [ppPredicted, ppFull, ppPredict, ppByPrediction] = [[], new Map(), { done: 0, total: 0, inRange: 0 }, false];
   paint();
   try {
-    for (let i = 0; i < pool.length && run === ppRun; i += TRAINER.pp_step) {
-      const got = await mapsPp(pool.slice(i, i + TRAINER.pp_step), ppAccuracy);
-      if (run !== ppRun) return;
-      ppFound.push(...got);
-      for (const x of got) if (typeof x.pp === "number") ppFull.set(`${x.candidate.map_hash}:${x.candidate.mods}`, x.pp);
-      ppProgress.done = Math.min(pool.length, i + TRAINER.pp_step);
-      paintPpResults(); // only the list is redrawn, so the boxes above keep what is being typed
-    }
-    if (run === ppRun) await predictFound(run);
+    await searchPp(run, pool);
   } catch (err) {
     ppNote = `pp could not be worked out: ${err}`;
   }
@@ -363,35 +362,58 @@ async function findPp() {
 }
 
 /**
- * The second part: the pp of the score predicted for you, a batch at a time, the maps whose full combo is nearest
- * the target first, until a list's worth lands in the target range. Skipped while predictions are off.
+ * The search (iyc 2026-12-17: "the trainer can start showing predictions as soon as they are ready"): the pool is
+ * gone through most alike first. Each batch gets its full combo pp, which only chooses what to predict next: the
+ * maps that could land near the target, nearest first. Their scores are predicted at once and listed as they come,
+ * until a list's worth lands in the target range.
  */
-async function predictFound(run: number) {
+async function searchPp(run: number, pool: ShapeFit[]) {
   const player = currentPlayer();
   if (!player) return;
-  const g = await progressOf(player).catch(() => null);
-  if (!g?.ready) return;
   const aim = ppAim();
-  const low = aim * TRAINER.pp_around_top_low;
-  const high = aim * TRAINER.pp_around_top_high;
-  const order = ppFound.filter((x) => typeof x.pp === "number").sort((a, b) => Math.abs((a.pp as number) - aim) - Math.abs((b.pp as number) - aim));
-  ppPredict = { done: 0, total: order.length, inRange: 0 };
-  paintPpResults();
-  for (let i = 0; i < order.length && run === ppRun && ppPredict.inRange < TRAINER.pp_rows; i += PREDICT_STEP) {
-    const batch = order.slice(i, i + PREDICT_STEP);
-    const got = await predictedPp(player, batch.map((x) => ({ ask: { map_hash: x.candidate.map_hash, mods: x.candidate.mods }, fullComboPp: x.pp as number })));
-    if (run !== ppRun) return;
-    if (!got) return; // predictions went off meanwhile
-    for (const x of batch) {
-      const pp = got.get(predictionKey({ map_hash: x.candidate.map_hash, mods: x.candidate.mods }));
-      if (typeof pp !== "number") continue;
-      ppPredicted.push({ ...x, pp });
-      if (pp >= low && pp <= high) ppPredict.inRange++;
+  const [low, high] = [aim * TRAINER.pp_around_top_low, aim * TRAINER.pp_around_top_high];
+  // a predicted score can beat the full combo at your usual accuracy when its accuracy is higher, so some room is left
+  const couldReach = (fc: number) => fc >= low * FULL_COMBO_ROOM;
+  // which to predict next: the full combo pp scaled by how predicted scores have come out against it so far, so a
+  // search whose predictions run well under the full combo turns to harder maps (only an order; nothing shown)
+  const scale = () => {
+    const r = ppPredicted.map((x) => (x.pp as number) / (ppFull.get(`${x.candidate.map_hash}:${x.candidate.mods}`) ?? (x.pp as number))).sort((a, b) => a - b);
+    return r.length ? r[Math.floor(r.length / 2)] : 1;
+  };
+  const near = (x: Found, k: number) => Math.abs((x.pp as number) * k - aim);
+  let queue: Found[] = [];
+  ppPredict = { done: 0, total: 0, inRange: 0 };
+  const predictSome = async (all: boolean) => {
+    const k = scale();
+    queue.sort((a, b) => near(a, k) - near(b, k));
+    while (run === ppRun && ppPredict.inRange < TRAINER.pp_rows && (queue.length >= PREDICT_STEP || (all && queue.length))) {
+      const batch = queue.splice(0, PREDICT_STEP);
+      const got = await predictedPp(player, batch.map((x) => ({ ask: { map_hash: x.candidate.map_hash, mods: x.candidate.mods }, fullComboPp: x.pp as number })));
+      if (run !== ppRun || !got) return;
+      for (const x of batch) {
+        const pp = got.get(predictionKey({ map_hash: x.candidate.map_hash, mods: x.candidate.mods }));
+        if (typeof pp !== "number") continue;
+        ppPredicted.push({ ...x, pp });
+        if (pp >= low && pp <= high) ppPredict.inRange++;
+      }
+      ppPredict.done += batch.length;
+      ppByPrediction = ppPredicted.length > 0;
+      paintPpResults();
     }
-    ppPredict.done = Math.min(order.length, i + PREDICT_STEP);
-    ppByPrediction = ppPredicted.length > 0;
+  };
+  for (let i = 0; i < pool.length && run === ppRun && ppPredict.inRange < TRAINER.pp_rows; i += TRAINER.pp_step) {
+    const got = await mapsPp(pool.slice(i, i + TRAINER.pp_step), ppAccuracy);
+    if (run !== ppRun) return;
+    ppFound.push(...got);
+    for (const x of got) if (typeof x.pp === "number") ppFull.set(`${x.candidate.map_hash}:${x.candidate.mods}`, x.pp);
+    const fresh = got.filter((x) => typeof x.pp === "number" && couldReach(x.pp));
+    queue = queue.concat(fresh);
+    ppPredict.total += fresh.length;
+    ppProgress.done = Math.min(pool.length, i + TRAINER.pp_step);
     paintPpResults();
+    await predictSome(false);
   }
+  await predictSome(true);
 }
 
 function stopPp() {
@@ -432,7 +454,7 @@ function ppTargetBox(): HTMLElement {
   });
   const low = Math.round(ppAim() * TRAINER.pp_around_top_low);
   const high = Math.round(ppAim() * TRAINER.pp_around_top_high);
-  const row = el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`pp. Maps worth ${low} to ${high} pp are shown, the nearest to this first. ${ppTarget === null ? `This is your top play (${top} pp); type another number to look lower or higher.` : `Your top play is ${top} pp. `}`])]);
+  const row = el("div", { class: "tr-target-row" }, [input, el("span", { class: "hint" }, [`pp. Every map whose score could be predicted is listed, the nearest to this first; the search stops early once ${TRAINER.pp_rows} land between ${low} and ${high} pp. ${ppTarget === null ? `This is your top play (${top} pp); type another number to look lower or higher.` : `Your top play is ${top} pp. `}`])]);
   if (ppTarget !== null) {
     const back = el("button", { type: "button", class: "sb-link", textContent: "Back to my top play" });
     back.addEventListener("click", () => {
@@ -450,11 +472,8 @@ function ppResults(): HTMLElement {
   const box = el("div", { id: "tr-pp-results" });
   if (!data) return box;
   if (ppSearching || ppProgress.total) {
-    const predicting = ppPredict.total > 0;
     const line = el("p", { class: "hint" }, [
-      !predicting
-        ? ppSearching ? `Searching: full combo pp worked out for ${num(ppProgress.done)} of ${num(ppProgress.total)} maps shaped like your top pp maps. The list fills in as it goes. ` : `Full combo pp was worked out for ${num(ppProgress.done)} of ${num(ppProgress.total)} maps shaped like your top pp maps. `
-        : `${ppSearching ? "Predicting your score: " : "Your score was predicted on "}${num(ppPredict.done)} of ${num(ppPredict.total)} maps, nearest the target first; ${num(ppPredict.inRange)} land in the target range${ppSearching ? `. It stops at ${TRAINER.pp_rows}.` : "."} `,
+      `${ppSearching ? "Searching: looked" : "Looked"} at ${num(ppProgress.done)} of ${num(ppProgress.total)} maps shaped like your top pp maps; your score predicted on ${num(ppPredict.done)}; ${num(ppPredict.inRange)} land in the target range${ppSearching ? `. It stops at ${TRAINER.pp_rows}; the list fills in as it goes.` : "."} `,
     ]);
     if (ppSearching) {
       const stop = el("button", { type: "button", class: "set-button", textContent: "Stop" });
@@ -462,11 +481,12 @@ function ppResults(): HTMLElement {
       const bar = ppPredict.total ? el("progress", { max: ppPredict.total, value: ppPredict.done, class: "tr-bar" }) : el("progress", { max: ppProgress.total, value: ppProgress.done, class: "tr-bar" });
       box.append(bar, line, stop);
     } else box.append(line);
+    if (ppWhyNoPrediction && !ppSearching) box.append(el("p", { class: "hint" }, [ppWhyNoPrediction]));
   }
   const library = new Map(data.library.map((m) => [m.map_hash, m]));
   const rows = ppRows(library);
   if (!rows.length) {
-    if (!ppSearching && ppProgress.total) box.append(el("p", { class: "cs-warn" }, [`None of them is worth about ${Math.round(ppAim())} pp and would add to your total. Change the target, raise the stretch, or allow more mods.`]));
+    if (!ppSearching && ppProgress.total) box.append(el("p", { class: "cs-warn" }, ["None of the maps could be predicted. Raise the stretch, or allow more mods."]));
     return box;
   }
   const cols: { key: PpKey; label: string; n?: boolean; title?: string }[] = [
@@ -478,7 +498,7 @@ function ppResults(): HTMLElement {
     ...(ppByPrediction
       ? [
           { key: "pp" as PpKey, label: "Predicted pp", n: true, title: "The pp of the score the model expects for you: osu!'s formula on the predicted counts. It reads a little high against your average pp there, and is an estimate, not official pp." },
-          { key: "full" as PpKey, label: "Full combo pp", n: true, title: `A full combo at ${(ppAccuracy * 100).toFixed(1)}%, the middle accuracy of your best pp plays` },
+          { key: "full" as PpKey, label: "Full combo pp", n: true, title: `For reference: a full combo at ${(ppAccuracy * 100).toFixed(1)}%, the middle accuracy of your best pp plays` },
         ]
       : [{ key: "pp" as PpKey, label: "pp", n: true, title: `A full combo at ${(ppAccuracy * 100).toFixed(1)}%, the middle accuracy of your best pp plays` }]),
     { key: "near", label: "From target", n: true, title: "How far the map's pp is from your target" },
@@ -517,7 +537,7 @@ function ppResults(): HTMLElement {
       el("td", { class: "n" }, [m?.bpm ? String(Math.round(m.bpm)) : "—"]),
       el("td", { class: "n" }, [length(m?.length_ms ?? null) || "—"]),
       el("td", { class: "n" }, [el("strong", {}, [String(Math.round(p.pp))])]),
-      ...(ppByPrediction ? [el("td", { class: "n" }, [String(Math.round(ppFull.get(`${p.candidate.map_hash}:${p.candidate.mods}`) ?? 0)) || "—"])] : []),
+      ...(ppByPrediction ? [el("td", { class: "n tr-ref" }, [String(Math.round(ppFull.get(`${p.candidate.map_hash}:${p.candidate.mods}`) ?? 0)) || "—"])] : []),
       el("td", { class: "n" }, [`${off > 0 ? "+" : ""}${off}`]),
       el("td", { class: "n" }, [p.held ? String(Math.round(p.held)) : "—"]),
       el("td", { class: "n" }, [`+${p.gain.toFixed(1)}`]),
@@ -945,7 +965,7 @@ function paint() {
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Maps in your library shaped like your ${TRAINER.pp_profile_maps} best pp maps (the ${SHAPE_POOL.toLocaleString("en-US")} most alike), at most the stretch harder, and worth about the pp you choose. Where predictions are on, the pp is that of the score predicted for you, nearest the target first. `,
+          `Maps in your library shaped like your ${TRAINER.pp_profile_maps} best pp maps (the ${SHAPE_POOL.toLocaleString("en-US")} most alike), at most the stretch harder, and worth about the pp you choose. The pp is that of the score the model expects for you, nearest the target first, so the list waits until your predictions are ready. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),

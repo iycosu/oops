@@ -112,8 +112,8 @@ function ago(seconds: number): string {
 /**
  * One entry of the board's ranked list, laid out like a best-plays list on a
  * profile page: grade, then the song with its difficulty and age under it,
- * mods, then accuracy and the play's value with its weight under them, and
- * at the far right, largest, what the play adds to the sum.
+ * mods, then accuracy and what the play adds to the sum with its weight under them,
+ * and at the far right, largest, the play's own value (iyc 2026-12-17).
  */
 function playRow(rank: number, play: Play, value: number, weight: number, adds: number): HTMLElement {
   const g = grade(play);
@@ -138,11 +138,12 @@ function playRow(rank: number, play: Play, value: number, weight: number, adds: 
         // iyc 2026-12-05: the grade pill sits just left of the accuracy
         el("span", { class: `bd-grade ${toneClass(play)}` }, [g || "–"]),
         el("span", { class: `bd-acc ${toneClass(play)}` }, [play.accuracy === null ? "" : `${(play.accuracy * 100).toFixed(2)}%`]),
-        el("strong", { class: "bd-value", title: "The play's oO!ps value on this board" }, [num(value)]),
+        // iyc 2026-12-17: the play's own value is the headline number, what it adds after weighting the small one
+        el("strong", { class: "bd-value", title: "What this play adds to the sum: its value times its weight" }, [adds >= 10 ? num(adds) : adds.toFixed(1)]),
       ]),
       el("div", { class: "bd-weight" }, [`weighted ${Math.round(weight * 100)}%`]),
     ]),
-    el("strong", { class: "bd-adds", title: "What this play adds to the sum: its value times its weight" }, [adds >= 10 ? num(adds) : adds.toFixed(1)]),
+    el("strong", { class: "bd-adds", title: "The play's oO!ps value on this board" }, [num(value)]),
   ]);
   row.setAttribute("role", "button");
   const open = () => root.dispatchEvent(new CustomEvent("oops:inspect-play", { bubbles: true, detail: play }));

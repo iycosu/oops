@@ -12,7 +12,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { loadAlikeLibrary, type AlikeLibrary } from "../data/alike";
 import type { Player } from "../data/player";
 import { predictionKey, type MapAsk } from "../data/predictions";
-import { mostLike, type Candidate, type PpSource } from "../data/trainer";
+import { mostLike, ppGain, type Candidate, type PpPick, type PpSource } from "../data/trainer";
 import { predictionsFor } from "./predictions";
 import { distance, type Alike, type AlikeRule } from "./similar";
 
@@ -113,4 +113,20 @@ function demoAlike(candidates: Candidate[]): AlikeLibrary {
     return { map_hash: c.map_hash, beatmap_id: 1000 + (s % 100000), alike };
   });
   return { rule, maps };
+}
+
+/**
+ * Every predicted map, one entry per map (its mod choice nearest the target), nearest the target first. Unlike the
+ * old list nothing is dropped for being outside the target range or for adding nothing to the total (iyc
+ * 2026-12-17: "can you make it display whatever it finds").
+ */
+export function everyFound(found: { candidate: Candidate; like: PpSource; pp: number | null; stars: number | null }[], best: Map<string, number>, aim: number): PpPick[] {
+  const away = (pp: number) => Math.abs(pp - aim);
+  const perMap = new Map<string, PpPick>();
+  for (const x of found) {
+    if (typeof x.pp !== "number") continue;
+    const was = perMap.get(x.candidate.map_hash);
+    if (!was || away(x.pp) < away(was.pp)) perMap.set(x.candidate.map_hash, { candidate: x.candidate, pp: x.pp, stars: x.stars, gain: ppGain(best, x.candidate.map_hash, x.pp), held: best.get(x.candidate.map_hash) ?? null, like: x.like });
+  }
+  return [...perMap.values()].sort((a, b) => away(a.pp) - away(b.pp));
 }

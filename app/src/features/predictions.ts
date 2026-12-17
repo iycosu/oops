@@ -42,13 +42,14 @@ export async function playPredictionsFor(player: Player, replayHashes: string[])
 export async function shapeOf(player: Player): Promise<PlayerShape | null> {
   if (isTauri()) return loadPlayerShape(player);
   return {
-    aim: { shape: 0.82, misses_made: 412, misses_expected: 502.4, notes_claimed: 61240 },
-    aim_control: { shape: 0.97, misses_made: 133, misses_expected: 137.1, notes_claimed: 22410 },
-    speed: { shape: 1.31, misses_made: 288, misses_expected: 219.8, notes_claimed: 30115 },
-    streams: { shape: 1.12, misses_made: 197, misses_expected: 175.9, notes_claimed: 25800 },
-    spaced_streams: { shape: 0.96, misses_made: 64, misses_expected: 66.7, notes_claimed: 8020 },
-    finger_control: { shape: 1.0, misses_made: 4, misses_expected: 4.2, notes_claimed: 1900 },
-    reading: { shape: 1.04, misses_made: 151, misses_expected: 145.2, notes_claimed: 40310 },
+    // made up; the bands are round 17's table, as the data side is expected to pass them on
+    aim: { shape: 0.82, misses_made: 412, misses_expected: 502.4, notes_claimed: 61240, usual: [0.83, 1.07] },
+    aim_control: { shape: 0.97, misses_made: 133, misses_expected: 137.1, notes_claimed: 22410, usual: [0.88, 1.05] },
+    speed: { shape: 1.31, misses_made: 288, misses_expected: 219.8, notes_claimed: 30115, usual: [0.94, 1.11] },
+    streams: { shape: 1.12, misses_made: 197, misses_expected: 175.9, notes_claimed: 25800, usual: [1.06, 1.7] },
+    spaced_streams: { shape: 0.96, misses_made: 64, misses_expected: 66.7, notes_claimed: 8020, usual: [0.97, 1.63] },
+    finger_control: { shape: 1.0, misses_made: 4, misses_expected: 4.2, notes_claimed: 1900, usual: null, usual_too_few: true },
+    reading: { shape: 1.04, misses_made: 151, misses_expected: 145.2, notes_claimed: 40310, usual: [0.87, 1.03] },
   };
 }
 
