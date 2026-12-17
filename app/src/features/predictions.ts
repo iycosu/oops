@@ -8,6 +8,7 @@
 
 import { isTauri } from "@tauri-apps/api/core";
 import type { Player } from "../data/player";
+import { answerPredictionRequest, type PredictionAnswers, type PredictionAsk } from "../data/prediction-request";
 import {
   loadOwnLearning,
   loadPlayerShape,
@@ -58,6 +59,24 @@ export async function ownLearningOf(player: Player): Promise<OwnLearning | null>
 export async function progressOf(player: Player): Promise<PredictionProgress> {
   if (isTauri()) return loadPredictionProgress(player);
   return { ready: true, plays_done: 1440, plays_total: 3600, history_done: false };
+}
+
+/** The answers to an AI agent's prediction request (iyc 2026-12-17); made-up ones outside the desktop app. */
+export async function answerRequest(player: Player, asks: PredictionAsk[]): Promise<PredictionAnswers | null> {
+  if (isTauri()) return answerPredictionRequest(player, asks);
+  await new Promise((r) => setTimeout(r, 400 + asks.length * 20)); // the wait, as it looks with new maps
+  return {
+    oops_prediction_answers: 1,
+    made_at: Math.floor(Date.now() / 1000),
+    model: "fit-v16 (core 1.0.24)",
+    ready: true,
+    file: "C:\\Users\\you\\AppData\\Roaming\\oops\\prediction-answers.json",
+    maps: asks.map((a, i) =>
+      i % 7 === 5
+        ? { ...a, name: null, reason: "not_in_library" as const }
+        : { ...a, name: `Artist ${i} - Song ${a.map % 100} [Insane]`, prediction: demoPrediction(`map-${a.map}`, a.mods) },
+    ),
+  };
 }
 
 // ---- made-up numbers, for the browser only ----------------------------------------

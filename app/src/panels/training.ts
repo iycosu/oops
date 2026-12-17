@@ -1,5 +1,7 @@
 // The Training tab: a set of maps from the player's own lazer library, chosen
 // by the map's level on each skill against the player's level on it.
+import { PREDICTION_REQUEST_FORMAT, PREDICTION_REQUEST_MARK, PREDICTION_REQUEST_MAX, isPredictionRequest } from "../data/prediction-request";
+import { requestBox, runRequest } from "./prediction-request";
 import { predictionKey } from "../data/predictions";
 import { PREDICT_STEP, SHAPE_POOL, alikeFor, predictedPp, shapePool } from "../features/pp-search";
 import type { Prediction, PredictionProgress } from "../data/predictions";
@@ -703,11 +705,23 @@ function promptsBox(): HTMLElement {
 }
 
 function pasteBox(): HTMLElement {
-  const box = el("textarea", { class: "tr-paste", placeholder: "Paste the session here", value: pasteText });
+  const box = el("textarea", { class: "tr-paste", placeholder: "Paste the session here, or your AI's prediction request", value: pasteText });
   box.spellcheck = false;
-  box.addEventListener("input", () => (pasteText = box.value));
-  const load = el("button", { type: "button", class: "set-button tr-go", textContent: "Load session" });
+  const load = el("button", { type: "button", class: "set-button tr-go", textContent: isPredictionRequest(pasteText) ? "Get predictions" : "Load session" });
+  // an AI agent's prediction request is pasted here too (iyc 2026-12-17): the button says what it will do
+  box.addEventListener("input", () => {
+    pasteText = box.value;
+    load.textContent = isPredictionRequest(pasteText) ? "Get predictions" : "Load session";
+  });
   load.addEventListener("click", () => {
+    if (isPredictionRequest(pasteText)) {
+      const player = currentPlayer();
+      if (!player) return;
+      const text = pasteText;
+      [pasteText, pasteProblem] = ["", ""]; // the box is free for the session that follows
+      void runRequest(player, text, paint);
+      return;
+    }
     try {
       const plan = parsePlan(pasteText);
       held = { raw: pasteText, plan, loaded_at: Math.floor(Date.now() / 1000), ticks: {} };
@@ -732,6 +746,8 @@ function pasteBox(): HTMLElement {
       el("pre", {}, [PASTE_EXAMPLE]),
       el("p", { class: "hint" }, ["Or plain lines, one map per line: a link to the difficulty or its beatmap id, then if you like +HD for mods, x2 for two tries in a row, and a few words on what it is for. A first line without a map is the title."]),
       el("pre", {}, ["Evening set\nhttps://osu.ppy.sh/b/1876015 x2 warm-up\nosu://b/2153914 +HD streams"]),
+      el("p", { class: "hint" }, [`Your AI can also ask for real predictions first, on up to ${PREDICTION_REQUEST_MAX} maps, with a block like this:`]),
+      el("pre", {}, [`{"${PREDICTION_REQUEST_MARK}": ${PREDICTION_REQUEST_FORMAT},\n "maps": [\n  {"map": 1876015},\n  {"map": 2153914, "mods": "HD"}\n ]}`]),
     ]),
   ]);
 }
@@ -739,6 +755,8 @@ function pasteBox(): HTMLElement {
 function sessionView(head: HTMLElement, player: number) {
   loadHeld(player);
   const children: (Node | string)[] = [head, viewSeg()];
+  const request = requestBox(paint); // a prediction request's answers, until closed
+  if (request) children.push(request);
   if (!held) return root.replaceChildren(...children, pasteBox(), promptsBox());
   const plan = held.plan;
   const plays = allPlays();
