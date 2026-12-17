@@ -95,12 +95,13 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
     if (!pr) {
       s.append(hint("No prediction for this map could be made."));
     } else {
-      s.append(marksTable(pr));
-      // the model session's sentences (round 17)
-      s.append(hint("Predicted for you: what your play of a map like this is expected to be, not counting your earlier plays of this map."));
+      // on a map played before, the next attempts are the better guess of the next play, so they come first
+      // (model session round 17; iyc 2026-12-17: "YES"); the model session's sentences under each
       const next = nextAttempts(pr.next_attempts);
-      if (next) s.append(next, hint("Your next attempts: the same, moved by how your earlier plays of this map went and by how much a repeat usually helps."));
-      else {
+      if (next) s.append(next, hint("Your next attempts: the same as below, moved by how your earlier plays of this map went and by how much a repeat usually helps. On a map you have played, this is the better guess of your next play."));
+      s.append(marksTable(pr));
+      s.append(hint("Predicted for you: what your play of a map like this is expected to be, not counting your earlier plays of this map."));
+      if (!next) {
         const line = progressLine(g);
         if (line) s.append(hint("Your next attempts show once every earlier play of this map is worked through."), line);
       }
