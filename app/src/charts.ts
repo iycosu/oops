@@ -981,8 +981,10 @@ export function drawShape(canvas: HTMLCanvasElement, height: number, bars: Shape
 
 /**
  * Your shape as a round chart (iyc 2026-12-17: "can you make this one of the round things"): a spoke per skill, the
- * player's shape as an outline and, where given, the band most players sit in as a shaded ring. Distance from the
- * centre is on a scale where halving and doubling sit the same step either side of 1, drawn as a ring.
+ * player's shape as an outline and, where given, the band most players sit in along each spoke. Further out is
+ * better: fewer misses than your level expects (iyc 2026-12-17: "out side should be performing better than
+ * expected"). Distance from the centre is on a scale where halving and doubling sit the same step either side of
+ * 1, drawn as a ring.
  *
  * It has no upright line: a round chart has no left to right to follow. Pointing near a spoke shows that skill's
  * numbers instead (iyc 2026-12-17: "yes I am ok with that exception").
@@ -992,9 +994,10 @@ export function drawShapeRadar(canvas: HTMLCanvasElement, height: number, bars: 
   const { g, W, H } = fit(canvas, height);
   const [cx, cy] = [W / 2, H / 2 + 4];
   const R = Math.min(W / 2 - 110, H / 2 - 30);
-  const vals = bars.flatMap((b) => [b.value, ...(b.usual ?? [])]);
+  // the radius is read on 1 / made-over-expected, so fewer misses than expected sits further out
+  const vals = bars.flatMap((b) => [b.value, ...(b.usual ?? [])]).map((v) => 1 / v);
   const [lo, hi] = [Math.min(0.67, ...vals) * 0.85, Math.max(1.5, ...vals) * 1.08];
-  const rAt = (v: number) => (Math.log(Math.max(v, lo) / lo) / Math.log(hi / lo)) * R;
+  const rAt = (v: number) => (Math.log(Math.max(1 / v, lo) / lo) / Math.log(hi / lo)) * R;
   const ang = (i: number) => -Math.PI / 2 + (i / bars.length) * Math.PI * 2;
   const at = (i: number, v: number): [number, number] => [cx + Math.cos(ang(i)) * rAt(v), cy + Math.sin(ang(i)) * rAt(v)];
   const ring = (vOf: (b: ShapeBar, i: number) => number) => {
@@ -1009,9 +1012,9 @@ export function drawShapeRadar(canvas: HTMLCanvasElement, height: number, bars: 
   // the grid: rings at 0.5, 1 and 2, and the spokes
   g.strokeStyle = css("--line");
   g.lineWidth = 1;
-  for (const v of [0.5, 0.75, 1.5, 2]) if (v > lo && v < hi) (ring(() => v), g.stroke());
+  for (const v of [0.5, 0.75, 1.5, 2]) if (1 / v > lo && 1 / v < hi) (ring(() => v), g.stroke());
   bars.forEach((_, i) => {
-    const [x, y] = at(i, hi);
+    const [x, y] = at(i, 1 / hi);
     g.beginPath();
     g.moveTo(cx, cy);
     g.lineTo(x, y);
@@ -1032,27 +1035,6 @@ export function drawShapeRadar(canvas: HTMLCanvasElement, height: number, bars: 
   });
   g.lineCap = "butt";
   g.lineWidth = 1;
-  const banded = bars.every((b) => b.usual);
-  if (banded) {
-    g.fillStyle = "rgba(160, 150, 220, 0.22)";
-    ring((b) => b.usual![1]);
-    const inner = new Path2D();
-    bars.forEach((b, i) => {
-      const [x, y] = at(i, b.usual![0]);
-      if (i) inner.lineTo(x, y);
-      else inner.moveTo(x, y);
-    });
-    inner.closePath();
-    const outer = new Path2D();
-    bars.forEach((b, i) => {
-      const [x, y] = at(i, b.usual![1]);
-      if (i) outer.lineTo(x, y);
-      else outer.moveTo(x, y);
-    });
-    outer.closePath();
-    outer.addPath(inner);
-    g.fill(outer, "evenodd");
-  }
   // 1, as your level says
   g.strokeStyle = css("--muted");
   g.setLineDash([4, 4]);
@@ -1088,7 +1070,7 @@ export function drawShapeRadar(canvas: HTMLCanvasElement, height: number, bars: 
   // the key
   g.textAlign = "left";
   g.font = "12px sans-serif";
-  const key: [string, string][] = [[css("--accent"), "You"], [css("--muted"), "1: as your level says"], ...(bars.some((b) => b.usual) ? [[bandColour, bandLabel] as [string, string]] : [])];
+  const key: [string, string][] = [[css("--accent"), "You (further out: fewer misses than your level expects)"], [css("--muted"), "1: as your level says"], ...(bars.some((b) => b.usual) ? [[bandColour, bandLabel] as [string, string]] : [])];
   key.forEach(([c, t], k) => {
     g.fillStyle = c;
     g.fillRect(8, 10 + k * 18, 10, 10);

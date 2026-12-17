@@ -159,7 +159,7 @@ export function progressLine(g: PredictionProgress | null): HTMLElement | null {
 export function shapeSection(shape: PlayerShape | null, learning: OwnLearning | null, names: Map<string, string>, g: PredictionProgress | null): HTMLElement | null {
   if (!shape && !learning) return null;
   const parts: (Node | string)[] = [el("h2", {}, ["Your shape"])];
-  parts.push(el("p", { class: "hint" }, ["For predictions only: this is not a level or a score. Per skill, the misses you made over the misses your level would expect on the notes that skill claims. 1 is as your level says. Read each skill against the shaded band, where 11 of the 13 players oO!ps was built on sit: on Streams and Spaced streams nearly every player is over 1. Getting better over time does not show here, only how uneven the skills are."]));
+  parts.push(el("p", { class: "hint" }, ["For predictions only: this is not a level or a score. Per skill, the misses you made over the misses your level would expect on the notes that skill claims. 1 is as your level says; on the chart, further out means fewer misses than expected. Read each skill against its band, where 11 of the 13 players oO!ps was built on sit: on Streams and Spaced streams nearly every player is over 1, so the band sits inside the dashed ring there. Getting better over time does not show here, only how uneven the skills are."]));
   if (shape) {
     const order = [...names.keys()].filter((id) => shape[id]).concat(Object.keys(shape).filter((id) => !names.has(id)));
     // the graphic (iyc 2026-12-17); drawn once the canvas is on the page
