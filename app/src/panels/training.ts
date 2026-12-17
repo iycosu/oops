@@ -1,5 +1,8 @@
 // The Training tab: a set of maps from the player's own lazer library, chosen
 // by the map's level on each skill against the player's level on it.
+import type { Prediction, PredictionProgress } from "../data/predictions";
+import { askKey, predictionsFor, progressOf } from "../features/predictions";
+import { ACCURACY_NOTE, EXPECTED, PREDICTED, progressLine } from "./prediction";
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
@@ -210,9 +213,21 @@ async function fill(picks: Pick[], log: boolean) {
   } catch (err) {
     note = `The maps are chosen, but what to expect from them could not be worked out: ${err}`;
   }
+  // the predictions for these maps, asked on demand for the candidates only (iyc 2026-12-17)
+  try {
+    const asks = picks.map((p) => ({ map_hash: p.candidate.map_hash, mods: p.candidate.mods }));
+    const [got, g] = await Promise.all([predictionsFor(player, asks), progressOf(player)]);
+    got?.forEach((v, k) => predicted.set(k, v));
+    predictionProgress = g;
+  } catch {
+    // no predictions: the cards show what they showed before
+  }
   busy = false;
   paint();
 }
+
+const predicted = new Map<string, Prediction>(); // the predictions asked for the set's maps
+let predictionProgress: PredictionProgress | null = null; // the history's progress, for the line under the set
 
 const boardName = (id: string) => levels?.board_list.find((b) => b.id === id)?.name ?? id;
 
@@ -235,7 +250,28 @@ function card(p: Pick, i: number, library: Map<string, LibraryMap>): HTMLElement
     el("div", { class: "tr-head" }, [el("span", { class: "tr-n" }, [String(i + 1)]), el("div", { class: "tr-name" }, [title, el("span", { class: "tr-facts" }, [facts])]), el("span", { class: "tr-mods" }, [modName(p.candidate.mods)]), again]),
     el("p", { class: "tr-for" }, ["For ", el("strong", {}, [boardName(p.board)])]),
     el("dl", { class: "tr-rows" }, rows.flatMap(([k, v]) => [el("dt", {}, [k]), el("dd", {}, [v])])),
+    ...cardPrediction(predicted.get(askKey({ map_hash: p.candidate.map_hash, mods: p.candidate.mods }))),
   ]);
+}
+
+/** The card's prediction, side by side, with the next attempts when the core gives them (iyc 2026-12-17). */
+function cardPrediction(pr: Prediction | undefined): HTMLElement[] {
+  if (!pr) return [];
+  const e = pr.expected_at_these_levels;
+  const f = pr.predicted_for_this_player;
+  const row = (k: string, a: string, b: string) => [el("dt", {}, [k]), el("dd", {}, [a]), el("dd", { class: "tr-pred-you" }, [b])];
+  const out: HTMLElement[] = [
+    el("dl", { class: "tr-rows tr-pred" }, [
+      el("dt", { class: "tr-pred-h" }, ["Prediction"]), el("dd", { class: "tr-pred-h" }, [EXPECTED]), el("dd", { class: "tr-pred-h tr-pred-you" }, [PREDICTED]),
+      ...row("Accuracy", `${e.accuracy.toFixed(2)}%`, `${f.accuracy.toFixed(2)}%`),
+      ...row("Misses", e.misses.toFixed(1), f.misses.toFixed(1)),
+      ...row("UR", e.ur?.toFixed(1) ?? "—", f.ur?.toFixed(1) ?? "—"),
+    ]),
+  ];
+  if (pr.next_attempts?.length) {
+    out.push(el("p", { class: "tr-next" }, ["Your next plays: ", pr.next_attempts.map((a) => `${a.accuracy.toFixed(1)}%`).join(", then "), `, with ${pr.next_attempts[0].misses.toFixed(1)} misses on the first.`]));
+  }
+  return out;
 }
 
 /** The player's best pp on each map, from the plays oO!ps has. */
@@ -873,6 +909,9 @@ function paint() {
   if (set.length) {
     const library = new Map(data.library.map((m) => [m.map_hash, m]));
     children.push(el("div", { class: "tr-set" }, set.map((p, i) => card(p, i, library))));
+    const line = progressLine(predictionProgress);
+    if (line) children.push(line);
+    if (set.some((p) => predicted.has(askKey({ map_hash: p.candidate.map_hash, mods: p.candidate.mods })))) children.push(el("p", { class: "hint" }, [`The prediction is made before you play, for these maps only. ${ACCURACY_NOTE}`]));
     children.push(skipNote());
     children.push(el("p", { class: "hint" }, ["A map's level is what a play that loses nothing on it is worth, so it sits well above your own level. \"As expected\" is what the model expects of you there; a play worth more than your level moves the level up."]));
   }
