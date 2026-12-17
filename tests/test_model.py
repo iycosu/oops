@@ -345,3 +345,12 @@ def test_an_older_models_cached_maps_are_removed_and_nothing_else(tmp_path):
     old[0].mkdir()
     status, out = call("levels", "--plays", str(tmp_path / "plays.json"), "--cache", str(cache)) if (tmp_path / "plays.json").write_text(json.dumps({"plays": [], "facts": {}, "as_of": None})) else (None, None)
     assert out["ok"] and out["old_caches_removed"] == 1 and not old[0].exists()
+
+
+def test_version_passes_on_the_rule_for_how_alike_two_maps_are():
+    """The similar map hotkey applies the release's rule as written (iyc 2026-12-09), so `version` hands it
+    over exactly as boards.json has it: nothing added, nothing left out."""
+    code, out = call("version")
+    assert code == 0
+    boards = json.loads((ROOT / "core" / "release" / "fit-v16" / "boards.json").read_text(encoding="utf-8"))
+    assert out["map_alike"] == boards["map_alike"] and out["map_alike"]["level_boards"]
