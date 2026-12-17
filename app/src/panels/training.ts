@@ -6,7 +6,7 @@ import { predictionKey } from "../data/predictions";
 import { PREDICT_STEP, SHAPE_POOL, alikeFor, predictedPp, shapePool } from "../features/pp-search";
 import type { Prediction, PredictionProgress } from "../data/predictions";
 import { askKey, predictionsFor, progressOf } from "../features/predictions";
-import { ACCURACY_NOTE, EXPECTED, PREDICTED, progressLine } from "./prediction";
+import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, progressLine } from "./prediction";
 import { areasAtThreshold, latestCheckin, loadCheckins, today, type Checkin } from "../data/checkins";
 import { termLink } from "../data/glossary";
 import { osuButton, osuLegend } from "../osu-link";
@@ -275,6 +275,7 @@ function cardPrediction(pr: Prediction | undefined): HTMLElement[] {
       ...row("Accuracy", `${e.accuracy.toFixed(2)}%`, `${f.accuracy.toFixed(2)}%`),
       ...row("Misses", e.misses.toFixed(1), f.misses.toFixed(1)),
       ...row("UR", e.ur?.toFixed(1) ?? "—", f.ur?.toFixed(1) ?? "—"),
+      ...(typeof e.pp === "number" && typeof f.pp === "number" ? row("pp", String(Math.round(e.pp)), String(Math.round(f.pp))) : []),
     ]),
   ];
   if (pr.next_attempts?.length) {
@@ -476,7 +477,7 @@ function ppResults(): HTMLElement {
     { key: "length", label: "Length", n: true },
     ...(ppByPrediction
       ? [
-          { key: "pp" as PpKey, label: "Predicted pp", n: true, title: "The pp of the score predicted for you on this map" },
+          { key: "pp" as PpKey, label: "Predicted pp", n: true, title: "The pp of the score the model expects for you: osu!'s formula on the predicted counts. It reads a little high against your average pp there, and is an estimate, not official pp." },
           { key: "full" as PpKey, label: "Full combo pp", n: true, title: `A full combo at ${(ppAccuracy * 100).toFixed(1)}%, the middle accuracy of your best pp plays` },
         ]
       : [{ key: "pp" as PpKey, label: "pp", n: true, title: `A full combo at ${(ppAccuracy * 100).toFixed(1)}%, the middle accuracy of your best pp plays` }]),
@@ -986,7 +987,7 @@ function paint() {
     children.push(el("div", { class: "tr-set" }, set.map((p, i) => card(p, i, library))));
     const line = progressLine(predictionProgress);
     if (line) children.push(line);
-    if (set.some((p) => predicted.has(askKey({ map_hash: p.candidate.map_hash, mods: p.candidate.mods })))) children.push(el("p", { class: "hint" }, [`The prediction is made before you play, for these maps only. ${ACCURACY_NOTE}`]));
+    if (set.some((p) => predicted.has(askKey({ map_hash: p.candidate.map_hash, mods: p.candidate.mods })))) children.push(el("p", { class: "hint" }, [`The prediction is made before you play, for these maps only. ${ACCURACY_NOTE} ${PP_NOTE}`]));
     children.push(skipNote());
     children.push(el("p", { class: "hint" }, ["A map's level is what a play that loses nothing on it is worth, so it sits well above your own level. \"As expected\" is what the model expects of you there; a play worth more than your level moves the level up."]));
   }

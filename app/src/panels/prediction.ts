@@ -20,6 +20,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 export const EXPECTED = "Expected at these levels";
 export const PREDICTED = "Predicted for you";
 export const ACCURACY_NOTE = "Accuracy here counts notes only, not slider ends or ticks, so it sits a little apart from the score screen's.";
+export const PP_NOTE = "The pp of the expected score is osu!'s formula run on the expected counts: it reads a little high against your average pp on the map, and like all pp here it is an estimate, not official pp.";
+/** What the screens say while a player has too few plays for predictions (app session, Dec 17). */
+export const TOO_FEW = "Predictions start once you have 50 complete plays.";
 
 /** An expected count (not a whole number) or a played one. */
 const count = (v: number, played = false) => (played ? String(Math.round(v)) : v.toFixed(1));
@@ -35,12 +38,15 @@ const ROWS: Row[] = [
   { label: "UR", get: (m) => m.ur, text: (v) => v.toFixed(1) },
   { label: "Slider ends dropped", get: (m) => m.tails_dropped, text: count },
   { label: "Slider ticks missed", get: (m) => m.ticks_missed, text: count },
+  // the pp of the score the model expects (iyc 2026-12-17, "option 1 for now"): only on predictions made on demand
+  { label: "pp of the expected score", get: (m) => (typeof m.pp === "number" ? m.pp : null), text: (v) => String(Math.round(v)), higherIsBetter: true },
 ];
 
 /** A map without sliders has no slider rows. */
 function rowsFor(sides: Marks[]): Row[] {
   const sliders = sides.some((m) => m.tails_dropped > 0 || m.ticks_missed > 0);
-  return ROWS.filter((r) => sliders || !r.label.startsWith("Slider"));
+  const pp = sides.some((m) => typeof m.pp === "number");
+  return ROWS.filter((r) => (sliders || !r.label.startsWith("Slider")) && (pp || !r.label.startsWith("pp")));
 }
 
 function difference(r: Row, played: number, predicted: number): HTMLElement {

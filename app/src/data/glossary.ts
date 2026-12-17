@@ -182,6 +182,8 @@ export const TERMS: Term[] = [
     text: [
       "Two guesses at a play before it is made, shown side by side. \"Expected at these levels\" is what a player at your levels would get on the map. \"Predicted for you\" is the same, made with your own numbers from your plays: where you miss more or less than your levels say, and how your timing runs.",
       "A prediction is made before the play, so it knows nothing about how the play went. Counts are expected counts, so they are not whole numbers (9.7 misses). A prediction is not a score or a level and moves neither.",
+      "Where a prediction shows pp, it is the pp of the score the model expects: osu!'s formula run once on the expected counts. It reads a little high against your average pp on the map, because a bad play loses more pp than a good one gains. Like all pp in the app, it is an estimate, not official pp.",
+      "Predictions start once you have 50 complete plays. On a long history the app works through your older plays in the background, newest first, which can take an hour or more; the top bar shows how far it has got.",
     ],
   },
   {

@@ -11,7 +11,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { loadAlikeLibrary, type AlikeLibrary } from "../data/alike";
 import type { Player } from "../data/player";
-import { predictionKey, type MapAsk, type Marks } from "../data/predictions";
+import { predictionKey, type MapAsk } from "../data/predictions";
 import { mostLike, type Candidate, type PpSource } from "../data/trainer";
 import { predictionsFor } from "./predictions";
 import { distance, type Alike, type AlikeRule } from "./similar";
@@ -80,9 +80,9 @@ export async function predictedPp(player: Player, items: { ask: MapAsk; fullComb
   for (const x of items) {
     const k = predictionKey(x.ask);
     const p = got.get(k);
-    const pp = (p?.predicted_for_this_player as (Marks & { pp?: number }) | undefined)?.pp;
+    const pp = p?.predicted_for_this_player.pp;
     // outside the desktop app: a made-up share of the full combo's pp, to show how the list looks
-    out.set(k, typeof pp === "number" ? pp : isTauri() || !p ? null : Math.round(x.fullComboPp * (0.7 + (seed(k) % 25) / 100)));
+    out.set(k, isTauri() ? (typeof pp === "number" ? pp : null) : p ? Math.round(x.fullComboPp * (0.7 + (seed(k) % 25) / 100)) : null);
   }
   return out;
 }

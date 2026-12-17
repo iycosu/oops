@@ -7,7 +7,7 @@ import { askKey, playPredictionsFor, predictionsFor, progressOf } from "../featu
 import { currentPlayer } from "./player";
 import { BOARDS } from "../data/worth";
 import { bySkillOn } from "./by-skill";
-import { ACCURACY_NOTE, bySkillTable, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
+import { ACCURACY_NOTE, PP_NOTE, TOO_FEW, bySkillTable, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
 
 function box(id: string): HTMLElement {
   const s = document.createElement("section");
@@ -37,7 +37,8 @@ export function playPredictionBox(p: Play): HTMLElement {
   if (!player || !p.replay_hash) return s;
   void (async () => {
     const [got, g] = await Promise.all([playPredictionsFor(player, [p.replay_hash]).catch(() => null), progressOf(player).catch(() => null)]);
-    if (!g?.ready || !s.isConnected) return;
+    if (!g || !s.isConnected) return;
+    if (!g.ready) return tooFew(s, "Predicted and played");
     const pp = got?.get(p.replay_hash);
     s.append(h2("Predicted and played"));
     if (!pp) {
@@ -68,7 +69,8 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
   if (!player || !p.map_hash) return s;
   void (async () => {
     const g = await progressOf(player).catch(() => null);
-    if (!g?.ready || !s.isConnected) return;
+    if (!g || !s.isConnected) return;
+    if (!g.ready) return tooFew(s, "Predicted for your next play");
     s.append(h2("Predicted for your next play"));
     if (mods === null) {
       s.append(hint("No prediction for mods with their own settings, such as a changed speed."));
@@ -94,9 +96,15 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
       if (skills) s.append(skills);
       const limits = pastLimits(pr);
       if (limits) s.append(limits);
-      s.append(hint(ACCURACY_NOTE));
+      s.append(hint(typeof pr.predicted_for_this_player.pp === "number" ? `${ACCURACY_NOTE} ${PP_NOTE}` : ACCURACY_NOTE));
     }
     s.hidden = false;
   })();
   return s;
+}
+
+/** A new player's box: why it is empty. */
+function tooFew(s: HTMLElement, title: string) {
+  s.append(h2(title), hint(TOO_FEW));
+  s.hidden = false;
 }
