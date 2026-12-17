@@ -600,6 +600,24 @@ async fn predict_maps(app: tauri::AppHandle, user_id: i64, maps: Vec<(String, St
     oops_core_runner::predict_maps(&scoring_core(&app)?, &open_db(&app)?, user_id, &[&osu, &archive], &data.join("work"), &data.join("model-cache"), &maps, by_skill)
 }
 
+/// The file the answers to a prediction request are written to, in the app's data folder, where an AI agent
+/// with read access finds them. Each request replaces the one before.
+const PREDICTION_ANSWERS_FILE: &str = "prediction-answers.json";
+
+/// Real predictions for a short list of maps an AI agent asked for (iyc 2026-12-17), by beatmap id and mods.
+/// The answers are returned and also written to `prediction-answers.json` in the app's data folder.
+#[tauri::command]
+async fn prediction_request(app: tauri::AppHandle, user_id: i64, maps: Vec<(i64, String)>) -> Result<Value, String> {
+    let data = store::data_dir(&app)?;
+    let (archive, osu) = (data.join("archive"), lazer::osu_folder(&app)?);
+    let mut answers = oops_core_runner::prediction_request(&scoring_core(&app)?, &open_db(&app)?, user_id, &[&osu, &archive], &data.join("work"), &data.join("model-cache"), &maps, now())?;
+    let file = data.join(PREDICTION_ANSWERS_FILE);
+    let text = serde_json::to_string_pretty(&answers).map_err(|e| e.to_string())?;
+    std::fs::write(&file, text).map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    answers["file"] = file.to_string_lossy().into_owned().into();
+    Ok(answers)
+}
+
 /// The player's shape (a description for a player's page); null when there is none yet.
 #[tauri::command]
 async fn player_shape(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
@@ -813,6 +831,7 @@ pub fn run() {
             prediction_progress,
             play_predictions,
             predict_maps,
+            prediction_request,
             player_shape,
             own_learning,
             trainer_estimate,

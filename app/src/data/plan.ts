@@ -28,7 +28,7 @@ export const PLAN_FORMAT = 1;
 export const PLAN_MAX_TRIES = 100;
 
 const text = (v: unknown, most = 300) => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, most) : "");
-const cleanMods = (v: unknown) => {
+export const cleanMods = (v: unknown) => {
   const m = text(v, 40).toUpperCase().replace(/^\+/, "");
   return m === "NM" || m === "NONE" || m === "NOMOD" || m === "NO MODS" ? "" : m.replace(/[^A-Z0-9 .]/g, "").trim();
 };

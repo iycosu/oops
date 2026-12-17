@@ -1277,6 +1277,41 @@ pub fn predict_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, fold
     Ok(got["results"].clone())
 }
 
+/// The format number of the answers to a prediction request (the block and file an AI agent reads).
+pub const PREDICTION_ANSWERS_FORMAT: i64 = 1;
+/// The most maps one request may name (iyc 2026-12-17: "100 maps cap").
+pub const PREDICTION_REQUEST_MAX: usize = 100;
+
+/// The answers to a list of maps an AI agent asked real predictions for (iyc 2026-12-17), by beatmap id and
+/// mods ("" or "HDDT"), in the order asked. Every map gets a row: its prediction, or the reason there is
+/// none ("not_in_library": osu! does not have the map on this PC; "no_prediction": its file is gone or the
+/// model does not score it under these mods; "not_ready": the player has no own numbers yet).
+pub fn prediction_request(core: &Core, conn: &oops_db::Connection, owner_id: i64, folders: &[&Path], work_folder: &Path, cache_folder: &Path, asked: &[(i64, String)], now: i64) -> Result<Value, String> {
+    if asked.len() > PREDICTION_REQUEST_MAX {
+        return Err(format!("That is {} maps; the most one request can name is {PREDICTION_REQUEST_MAX}.", asked.len()));
+    }
+    let v = core.version()?;
+    let ready = oops_db::own_numbers(conn, owner_id, &stamp_of(&v)?)?.is_some();
+    let ids: Vec<i64> = asked.iter().map(|(id, _)| *id).collect();
+    let found = oops_db::library_by_beatmap_ids(conn, &ids)?;
+    let of = |id: i64| found.iter().find(|(i, _, _)| *i == id);
+    let maps: Vec<(String, String, String)> = asked.iter().filter_map(|(id, mods)| Some((of(*id)?.1.clone(), mods.clone(), String::new()))).collect();
+    let got = if ready && !maps.is_empty() { predict_maps(core, conn, owner_id, folders, work_folder, cache_folder, &maps, false)? } else { Value::Null };
+    let rows: Vec<Value> = asked
+        .iter()
+        .map(|(id, mods)| {
+            let mut row = serde_json::json!({ "map": id, "mods": mods, "name": of(*id).and_then(|f| f.2.clone()) });
+            let prediction = of(*id).and_then(|f| got.as_array()?.iter().find(|r| r["id"][0] == f.1.as_str() && r["id"][1] == mods.as_str())).map(|r| &r["prediction"]).filter(|p| p.is_object());
+            match prediction {
+                Some(p) => row["prediction"] = p.clone(),
+                None => row["reason"] = if of(*id).is_none() { "not_in_library" } else if !ready { "not_ready" } else { "no_prediction" }.into(),
+            }
+            row
+        })
+        .collect();
+    Ok(serde_json::json!({ "oops_prediction_answers": PREDICTION_ANSWERS_FORMAT, "made_at": now, "model": v["stamp_text"], "ready": ready, "maps": rows }))
+}
+
 /// What a repeat of a map is worth to this player against the average. Null until the whole history has
 /// been worked through (the model session, 2026-12-17: it is right only then).
 pub fn own_learning(core: &Core, conn: &oops_db::Connection, owner_id: i64, work_folder: &Path) -> Result<Value, String> {
@@ -1703,6 +1738,8 @@ mod tests {
         assert_eq!((off.did, off.ready, off.plays_done, off.plays_total, off.history_done), ("off", false, 0, n as i64, false));
         assert!(predict_maps(&core, &conn, me, &[&data], &dir, &cache, &[(plays[0].map_hash.clone().unwrap(), String::new(), String::new())], false).unwrap().is_null());
         assert!(player_shape(&core, &conn, me).unwrap().is_null() && own_learning(&core, &conn, me, &dir).unwrap().is_null());
+        let unready = prediction_request(&core, &conn, me, &[&data], &dir, &cache, &[(9, String::new())], 5).unwrap();
+        assert!(unready["ready"] == false && unready["maps"][0]["reason"] == "not_in_library");
 
         // switched on for the test, with the own numbers made again after 2 plays and blocks of 2
         unsafe { std::env::set_var("OOPS_PREDICTION_TEST", "2,2") };
@@ -1766,6 +1803,19 @@ mod tests {
             assert!(r["prediction"]["expected_at_these_levels"]["by_skill"].is_object());
         }
         assert!(own_learning(&core, &conn, me, &dir).unwrap()["accuracy"].is_f64());
+
+        // a list of maps an AI agent asked for, by beatmap id: every map asked gets a row, in order, with a prediction or the reason
+        let hash = plays[0].map_hash.clone().unwrap();
+        conn.execute("INSERT INTO library (map_hash, beatmap_id, artist, title, difficulty_name, status) VALUES (?1, 4242, 'An artist', 'A title', 'Hard', 1)", [&hash]).unwrap();
+        conn.execute("INSERT INTO library (map_hash, beatmap_id, status) VALUES (?1, 4343, 1)", ["f".repeat(64)]).unwrap();
+        let asked = [(4242, String::new()), (9, String::new()), (4242, "HD".to_string()), (4343, String::new())];
+        let answers = prediction_request(&core, &conn, me, &[&data], &dir, &cache, &asked, 5).unwrap();
+        assert!(answers["oops_prediction_answers"] == 1 && answers["ready"] == true && answers["made_at"] == 5 && answers["model"].as_str().unwrap().contains("fit v"));
+        let answered = answers["maps"].as_array().unwrap();
+        assert_eq!(answered.iter().map(|r| (r["map"].as_i64().unwrap(), r["reason"].as_str().unwrap_or("")) ).collect::<Vec<_>>(), [(4242, ""), (9, "not_in_library"), (4242, ""), (4343, "no_prediction")]);
+        assert!(answered[0]["name"] == "An artist - A title [Hard]" && answered[0]["prediction"]["key"][1] == "NM" && answered[2]["prediction"]["key"][1] == "HD");
+        assert_ne!(answered[0]["prediction"]["predicted_for_this_player"], answered[2]["prediction"]["predicted_for_this_player"]);
+        assert!(prediction_request(&core, &conn, me, &[&data], &dir, &cache, &vec![(1, String::new()); 101], 5).unwrap_err().contains("101 maps"));
 
         // two new plays come in: they are predicted with the numbers as they stood, and only then do the numbers move on
         conn.execute("UPDATE own_numbers SET newest_date = ?1, own = ?2", (plays[2].date, before.to_string())).unwrap();
