@@ -4,6 +4,7 @@
 // Inspector (a timeline along the map, the playfield around one note, every
 // value of that note), filled with what happened in this play.
 
+import { mapPredictionBox, playPredictionBox } from "./prediction-boxes";
 import {
   Inspect,
   InspectNote,
@@ -1531,6 +1532,7 @@ function playView(): Node[] {
   ]);
   return [
     summary(),
+    playPredictionBox(play!), // predicted and played (iyc 2026-12-17)
     el("section", { class: "ci-sub" }, [
       el("div", { class: "pi-nav" }, [
         el("h2", {}, ["The whole play"]),
@@ -2148,6 +2150,7 @@ function mapView(): Node[] {
         ]),
       ]),
       el("div", { class: "pi-side" }, [
+        mapPredictionBox(p, mapOnly ? aloneMods : null), // the next play's prediction (iyc 2026-12-17)
         el("section", { class: "ci-sub" }, [
           el("h2", {}, [`Your plays of this map (${same.length})`]),
           el("div", { class: "pi-scroll tall" }, [

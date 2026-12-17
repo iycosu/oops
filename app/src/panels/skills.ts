@@ -1,6 +1,10 @@
 // The Skills tab: a sidebar of skills, a time range, and a page of graphs per
 // skill. General's page is every skill's level over time. Every number on the
 // skill pages is worked out by the model's core; this file only draws.
+import type { Player } from "../data/player";
+import type { OwnLearning, PlayerShape, PredictionProgress } from "../data/predictions";
+import { ownLearningOf, progressOf, shapeOf } from "../features/predictions";
+import { progressLine, shapeSection } from "./prediction";
 import { drawArComfort, drawLanding, drawLimit, drawRows, drawShares, drawTime, type ArChartCurve, type LimitLine, type Spot, type TimeSeries } from "../charts";
 import { keepPlace, recordPlace } from "../nav";
 import { css } from "../draw";
@@ -640,6 +644,13 @@ function paint() {
   }
   if (page !== "general") main.append(el("p", { class: "hint sk-usual" }, [usual]));
   if (page === "general") {
+    // the player's shape and own learning: for predictions only, not a level (iyc 2026-12-17)
+    const shape = shapeSection(prediction.shape, prediction.learning, new Map(skills.map((b) => [b.id, b.name])), prediction.progress);
+    if (shape) main.append(shape);
+    else {
+      const line = progressLine(prediction.progress);
+      if (line) main.append(line);
+    }
     const out = leftOut(l);
     if (out) main.append(out);
     if (l.stamp) main.append(el("p", { class: "hint" }, [`Model ${l.stamp.model}, core ${l.stamp.core_version}.`]));
@@ -708,6 +719,20 @@ async function refresh() {
   }
   paint();
   refreshStats();
+  refreshPrediction(player);
+}
+
+const prediction: { shape: PlayerShape | null; learning: OwnLearning | null; progress: PredictionProgress | null } = { shape: null, learning: null, progress: null };
+
+async function refreshPrediction(player: Player) {
+  try {
+    const progress = await progressOf(player);
+    const [shape, learning] = progress.ready ? await Promise.all([shapeOf(player), ownLearningOf(player)]) : [null, null];
+    Object.assign(prediction, { shape, learning, progress });
+  } catch {
+    Object.assign(prediction, { shape: null, learning: null, progress: null });
+  }
+  paint();
 }
 
 export function initSkills(panel: HTMLElement) {

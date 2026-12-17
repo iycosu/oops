@@ -1,0 +1,42 @@
+/* The predictions (iyc 2026-12-17), drawn on the Play inspector, the Training cards and the Skills page. */
+
+.pr-section h2 { margin-top: 0; }
+.pr-section .pr-learning-h { margin-top: 18px; }
+.pr-table { width: auto; }
+#pi-map-predicted .pr-table { width: 100%; }
+.pr-shape { font-weight: 600; }
+.pr-table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin: 4px 0 8px; }
+.pr-table th, .pr-table td { padding: 3px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.pr-table th.n, .pr-table td.n { text-align: right; }
+.pr-table thead th { font-size: 12px; font-weight: 500; color: var(--muted); }
+.pr-table tbody th { font-weight: 400; }
+.pr-played { font-weight: 600; }
+.pr-better { color: var(--band-green); }
+.pr-worse { color: var(--band-red); }
+.pr-head { display: block; margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+.pr-limits ul { margin: 2px 0 6px; padding-left: 18px; font-size: 13px; }
+.pr-unsure { color: var(--warn); }
+.pr-learning { max-width: 320px; }
+.pr-progress { color: var(--warn); }
+
+/* the history's progress in the top bar, quieter than the judging pill beside it */
+#top-predict {
+  margin-left: auto;
+  padding: 4px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  align-self: center;
+}
+#top-predict[hidden] { display: none; }
+#top-predict:not([hidden]) + #top-judge { margin-left: 8px; }
+#top-predict:not([hidden]) ~ .tab-end { margin-left: 12px; }
+
+/* Training: the prediction under each card's rows, three columns */
+.tr-pred { grid-template-columns: 1fr auto auto; margin-top: 10px; }
+.tr-pred .tr-pred-h { font-size: 12px; color: var(--muted); }
+.tr-pred-you { font-weight: 600; }
+.tr-next { margin: 6px 0 0 32px; font-size: 13px; color: var(--muted); }

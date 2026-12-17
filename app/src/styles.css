@@ -3,7 +3,7 @@
  *
  * Where a rule goes: in the file of the screen it belongs to (its class prefix says which: ci- check-in,
  * pi- Play inspector, sk- Skills, bd- Top plays, tr- Training, st- Strain, sb- tables of plays, pl- player,
- * gl- Glossary, set- and cs- Settings). Only something every screen shares goes in base.css.
+ * gl- Glossary, set- and cs- Settings, pr- the predictions drawn on several screens). Only something every screen shares goes in base.css.
  * New rules are added at the end of their screen's file. Keeping screens apart is what lets two people
  * (or two sessions) change styles at the same time without colliding.
  *
@@ -21,3 +21,4 @@
 @import "./styles/training.css";
 @import "./styles/strain.css";
 @import "./styles/source.css";
+@import "./styles/predictions.css";
