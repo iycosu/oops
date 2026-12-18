@@ -61,3 +61,7 @@
 /* Skills: your shape as a graphic (iyc 2026-12-17) */
 .pr-shape-box { max-width: 720px; margin: 6px 0 10px; }
 .pr-shape-graph { width: 100%; display: block; }
+
+/* a prediction for mods with their own settings: low confidence (iyc 2026-12-17) */
+.pr-low { margin: 4px 0 8px; padding: 6px 10px; font-size: 13px; color: var(--text); background: var(--alert-bg); border-left: 3px solid var(--warn); border-radius: 4px; }
+.pr-low strong { color: var(--warn); }

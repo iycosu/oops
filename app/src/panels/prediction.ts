@@ -124,6 +124,16 @@ export function nextAttempts(list: NextAttempt[] | undefined): HTMLElement | nul
   ]);
 }
 
+/**
+ * The low confidence mark (iyc 2026-12-17: "show it with a low confidence indicator"): a prediction for mods whose
+ * settings change the speed, or other mod settings, is outside what the model was built and checked on.
+ */
+export function lowConfidence(p: Prediction): HTMLElement | null {
+  if (!p.low_confidence) return null;
+  const why = p.low_confidence === "changed_speed" ? "the model was not built on plays at a changed speed, and nothing has checked its predictions there" : "the model was not built on plays with these mod settings, and nothing has checked its predictions there";
+  return el("p", { class: "pr-low" }, [el("strong", {}, ["Low confidence"]), `: ${why}. Take these numbers as a rough guide.`]);
+}
+
 /** Complete plays a player needs before predictions start (app session, Dec 17). */
 export const PLAYS_NEEDED = 50;
 
