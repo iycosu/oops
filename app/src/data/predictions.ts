@@ -69,6 +69,13 @@ export interface Prediction {
   predicted_for_this_player: Marks;
   notes_past_limits: Record<string, PastLimit>;
   /**
+   * Only on a prediction for mods with their own settings: "changed_speed" (a speed other than the mod's
+   * own) or "mod_settings" (any other setting). The model was never fitted or graded on such plays, so the
+   * numbers are outside what it was built on. Show the prediction with a low confidence mark (iyc 2026-12-17:
+   * "show it with a low confidence indicator"). Not there for plain mods. Such a prediction has no pp.
+   */
+  low_confidence?: "changed_speed" | "mod_settings";
+  /**
    * Only there when every earlier complete play of this map and mods has its played less predicted stored
    * (so not while the history is still being worked through). Empty earlier attempts still give the list.
    */

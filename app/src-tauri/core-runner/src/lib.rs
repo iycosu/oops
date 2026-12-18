@@ -1233,6 +1233,18 @@ pub fn prediction_step(core: &Core, conn: &mut oops_db::Connection, owner_id: i6
     Ok(progress_of(&plays, true, true, "block"))
 }
 
+/// Mark a prediction made for mods with their own settings as low confidence (iyc 2026-12-17 19:04: "show it
+/// with a low confidence indicator"). The fit never saw a changed speed, and nothing has graded the call
+/// there (the model session, the same evening), so the numbers are outside what the model was built on.
+/// `low_confidence` is "changed_speed" when the settings change the speed, "mod_settings" for any other
+/// setting; a prediction for plain mods does not get the field. The settings are the third part of the key.
+fn mark_low_confidence(prediction: &mut Value) {
+    let settings = prediction["key"][2].as_str().unwrap_or("").to_string();
+    if !settings.is_empty() && prediction.is_object() {
+        prediction["low_confidence"] = if settings.contains("speed_change") { "changed_speed" } else { "mod_settings" }.into();
+    }
+}
+
 /// Predicted and played for these plays, as stored: [{replay_hash, predicted, played}]. A play with no stored
 /// prediction is left out. Null while there are no own numbers.
 pub fn play_predictions(core: &Core, conn: &oops_db::Connection, owner_id: i64, replay_hashes: &[String]) -> Result<Value, String> {
@@ -1243,7 +1255,11 @@ pub fn play_predictions(core: &Core, conn: &oops_db::Connection, owner_id: i64, 
     let parse = |t: &Option<String>| t.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok());
     Ok(oops_db::predictions(conn, &stamp, replay_hashes)?
         .iter()
-        .filter_map(|(hash, _, predicted, played, _)| Some(serde_json::json!({ "replay_hash": hash, "predicted": parse(predicted)?, "played": parse(played)? })))
+        .filter_map(|(hash, _, predicted, played, _)| {
+            let mut predicted = parse(predicted)?;
+            mark_low_confidence(&mut predicted);
+            Some(serde_json::json!({ "replay_hash": hash, "predicted": predicted, "played": parse(played)? }))
+        })
         .collect())
 }
 
@@ -1311,8 +1327,11 @@ pub fn predict_maps(core: &Core, conn: &oops_db::Connection, owner_id: i64, fold
     if items.is_empty() {
         return Ok(Value::Array(Vec::new()));
     }
-    let got = ask_prediction(core, work_folder, "predict-maps", &serde_json::json!({ "own": own_value, "by_skill": by_skill, "maps": items }), Some(cache_folder))?;
-    Ok(got["results"].clone())
+    let mut got = ask_prediction(core, work_folder, "predict-maps", &serde_json::json!({ "own": own_value, "by_skill": by_skill, "maps": items }), Some(cache_folder))?;
+    for r in got["results"].as_array_mut().into_iter().flatten() {
+        mark_low_confidence(&mut r["prediction"]);
+    }
+    Ok(got["results"].take())
 }
 
 /// The format number of the answers to a prediction request (the block and file an AI agent reads).
@@ -1859,6 +1878,15 @@ mod tests {
             assert!(r["prediction"]["expected_at_these_levels"]["by_skill"].is_object());
         }
         assert!(own_learning(&core, &conn, me, &dir).unwrap()["accuracy"].is_f64());
+
+        // a changed speed: the prediction is given, and marked as low confidence; plain mods are not marked
+        let fast = [(plays[0].map_hash.clone().unwrap(), "DT".to_string(), "DT(speed_change=1.3)".to_string()), (plays[0].map_hash.clone().unwrap(), "DT".to_string(), String::new())];
+        let fast = predict_maps(&core, &conn, me, &[&data], &dir, &cache, &fast, false).unwrap();
+        let (changed, plain) = (&fast[0]["prediction"], &fast[1]["prediction"]);
+        assert!(changed["key"][2].as_str().unwrap().contains("1.3") && changed["low_confidence"] == "changed_speed" && changed["predicted_for_this_player"]["pp"].is_null());
+        assert!(plain["key"][2] == "" && plain.get("low_confidence").is_none() && plain["predicted_for_this_player"]["pp"].is_f64());
+        assert_ne!(changed["predicted_for_this_player"]["accuracy"], plain["predicted_for_this_player"]["accuracy"]);
+        assert!(shown.as_array().unwrap().iter().all(|p| p["predicted"].get("low_confidence").is_none()));
 
         // a list of maps an AI agent asked for, by beatmap id: every map asked gets a row, in order, with a prediction or the reason
         let hash = plays[0].map_hash.clone().unwrap();
