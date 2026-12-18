@@ -130,3 +130,17 @@ export function everyFound(found: { candidate: Candidate; like: PpSource; pp: nu
   }
   return [...perMap.values()].sort((a, b) => away(a.pp) - away(b.pp));
 }
+
+/**
+ * The maps a search may use (iyc 2026-12-18): none hidden by Skip; with `skipPlayed`, none you already have a play
+ * on; with `bestBelow`, none where your best is above that many pp. A map you have not played always stays in.
+ */
+export function allowedCandidates(candidates: Candidate[], best: Map<string, number>, hidden: Set<string>, limits: { skipPlayed: boolean; bestBelow: number | null }): Candidate[] {
+  return candidates.filter((c) => {
+    if (hidden.has(c.map_hash)) return false;
+    const held = best.get(c.map_hash);
+    if (held === undefined) return true;
+    if (limits.skipPlayed) return false;
+    return limits.bestBelow === null || held <= limits.bestBelow;
+  });
+}
