@@ -16,6 +16,9 @@ on:
   workflow_dispatch:
   push:
     branches: ["build-linux/**"]
+    # A version tag (v0.4.0) builds the same way and then puts the file on the Releases page, as a draft
+    # for the owner to read and publish. Only people who can push to the repository can push a tag.
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -119,3 +122,33 @@ jobs:
           path: app/src-tauri/target/release/bundle/appimage/*.AppImage
           retention-days: 7
           if-no-files-found: error
+
+  # Only for a version tag: the Linux AppImage goes onto the Releases page with its SHA-256 checksum. Build artifacts
+  # expire after 7 days; a release does not. This job is the only one that may write to the repository,
+  # it runs no code from the repository, and it never sees the test data or its token.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Put the file on the release, with its checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name oops-linux-appimage --dir out
+          cd out
+          sha256sum * | tee ../sums.txt
+          # the other build may be making the same release at the same moment: whoever is second finds it there
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --title "oO!ps ${TAG#v}" \
+            --notes "Not signed: Windows will warn before running the installer. SHA-256 checksums of the files:" || true
+          for try in 1 2 3; do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 10; done
+          gh release upload "$TAG" * --clobber
+          { gh release view "$TAG" --json body --jq .body; echo; echo '```'; cat ../sums.txt; echo '```'; } > ../notes.md
+          gh release edit "$TAG" --notes-file ../notes.md

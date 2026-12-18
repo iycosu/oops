@@ -1,48 +1,72 @@
 # oO!ps
 
-**Open osu! Performance Score.** An osu! ranking and training framework, based on skill modeling. Attempting to create a human difficulty scale.
+**Open osu! Performance Score.** A desktop app that reads your own osu! plays and works out how good you are at each skill, what a map asks of you, and how your next play is likely to go. An attempt at a human difficulty scale for osu!standard.
 
-oO!ps has no affiliation with ppy.
+oO!ps is written with Claude (Anthropic's AI model), directed and tested by iyc. It has no affiliation with ppy.
 
-## Status
+**Current version: 0.4.0** (model: fit v16). Experimental: the model still changes, and every number is stamped with the model that made it.
 
-Experimental and early. The skill model is still changing, and nothing here is ready to use yet. Every result oO!ps produces is stamped with the model version that made it.
+## What it shows
 
-## What it does
+- **Your levels on nine skills:** aim, cursor control, speed, streams, spaced streams, finger control, reading, slider tech, and general. Each play gets a value on each skill, and your level follows from your plays.
+- **Every play, note by note:** where the misses and the timing went, set against what the model expected of a player at your level.
+- **Predictions:** before a play, your expected accuracy, misses and unstable rate, from your own play history; after it, what you played beside what was predicted.
+- **Training:** maps picked for a skill and a level, a search by the pp you are predicted to get, a hotkey that sends the most similar map in your library to osu!, and prompts for building sessions with an AI agent of your own.
+- **Top plays** per skill, and a daily check-in for how your hands and arms feel.
 
-- Reads a replay together with its beatmap and judges the play note by note.
-- Gives the play a value on each skill board (aim, cursor control, speed, streams, spaced streams, finger control, reading) and overall.
-- Tracks a player's levels over time for training.
+Only osu!standard is covered. Every replay is judged by osu!lazer's rules.
 
-Only osu!standard is covered.
+## What it does and does not touch
 
-## Layout
+- It **reads osu!'s files only**: osu!lazer's, or an osu!stable installation you point it at in Settings. It never writes, moves or deletes anything in the osu! folders.
+- It **never reads the game's memory** and shows nothing during a map. It works from the replays osu! has already saved.
+- It uses **no osu! API** and does not scrape the osu! website.
+- It **uploads nothing** and talks to no server. The only things that leave the app are links you click, which open in your browser or in osu!. "Send your plays to the oO!ps model" makes a zip file on your PC; sending it is up to you.
+- pp shown in the app is worked out on your PC from osu!'s published formula. It is an estimate, not official pp.
 
-| Folder | What goes there |
+## Install
+
+Downloads are on the [Releases page](../../releases).
+
+- **Windows:** run the installer. It is **not signed**, so Windows SmartScreen will warn you ("Windows protected your PC"); choose "More info", then "Run anyway". Microsoft Defender once flagged a build as a false alarm. Each release lists a SHA-256 checksum so you can check the file is the one that was built here.
+- **Linux:** one AppImage file. Make it executable and run it. The next-map hotkey is Windows only.
+
+On first start the app finds osu!lazer by itself and asks which player you are. Judging a long history takes a while the first time, and again after each model update.
+
+Reading an osu!stable installation is built from the file formats and has not been proven on a real install. It is not actively maintained.
+
+## Where your data lives, and how to remove it
+
+Everything the app keeps is on your PC:
+
+- Windows: `%APPDATA%\app.oops.desktop` (and a small cache in `%LOCALAPPDATA%\app.oops.desktop`)
+- Linux: `~/.local/share/app.oops.desktop`
+
+It holds a database of your plays and their values, copies of your replays and of the maps you played, your settings, your check-ins and your training sessions. To remove oO!ps completely, uninstall it (Windows: Settings, Apps) and delete those folders. Nothing in the osu! folders was changed, so nothing there needs undoing.
+
+## Testers wanted
+
+oO!ps is built on the plays of a small group of testers, and the model gets better with more.
+
+- Join the testers' Discord: https://discord.gg/STrZucbvQg
+- Or message **iyc** on osu!.
+- Found something wrong? Open an [issue](../../issues).
+
+## For developers
+
+| Folder | What is there |
 |---|---|
-| `core/` | The scoring core: one replay and its map in, the play's values and per-note breakdown out, from a pinned model version. |
-| `lazer_reader/` | Reads a player's own scores and maps from their osu!lazer files. Read only. |
-| `app/src-tauri/stable-reader/` | Reads saved replays and the beatmap list from an osu!stable installation the player chose in Settings. Read only. Not actively maintained. |
-| `app/` | The desktop app's screens: dashboard and trainer. |
+| `core/` | The scoring core, in Python: a replay and its map in, the play's values and per-note breakdown out, from a pinned model release (`core/release/`). `core/lazerpp/` is the pp calculation. |
+| `app/` | The desktop app (Tauri: Rust and TypeScript): the screens, the database, and the readers for osu!lazer's and osu!stable's files. |
+| `tests/` | Tests of the core as the app calls it. |
+| `lazer_reader/` | An early Python reader of osu!lazer's database, kept for reference. |
 
-## Rules this project keeps
+`CLAUDE.md` holds the project's standing rules, who owns which part of the code, and how to check a change. The code that fits the model, and the plays it is fitted on, are not in this repository; the tests that need real plays read them from a private one and are skipped without it.
 
-- The app reads osu!'s files only: osu!lazer's, or an osu!stable installation the player chose in Settings. It never reads the game's memory and shows nothing during a map. Every replay is judged by lazer's rules, whichever game it came from.
-- It never writes to the osu! folders.
-- No osu! API use, no website scraping, no re-hosting of beatmaps or raw replays.
-- The app talks only to the oO!ps server, and uploads only when the player asks.
-- No replays, beatmaps, player data or keys are stored in this repository (see `.gitignore`).
-
-## Working here
-
-`CLAUDE.md` holds the standing rules, who owns which part of the code, and how to check a change. Read it first.
-
-## When the app's data changes
-
-The Training tab hands players two prompts for an AI agent (`app/src/data/agent-prompts.ts`). They describe the app's data folder, the database tables, the check-in file, the boards and the pasted-session format. After any change to those, and after any large change to what the app does (a new tab, a new file, a field that means something else), read both prompts again and correct them. `app/tests/agent-prompts.test.ts` fails when the database format, a table, the core's version, a board, a check-in score or the session format has moved without the prompts being checked; it cannot see the other kinds of change.
+The Training tab hands players two prompts for an AI agent (`app/src/data/agent-prompts.ts`) that describe the app's data. After any change to that data, read both prompts again and correct them; `app/tests/agent-prompts.test.ts` catches some such changes, not all.
 
 ## Licence
 
-No licence has been chosen yet. Until one is added, all rights are reserved.
+MIT: see [LICENSE](LICENSE).
 
-One part is different: `core/lazerpp/` is a translation of osu!'s pp calculation, which ppy Pty Ltd publishes under the MIT licence. Their copyright notice and licence are in `core/lazerpp/NOTICE.md` and apply to that folder.
+`core/lazerpp/` is a Python translation of osu!'s own difficulty and pp calculation, which ppy Pty Ltd publishes under the MIT licence. Their copyright notice is in `core/lazerpp/NOTICE.md` and applies to that folder.

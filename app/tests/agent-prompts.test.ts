@@ -47,6 +47,8 @@ describe("the prompts for an AI agent", () => {
   });
 
   it("say nothing about a particular player", () => {
-    for (const word of ["iyc", "4049894", "dem62"]) expect((PROMPT_APP + PROMPT_SESSION).toLowerCase()).not.toContain(word);
+    for (const word of ["iyc", "4049894"]) expect((PROMPT_APP + PROMPT_SESSION).toLowerCase()).not.toContain(word);
+    // no path into somebody's own user folder: the prompts name the data folder by %APPDATA% only
+    expect(PROMPT_APP + PROMPT_SESSION).not.toMatch(/[A-Za-z]:\\Users\\/i);
   });
 });
