@@ -8,7 +8,7 @@ import { playPredictionsFor, predictionsFor, progressOf } from "../features/pred
 import { currentPlayer } from "./player";
 import { BOARDS } from "../data/worth";
 import { bySkillOn } from "./by-skill";
-import { ACCURACY_NOTE, PP_NOTE, bySkillTable, notReadyText, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
+import { ACCURACY_NOTE, PP_NOTE, bySkillTable, lowConfidence, notReadyText, marksTable, nextAttempts, pastLimits, progressLine } from "./prediction";
 
 function box(id: string): HTMLElement {
   const s = document.createElement("section");
@@ -46,6 +46,8 @@ export function playPredictionBox(p: Play): HTMLElement {
       const line = progressLine(g);
       s.append(line ?? hint("This play has no prediction: there were too few plays before it to make one."));
     } else {
+      const low = lowConfidence(pp.predicted);
+      if (low) s.append(low);
       s.append(marksTable(pp.predicted, pp.played));
       if (!pp.played.complete) s.append(hint("This play stopped early, so what was played covers only the notes reached and is not set against the prediction."));
       s.append(hint(`Made before the play, from your plays before it, so it knows nothing of what happened in it. ${ACCURACY_NOTE}`));
@@ -99,6 +101,8 @@ export function mapPredictionBox(p: Play, aloneMods: string | null): HTMLElement
       // (model session round 17; iyc 2026-12-17: "YES"); the model session's sentences under each
       const next = nextAttempts(pr.next_attempts);
       if (next) s.append(next, hint("Your next attempts: the same as below, moved by how your earlier plays of this map went and by how much a repeat usually helps. On a map you have played, this is the better guess of your next play."));
+      const low = lowConfidence(pr);
+      if (low) s.append(low);
       s.append(marksTable(pr));
       s.append(hint("Predicted for you: what your play of a map like this is expected to be, not counting your earlier plays of this map."));
       if (!next) {

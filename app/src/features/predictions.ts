@@ -30,7 +30,7 @@ export const askKey = (a: MapAsk) => predictionKey(a); // the data side's key, s
 
 export async function predictionsFor(player: Player, asks: MapAsk[], bySkill = false): Promise<Map<string, Prediction> | null> {
   if (isTauri()) return loadPredictions(player, asks, bySkill);
-  return new Map(asks.map((a) => [askKey(a), demoPrediction(a.map_hash, a.mods, bySkill)]));
+  return new Map(asks.map((a) => [askKey(a), { ...demoPrediction(a.map_hash, a.mods, bySkill), ...(a.settings ? { low_confidence: "changed_speed" as const } : {}) }]));
 }
 
 export async function playPredictionsFor(player: Player, replayHashes: string[]): Promise<Map<string, PlayPrediction> | null> {
@@ -149,6 +149,7 @@ function demoPlay(replayHash: string): PlayPrediction {
   const s = seed(replayHash);
   const predicted = demoPrediction(`map-of-${replayHash}`, "");
   delete predicted.next_attempts;
+  if (s % 5 === 1) predicted.low_confidence = "changed_speed"; // one made-up play in five, to show the mark
   delete predicted.expected_at_these_levels.pp; // not on stored plays
   delete predicted.predicted_for_this_player.pp;
   const p = predicted.predicted_for_this_player;
