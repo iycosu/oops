@@ -15,10 +15,10 @@ No call raises on a bad file: a map or play that cannot be scored comes back wit
 import bisect
 import json, os, re, hashlib
 import numpy as np
-import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod, table_inputs, predict as predictmod
+import judge, mapnotes, skills, rulers, expect, play as playmod, stats as statsmod, table_inputs, predict as predictmod, game_rules
 FORMAT_VERSION = 1
 OWN_FIELDS = ('acl', 'vis_ms', 'rho', 'hd_on', 'stamina', 'lowar', 'ov_far', 'ov_adj')   # the per-note inputs of the prediction call's own numbers
-CORE_VERSION = '1.0.24'   # the code's own version: raise it with every change that can change an output
+CORE_VERSION = '1.0.25'   # the code's own version: raise it with every change that can change an output
 SCORING_FIELDS = ['note_idx', 'obj_type', 't_real_ms', 'od_eff', 'st_member', 'split_share', 'gap_prev_ms', 'jump_r', 'angle_prev', 'speed_ratio', 'on_screen', 'overlap_prev', 'stack_depth']   # the last seven are for the skill stats (1.0.7)   # what score_play reads from a map entry's notes, beside the readings and claims
 def load_release(folder):
     R = json.load(open(os.path.join(folder, 'rulers.json'), encoding='utf-8')); B = json.load(open(os.path.join(folder, 'boards.json'), encoding='utf-8')); S = json.load(open(os.path.join(folder, 'skills.json'), encoding='utf-8'))
@@ -346,17 +346,20 @@ def _pred_play(map_entry, judged, played_ts, release):
 def played_result(map_entry, judged, release):
     """what was played, in the prediction's own terms: accuracy (note results only), misses, 100s, 50s, unstable rate, dropped tails, missed ticks. Keep it with the play beside what predict() said for it: the two make "played less predicted"."""
     p = _pred_play(map_entry, judged, None, release); y = p['y']; j = p['judgement']; ee = p['err'][~y & np.isfinite(p['err'])]
-    return dict(notes=int(len(y)), misses=int(y.sum()), n100=int((j == 100).sum()), n50=int((j == 50).sum()), accuracy=float(100.0 * (300 * (j == 300).sum() + 100 * (j == 100).sum() + 50 * (j == 50).sum()) / (300.0 * max(len(y), 1))), ur=float(10.0 * ee.std()) if len(ee) > 1 else None, tails_dropped=float(p['tail'].sum()), ticks_missed=float(p['ticks_missed'].sum()), complete=p['complete'])
+    n3, n1, n5 = int((j == 300).sum()), int((j == 100).sum()), int((j == 50).sum()); tails = float(len(p['sliders']['note_idx'])); ticks = float(np.asarray(p['sliders']['ticks'], float).sum()) if tails else 0.0
+    ga = float(game_rules.accuracy(n3, n1, n5, len(y) - n3 - n1 - n5, tails - float(p['tail'].sum()), tails, ticks - float(p['ticks_missed'].sum()), ticks))   # core 1.0.25: the game's own accuracy of the play as judged (slider ends and ticks counted; spinners not), to hold against a prediction's game_accuracy
+    return dict(notes=int(len(y)), misses=int(y.sum()), n100=n1, n50=n5, accuracy=float(100.0 * (300 * n3 + 100 * n1 + 50 * n5) / (300.0 * max(len(y), 1))), game_accuracy=ga, ur=float(10.0 * ee.std()) if len(ee) > 1 else None, tails_dropped=float(p['tail'].sum()), ticks_missed=float(p['ticks_missed'].sum()), complete=p['complete'])
 def own_numbers(plays, release):
     """A player's own numbers for the prediction call, from the player's plays. plays = [dict(map_entry=, judged=, played_ts=)], complete plays only (a play that stops early says nothing about the notes not reached). The rulers stay fixed. Plain numbers and lists: keep it as JSON and make it again as plays come in (seconds to minutes; not on every play)."""
     S = _pred_settings(release); P = [_pred_play(p['map_entry'], p['judged'], p.get('played_ts'), release) for p in plays]; P = [p for p in P if p['complete']]
     if not P: raise ValueError('no complete play to size the own numbers on')
     own = predictmod.own_numbers(P, S); own.update(model=release['model'], core_version=CORE_VERSION); return own
 def predict(map_entry, own, release, earlier_attempts=None, next_attempts=3, by_skill=False, all_stages=False):
-    """A play of this map by this player, before it is played. Returns expected_at_these_levels and predicted_for_this_player (misses, n100, n50, accuracy, ur, tails_dropped, ticks_missed; with by_skill the expected marks lost per skill), notes_past_limits, and, given earlier_attempts (the player's earlier attempts at this map and mods, each dict(accuracy=, misses=, ur=) of played less predicted_for_this_player), next_attempts: accuracy, misses and unstable rate for the next attempts."""
+    """A play of this map by this player, before it is played. Returns expected_at_these_levels and predicted_for_this_player (misses, n100, n50, accuracy, ur, tails_dropped, ticks_missed; with by_skill the expected marks lost per skill), notes_past_limits, and, given earlier_attempts (the player's earlier attempts at this map and mods, each dict(accuracy=, misses=, ur=) of played less predicted_for_this_player), next_attempts: accuracy, misses and unstable rate for the next attempts.
+    Core 1.0.25: both sides also carry game_accuracy (the game's own accuracy, with slider ends and ticks); confidence = dict(level 'normal' or 'low', reasons): low for a rate of play the model was not fitted on (anything but the map's own speed and Double Time); an earlier attempt that has no prediction is passed as None (or with a measure None): it is counted as an attempt and left out of the map's own offset."""
     if own.get('model') != release['model'] or own.get('core_version') != CORE_VERSION: raise ValueError('the own numbers are for another model release or code version: make them again')
     S = _pred_settings(release); read, sliders, rate = _pred_read(map_entry, release); P = predictmod.predict(read, own, S, rate=rate, sliders=sliders, by_skill=by_skill); F, Z = predictmod.STAGES[0], predictmod.STAGES[-1]
-    out = _stamp(release, key=map_entry.get('key'), expected_at_these_levels=P[F], predicted_for_this_player=P[Z], notes_past_limits=P['notes_past_limits'])
+    out = _stamp(release, key=map_entry.get('key'), expected_at_these_levels=P[F], predicted_for_this_player=P[Z], notes_past_limits=P['notes_past_limits'], confidence=P['confidence'])
     if all_stages: out['stages'] = {st: P[st] for st in predictmod.STAGES}
     if earlier_attempts is not None: out['next_attempts'] = predictmod.next_attempts(P[Z], list(earlier_attempts), count=int(next_attempts), A=release['boards'].get('attempts'))
     return out

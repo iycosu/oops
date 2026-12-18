@@ -194,6 +194,11 @@ def predict(read, own, S, stages=STAGES, rate=1.0, sliders=None, detail=False, b
             ct = (SL['tails']['mean'] + SL['tails']['slope'] * v) if (st == 'levels' and 'tails' in SL) or own.get('tail_level') is None else own['tail_level']; ck = (SL['ticks']['mean'] + SL['ticks']['slope'] * v) if (st == 'levels' and 'ticks' in SL) or own.get('tick_level') is None else own['tick_level']
             out[st]['tails_dropped'] = float(_sig(te + ct).sum()); out[st]['ticks_missed'] = float((nt * _sig(ke + ck)).sum())
             if detail: out[st]['per_slider'] = dict(tail=_sig(te + ct), tick=_sig(ke + ck), ticks=nt)
+    # core 1.0.25 (iyc 2026-12-17 19:04 "yes"): THE GAME'S OWN ACCURACY beside the note-results accuracy: the expected 300s, 100s, 50s and misses with the expected slider
+    # ends and slider ticks (ticks and repeats), by the game's own weights (game_rules.accuracy). None when the call was given no sliders. Spinners are in neither.
+    n_tails = float(len(sliders['note_idx'])) if sliders is not None else 0.0; n_ticks = float(np.asarray(sliders['ticks'], float).sum()) if sliders is not None and len(sliders['note_idx']) else 0.0
+    for st in out:
+        v = out[st]; v['game_accuracy'] = None if sliders is None else float(game_rules.accuracy(v['notes'] - v['misses'] - v['n100'] - v['n50'], v['n100'], v['n50'], v['misses'], n_tails - v['tails_dropped'], n_tails, n_ticks - v['ticks_missed'], n_ticks))
     if by_skill:   # iyc 2026-12-16 16:45: the expected marks lost per skill. A note is one mark: a miss loses it all, a 100 two thirds, a 50 five sixths (as accuracy counts them); each note's loss goes to the skill boards by their claims on it (the reading's claims: the misses' for the miss part, the timing's for the timing part); what no board claims is "unclaimed"
         CM = np.asarray(read['claim_miss'], float); CT = np.asarray(read['claim_timing'], float); MK = S.get('slider_marks') or {}
         for st in [k for k in out if k in STAGES]:
@@ -205,6 +210,10 @@ def predict(read, own, S, stages=STAGES, rate=1.0, sliders=None, detail=False, b
             if not detail: out[st].pop('per_note', None)
     # how much of the map is past this player's limits (iyc 2026-12-16 15:08): per limit, the notes of its kind faster than where the player's own limit starts, and of those the notes faster than anything the player has played past it
     out['notes_past_limits'] = {n_: dict(notes_of_this_kind=int((N['lw'][n_] != 0).sum()), past_own_limit=int(((N['lw'][n_] != 0) & (N['r10'] > PN[n_])).sum()), past_fastest_played=int(((N['lw'][n_] != 0) & (N['r10'] > np.maximum(own['limit_top'][n_], PN[n_]))).sum()), limit_starts_bpm=round(10.0 * own['limit_start'][n_]), fastest_played_bpm=round(10.0 * own['limit_top'][n_])) for n_ in LIMITS}
+    # core 1.0.25 (iyc 2026-12-17 19:04 "show it with a low confidence indicator"): a rate of play the rulers were never fitted on. The fits hold plays at the map's own
+    # speed and under Double Time only (Half Time is out of the fits; a changed speed is never in the fit data), so any other rate is outside the tested range.
+    tested = (1.0, float(game_rules.DOUBLE_TIME_RATE)); low = not any(abs(float(rate) - t) < 1e-6 for t in tested)
+    out['confidence'] = dict(level='low' if low else 'normal', reasons=(['the rate of play %g is not one the model was fitted on (%s)' % (float(rate), ' and '.join('%g' % t for t in tested))] if low else []))
     return out
 def marks(pm, ls, N, detail=False):
     """from every note's miss chance and log spread: misses, 100s, 50s, accuracy and unstable rate of the play (the two-width curve; a hit outside the 50 window is not a hit)"""
@@ -221,9 +230,13 @@ def with_attempts(pred, earlier, A=None):
     for the next attempt: the map's own offset (the average over the earlier attempts, n / (n + K) of it) and what the number of earlier attempts adds. Attempts within the
     same session and from earlier sessions are taken together: split, they predicted no better (step 78). The 100s and 50s are not moved by this part."""
     A = A or ATTEMPTS; n = len(earlier); q = 0 if n == 0 else 1 if n == 1 else 2 if n == 2 else 3 if n <= 5 else 4; out = {}
+    # core 1.0.25 (iyc 2026-12-17 19:04 "yes"): AN EARLIER ATTEMPT WITH NO PREDICTION IS COUNTED BUT HAS NO OFFSET. An entry that is None, or whose measure is None (a
+    # play among the player's oldest, which the app does not predict; a play with no unstable rate), adds to the number of earlier attempts, so the step for a repeat is
+    # right, and is left out of the average of played less predicted; the trust in that average goes by how many attempts it rests on.
     for m in ('accuracy', 'misses', 'ur'):
-        v = pred[m] + (n / (n + A[m]['K']) * float(np.mean([e_[m] for e_ in earlier])) if n else 0.0) + A[m]['steps'][q]; out[m] = float(min(v, 100.0)) if m == 'accuracy' else float(max(v, 0.0))
-    return dict(out, earlier_attempts=n)
+        got = [float(e_[m]) for e_ in earlier if e_ is not None and e_.get(m) is not None]; k = len(got)
+        v = pred[m] + (k / (k + A[m]['K']) * float(np.mean(got)) if k else 0.0) + A[m]['steps'][q]; out[m] = float(min(v, 100.0)) if m == 'accuracy' else float(max(v, 0.0))
+    return dict(out, earlier_attempts=n, earlier_attempts_with_offset=sum(1 for e_ in earlier if e_ is not None and e_.get('accuracy') is not None))
 
 # ---------------------------------------------------------------- the progression over the next attempts, and the own learning size (a description)
 # attempts16.py - core draft for fit v16 (with predict16.py: the prediction call): THE PROGRESSION OVER THE NEXT ATTEMPTS (iyc 2026-12-16 15:48: "can you make the call

@@ -422,6 +422,24 @@ def test_the_prediction_call_runs_from_kept_judged_plays_and_predicts_on_demand(
     assert r["played"] == json.loads(json.dumps(cli.clean(oops.played_result(play["map_entry"], play["judged"], rel)))) and r["played"]["complete"] in (True, False)
     assert set(r["played"]) >= {"accuracy", "misses", "ur", "n100", "n50", "tails_dropped", "ticks_missed"}
 
+    # core 1.0.25: the game's own accuracy beside the note-results one, on both sides and as played; and the core's word on confidence
+    assert own["core_version"] == "1.0.25" and r["predicted"]["confidence"] == {"level": "normal", "reasons": []}
+    for marks in (r["predicted"]["expected_at_these_levels"], r["predicted"]["predicted_for_this_player"], r["played"]):
+        assert 0 < marks["game_accuracy"] <= 100 and marks["game_accuracy"] != marks["accuracy"]
+    # the played result alone, for a play with too few plays before it for own numbers
+    (tmp_path / "alone.json").write_text(json.dumps({"own": None, "plays": block}))
+    code, alone = call("predict-plays", "--request", str(tmp_path / "alone.json"), "--cache", str(cache))
+    assert code == 0 and alone["results"][0]["predicted"] is None and alone["results"][0]["played"] == r["played"]
+    # the earlier attempts as the core takes them since 1.0.25
+    done = {"predicted": r["predicted"], "played": dict(r["played"], complete=True)}
+    oldest = {"predicted": None, "played": dict(r["played"], complete=True)}
+    assert cli.earlier_attempts([]) == [] and cli.earlier_attempts([done, {"predicted": None, "played": None}]) is None  # one not worked through yet: not known
+    got_attempts = cli.earlier_attempts([oldest, done, {"predicted": r["predicted"], "played": dict(r["played"], complete=False)}])
+    assert got_attempts[0] is None and set(got_attempts[1]) == {"accuracy", "misses", "ur"} and len(got_attempts) == 2  # the one that stopped early is passed over
+    assert cli.played_less_predicted(dict(r["played"], ur=None), r["predicted"])["ur"] is None
+    counted = oops.predict(play["map_entry"], own, rel, earlier_attempts=got_attempts)["next_attempts"][0]
+    assert counted["earlier_attempts"] == 2  # the oldest play counts as an attempt; only the other one moves the offset
+
     # on demand: one map without and one with earlier attempts, and one that is no map at all
     (tmp_path / "junk.osu").write_text("not a map")
     less = {k: r["played"][k] - r["predicted"]["predicted_for_this_player"][k] for k in ("accuracy", "misses", "ur")}

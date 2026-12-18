@@ -16,7 +16,7 @@ export const DESCRIBES = {
   /** the pasted-session format number */
   session_format: 1,
   /** the core's own version (core/oops.py) */
-  core_version: "1.0.24",
+  core_version: "1.0.25",
 };
 
 export const PROMPT_APP = String.raw`You are helping an osu! player who uses oO!ps, a desktop app that reads the plays

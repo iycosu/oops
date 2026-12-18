@@ -454,3 +454,12 @@ What this moves:
 - **Ruler inputs:** the 300 window as an input, and timing errors measured against it, stay unrounded, as the rulers were fitted. Distances in circle radii shrink by 0.04%.
 
 Every map entry and every play has to be worked out again with core 1.0.24 (the stamp `core_version` says which core made an output).
+
+## Core 1.0.25 (2026-12-17): three additions to the prediction call. Release fit-v16 unchanged
+
+iyc, 2026-12-17 19:04, on three points from the app session's open brief: "1. yes / 2. yes / 3. show it with a low confidence indicator"; 19:33: "Can you build these 3".
+Only `predict.py` and `oops.py` changed. The rulers, the boards, the judge and the map reader are as in 1.0.24: every map entry, every judged play and every number a prediction gave under 1.0.24 is the same under 1.0.25 (checked on 120 predictions: no number differs). The own numbers carry the core's version, so they have to be made again once; they come out the same.
+
+- **`game_accuracy`** in `expected_at_these_levels` and `predicted_for_this_player` (and in every stage), and in `played_result`: the game's own accuracy in %, from the 300s, 100s, 50s and misses with the slider ends and the slider ticks (ticks and repeats), by the game's weights (`game_rules.accuracy`). `accuracy` stays beside it as before (note results only). Spinners are in neither. `next_attempts` still moves `accuracy` only.
+- **`confidence`** at the top of a prediction: `{"level": "normal" or "low", "reasons": [text]}`. Low when the rate of play is not one the model was fitted on: anything but the map's own speed and Double Time. So Half Time and every changed speed are low. The numbers are given all the same.
+- **An earlier attempt with no prediction** is passed in `earlier_attempts` as `null` (or with one measure `null`, for a play with no unstable rate). It is counted as an earlier attempt, so the step for a repeat is right, and left out of the map's own offset; the trust in the offset goes by the attempts it rests on. The entries of `next_attempts` have the same fields as before. With every attempt given as before, the numbers are the same as under 1.0.24.
