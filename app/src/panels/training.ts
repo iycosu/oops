@@ -3,7 +3,7 @@
 import { PREDICTION_REQUEST_FORMAT, PREDICTION_REQUEST_MARK, PREDICTION_REQUEST_MAX, isPredictionRequest } from "../data/prediction-request";
 import { requestBox, runRequest } from "./prediction-request";
 import { predictionKey } from "../data/predictions";
-import { PREDICT_STEP, SHAPE_POOL, alikeFor, everyFound, predictedPp, shapePool, type ShapeFit } from "../features/pp-search";
+import { PREDICT_STEP, SHAPE_POOL, alikeFor, allowedCandidates, everyFound, predictedPp, shapePool, type ShapeFit } from "../features/pp-search";
 import type { Prediction, PredictionProgress } from "../data/predictions";
 import { askKey, predictionsFor, progressOf } from "../features/predictions";
 import { ACCURACY_NOTE, EXPECTED, PP_NOTE, PREDICTED, notReadyText, progressLine } from "./prediction";
@@ -88,6 +88,13 @@ let ppSort: { key: PpKey; down: boolean } = { key: "near", down: false };
 let ppAccuracy = 0;
 let ppNote = "";
 let stretch = TRAINER.pp_stretch_points; // the pp trainer: how much more than a top pp map a map may ask on any skill
+/** The bounds of "Maps searched". */
+const SEARCH_SIZE_MIN = 100;
+const SEARCH_SIZE_MAX = 10000;
+// iyc 2026-12-18: limits on "Your best", and the number of maps searched
+let ppSkipPlayed = false; // leave out every map you already have a play on
+let ppBestBelow: number | null = null; // leave out maps where your best is above this many pp
+let ppSearchSize = SHAPE_POOL; // how many of the most alike maps are searched
 const SAVED = "oops.trainer";
 let savedModel: string | null = null; // the model release the remembered points (target, stretch) were set under
 try {
@@ -96,6 +103,10 @@ try {
   if (v.view === "pp" || v.view === "session") view = v.view;
   if (typeof (v as { ppTarget?: number }).ppTarget === "number" && (v as { ppTarget: number }).ppTarget > 0) ppTarget = (v as { ppTarget: number }).ppTarget;
   if (typeof (v as { stretch?: number }).stretch === "number") stretch = Math.max(-300, Math.min(600, (v as { stretch: number }).stretch));
+  const w = v as { skipPlayed?: boolean; bestBelow?: number | null; searchSize?: number };
+  ppSkipPlayed = w.skipPlayed === true;
+  if (typeof w.bestBelow === "number" && w.bestBelow > 0) ppBestBelow = w.bestBelow;
+  if (typeof w.searchSize === "number" && w.searchSize >= SEARCH_SIZE_MIN && w.searchSize <= SEARCH_SIZE_MAX) ppSearchSize = Math.round(w.searchSize);
   if (v.mode === "weak" || v.mode === "balanced" || v.mode === "chosen") mode = v.mode;
   if (Array.isArray(v.chosen)) chosen = v.chosen;
   if (Array.isArray(v.mods) && v.mods.some((m) => TRAINER.mods.includes(m))) mods = v.mods.filter((m) => TRAINER.mods.includes(m));
@@ -106,7 +117,7 @@ try {
 }
 const remember = () => {
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, targetSet: target !== null, view, stretch, ppTarget, model: savedModel }));
+    localStorage.setItem(SAVED, JSON.stringify({ mode, chosen, mods, count, target, targetSet: target !== null, view, stretch, ppTarget, model: savedModel, skipPlayed: ppSkipPlayed, bestBelow: ppBestBelow, searchSize: ppSearchSize }));
   } catch {
     // it holds while the app is open
   }
@@ -343,7 +354,11 @@ async function findPp() {
   const hidden = new Set(hiddenNow());
   // the maps shaped like your best pp maps, at most the stretch harder overall, the 1,000 most alike (iyc 2026-12-17)
   const alike = await alikeFor(data.candidates).catch(() => null);
-  const pool = shapePool(data.candidates, profile, alike, skills, { mods, stretch }).filter((x) => !hidden.has(x.candidate.map_hash));
+  // maps skipped, already played (if chosen) or with a best above the limit are left out before the most alike are
+  // taken, so the search size counts maps that can be shown
+  const best = bestPp();
+  const allowed = allowedCandidates(data.candidates, best, hidden, { skipPlayed: ppSkipPlayed, bestBelow: ppBestBelow });
+  const pool = shapePool(allowed, profile, alike, skills, { mods, stretch }, ppSearchSize);
   if (!pool.length) return (ppNote = "No rated map of your library is like the maps your pp comes from, under the mods you allow. Raise the stretch, or allow more mods."), paint();
   const run = ++ppRun;
   ppSearching = true;
@@ -429,6 +444,47 @@ function likeName(p: PpPick): string {
 }
 
 /** The pp trainer's own setting: how much more than a top pp map a suggested map may ask on any skill. */
+/** The limits on "Your best" (iyc 2026-12-18): leave out maps already played, or those where your best is above a pp. */
+function bestLimitBox(): HTMLElement {
+  const played = el("input", { type: "checkbox", checked: ppSkipPlayed });
+  const below = el("input", { type: "number", class: "tr-target", value: ppBestBelow === null ? "" : String(ppBestBelow), step: "10", min: "0", max: "5000", placeholder: "no limit", disabled: ppSkipPlayed });
+  below.setAttribute("aria-label", "Leave out maps where your best is above this many pp");
+  played.addEventListener("change", () => {
+    ppSkipPlayed = played.checked;
+    below.disabled = ppSkipPlayed;
+    remember();
+  });
+  below.addEventListener("change", () => {
+    const v = Number(below.value);
+    ppBestBelow = below.value.trim() && Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+    remember();
+  });
+  return el("div", { class: "tr-best-limits" }, [
+    el("label", { class: "tr-check" }, [played, " Leave out every map I already have a play on"]),
+    el("div", { class: "tr-target-row" }, [
+      el("span", {}, ["Leave out maps where my best is above"]),
+      below,
+      el("span", { class: "hint" }, ["pp. Leave it empty for no limit. Maps you have not played always stay in."]),
+    ]),
+  ]);
+}
+
+/** How many of the most alike maps are searched (iyc 2026-12-18: "I would just like to be able to chose the number"). */
+function searchSizeBox(): HTMLElement {
+  const input = el("input", { type: "number", class: "tr-target", value: String(ppSearchSize), step: "250", min: String(SEARCH_SIZE_MIN), max: String(SEARCH_SIZE_MAX) });
+  input.setAttribute("aria-label", "Maps searched");
+  input.addEventListener("change", () => {
+    const v = Number(input.value);
+    if (Number.isFinite(v)) ppSearchSize = Math.max(SEARCH_SIZE_MIN, Math.min(SEARCH_SIZE_MAX, Math.round(v)));
+    input.value = String(ppSearchSize);
+    remember();
+  });
+  return el("div", { class: "tr-target-row" }, [
+    input,
+    el("span", { class: "hint" }, [`maps, the most alike first (${SEARCH_SIZE_MIN} to ${SEARCH_SIZE_MAX.toLocaleString("en-US")}). A map predicted for the first time takes about half a second, so a bigger search takes longer the first time; maps predicted before are quick.`]),
+  ]);
+}
+
 function stretchBox(): HTMLElement {
   const input = el("input", { type: "number", class: "tr-target", value: String(stretch), step: "10", min: "-300", max: "600" });
   input.setAttribute("aria-label", "Stretch in points");
@@ -965,7 +1021,7 @@ function paint() {
       el("section", { class: "ci-sub tr-controls" }, [
         el("h2", {}, ["The pp trainer"]),
         el("p", { class: "hint" }, [
-          `Maps in your library shaped like your ${TRAINER.pp_profile_maps} best pp maps (the ${SHAPE_POOL.toLocaleString("en-US")} most alike), at most the stretch harder, and worth about the pp you choose. The pp is that of the score the model expects for you, nearest the target first, so the list waits until your predictions are ready. `,
+          `Maps in your library shaped like your ${TRAINER.pp_profile_maps} best pp maps (the ${ppSearchSize.toLocaleString("en-US")} most alike), at most the stretch harder, and worth about the pp you choose. The pp is that of the score the model expects for you, nearest the target first, so the list waits until your predictions are ready. `,
           el("strong", {}, ["It only knows the plays whose replays oO!ps has"]),
           `, so your real top plays may differ: your pp total here is ${Math.round(ppTotal([...bestPp().values()])).toLocaleString("en-US")}, with no bonus pp.`,
         ]),
@@ -975,6 +1031,10 @@ function paint() {
         stretchBox(),
         el("h2", {}, ["Mods allowed"]),
         modChips(),
+        el("h2", {}, ["Your best"]),
+        bestLimitBox(),
+        el("h2", {}, ["Maps searched"]),
+        searchSizeBox(),
         find,
       ]),
     );

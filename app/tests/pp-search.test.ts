@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AlikeLibrary } from "../src/data/alike";
 import type { Candidate, PpSource } from "../src/data/trainer";
-import { shapePool } from "../src/features/pp-search";
+import { allowedCandidates, shapePool } from "../src/features/pp-search";
 import type { Alike, AlikeRule } from "../src/features/similar";
 
 const skills = ["aim", "speed"];
@@ -36,5 +36,21 @@ describe("the pp trainer's shape fit (iyc 2026-12-17)", () => {
     const withMod = shapePool([...cands, cand("dt", 590, 520, "DT")], best, lib, skills, { mods: ["", "DT"], stretch: 30 });
     expect(withMod.at(-1)?.candidate.map_hash).toBe("dt");
     expect(withMod.at(-1)?.distance).toBe(Infinity);
+  });
+});
+
+describe("the pp trainer's limits on your best (iyc 2026-12-18)", () => {
+  const maps = [cand("new", 1, 1), cand("low", 1, 1), cand("high", 1, 1), cand("skipped", 1, 1)];
+  const best = new Map([["low", 150], ["high", 290]]);
+  const hidden = new Set(["skipped"]);
+  const names = (l: Candidate[]) => l.map((c) => c.map_hash);
+  it("keeps every map but the skipped ones with no limit", () => {
+    expect(names(allowedCandidates(maps, best, hidden, { skipPlayed: false, bestBelow: null }))).toEqual(["new", "low", "high"]);
+  });
+  it("leaves out maps whose best is above the limit, never unplayed ones", () => {
+    expect(names(allowedCandidates(maps, best, hidden, { skipPlayed: false, bestBelow: 200 }))).toEqual(["new", "low"]);
+  });
+  it("leaves out every played map when asked", () => {
+    expect(names(allowedCandidates(maps, best, hidden, { skipPlayed: true, bestBelow: 200 }))).toEqual(["new"]);
   });
 });
