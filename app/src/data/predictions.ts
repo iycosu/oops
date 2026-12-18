@@ -1,4 +1,4 @@
-// The prediction call (core 1.0.24, release fit v16): the shapes the screens will get, and the calls they make.
+// The prediction call (core 1.0.24 and later, release fit v16): the shapes the screens will get, and the calls they make.
 //
 // Switched on since 2026-12-17 with the sizes the model session measured (PREDICTION in core/cli.py): own
 // numbers from the latest 600 complete plays, made again every 25 new plays, the history walked in blocks
@@ -21,6 +21,13 @@ export interface Marks {
   n50: number;
   /** percent, from the note results only (slider ends and ticks are counted apart, below) */
   accuracy: number;
+  /**
+   * Since core 1.0.25: the accuracy the game itself would show, in percent, with slider ends and slider ticks
+   * by the game's own weights. The one to show as "accuracy"; set played against predicted like for like
+   * (`played.game_accuracy`). Null on a map with no sliders given to the call; missing on a prediction stored
+   * by an older core. `next_attempts` moves `accuracy` only, not this one. Spinners are in neither.
+   */
+  game_accuracy?: number | null;
   /** unstable rate; null for a played play with fewer than two hits */
   ur: number | null;
   tails_dropped: number;
@@ -69,15 +76,22 @@ export interface Prediction {
   predicted_for_this_player: Marks;
   notes_past_limits: Record<string, PastLimit>;
   /**
-   * Only on a prediction for mods with their own settings: "changed_speed" (a speed other than the mod's
-   * own) or "mod_settings" (any other setting). The model was never fitted or graded on such plays, so the
-   * numbers are outside what it was built on. Show the prediction with a low confidence mark (iyc 2026-12-17:
-   * "show it with a low confidence indicator"). Not there for plain mods. Such a prediction has no pp.
+   * The core's own word on how far to trust this prediction (core 1.0.25): `level` "normal" or "low", with the
+   * reasons in plain text. Low means the rate of play is one the model was never fitted on; the numbers are
+   * given all the same. Missing on a prediction stored by an older core.
    */
-  low_confidence?: "changed_speed" | "mod_settings";
+  confidence?: { level: "normal" | "low"; reasons: string[] };
   /**
-   * Only there when every earlier complete play of this map and mods has its played less predicted stored
-   * (so not while the history is still being worked through). Empty earlier attempts still give the list.
+   * There when the prediction is low confidence, for the indicator (iyc 2026-12-17: "show it with a low
+   * confidence indicator"): "changed_speed" (the mods' settings change the speed), "mod_settings" (another
+   * setting), "untested_speed" (low with no settings: under core 1.0.25 that is Half Time, which core 1.0.26
+   * reads as normal). Not there for a normal prediction. A prediction at a changed speed has no pp.
+   */
+  low_confidence?: "changed_speed" | "mod_settings" | "untested_speed";
+  /**
+   * Only there once every earlier play of this map and mods has been worked through by the background work
+   * (so not while the history is still being walked). A play among the player's oldest, which has no
+   * prediction, is counted as an earlier attempt all the same (core 1.0.25). No earlier attempts still give the list.
    */
   next_attempts?: NextAttempt[];
 }

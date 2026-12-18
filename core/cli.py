@@ -396,6 +396,8 @@ def predict_plays(data, cache):
     sync brought). data: {"own": <own numbers made ONLY from plays before these>, "plays": [{"id", "replay",
     "map"}]}. Per play: "predicted" (the core's whole answer, WITHOUT the attempts part: played less predicted
     is read against that one, model session 2026-12-17) and "played" (the same quantities as played).
+    With no "own" (the player's oldest plays, which have too few plays before them) "predicted" is null and
+    only "played" is given: whether the play was complete is what the attempts part needs of it.
     Seeing that the own numbers are from earlier plays is the caller's: nothing here can check it."""
     import oops
 
@@ -408,7 +410,7 @@ def predict_plays(data, cache):
                 results.append({"id": item.get("id"), "reason": why})
                 continue
             results.append({"id": item["id"], "map_key": play["map_entry"].get("key"),
-                            "predicted": oops.predict(play["map_entry"], data["own"], rel),
+                            "predicted": oops.predict(play["map_entry"], data["own"], rel) if data.get("own") else None,
                             "played": oops.played_result(play["map_entry"], play["judged"], rel)})
         except Exception as e:  # noqa: BLE001
             results.append({"id": item.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
@@ -482,21 +484,24 @@ def predict_maps(data, cache):
 def played_less_predicted(played, predicted):
     """What the core's attempts part takes of an earlier attempt: played less predicted_for_this_player, for
     accuracy, misses and unstable rate (FIELDS.md, predict). `predicted` is the stored answer of predict made
-    without the attempts part. A play with no unstable rate (under two hits) counts 0 there."""
+    without the attempts part. A play with no unstable rate (under two hits) passes None there, which the core
+    counts and leaves out of the average (core 1.0.25)."""
     was = predicted["predicted_for_this_player"]
-    return {k: float(played[k] if played.get(k) is not None else was[k]) - float(was[k]) for k in ("accuracy", "misses", "ur")}
+    return {k: None if played.get(k) is None else float(played[k]) - float(was[k]) for k in ("accuracy", "misses", "ur")}
 
 
 def earlier_attempts(attempts):
-    """The earlier attempts at one map and mods as the core's attempts part takes them, or None when they
+    """The earlier attempts at one map and mods as the core's attempts part takes them, or None while they
     can't be given. attempts: the player's earlier plays of that map and mods that have values, each
-    {"predicted": the stored prediction or null, "played": ... or null}. The model session's rule
-    (2026-12-17): the count is only right when EVERY earlier play has been worked through, so one play
-    without a stored prediction means None (no next attempts shown). An attempt is a complete play
-    (iyc 2026-12-17): one that stopped early is passed over."""
-    if any(not a.get("predicted") or not a.get("played") for a in attempts):
+    {"predicted": the stored prediction or null, "played": the stored played result or null}.
+      - An attempt is a complete play (iyc 2026-12-17): one that stopped early is passed over.
+      - A complete play with no prediction (one of the player's oldest plays) is passed as None: since core
+        1.0.25 it is counted as an earlier attempt and left out of the map's own offset.
+      - A play the background work has not reached yet has no played result, so nobody knows whether it was
+        complete: then the count can't be right, and the answer is None (no next attempts shown) until it has."""
+    if any(not a.get("played") for a in attempts):
         return None
-    return [played_less_predicted(a["played"], a["predicted"]) for a in attempts if a["played"].get("complete")]
+    return [played_less_predicted(a["played"], a["predicted"]) if a.get("predicted") else None for a in attempts if a["played"].get("complete")]
 
 
 def own_learning(data):
@@ -513,7 +518,9 @@ def own_learning(data):
         before = seen.setdefault(json.dumps(play.get("map_key")), [])
         earlier = earlier_attempts(before)
         if earlier is not None and play.get("predicted") and (play.get("played") or {}).get("complete"):
-            history.append({"earlier_attempts": len(earlier), **played_less_predicted(play["played"], play["predicted"])})
+            less = played_less_predicted(play["played"], play["predicted"])
+            if all(v is not None for v in less.values()):  # own_learning takes whole rows only
+                history.append({"earlier_attempts": len(earlier), **less})
         before.append(play)
     return {"stamp": stamp(), "learning": oops.own_learning(history, release())}
 

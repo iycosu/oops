@@ -1213,7 +1213,15 @@ pub fn prediction_step(core: &Core, conn: &mut oops_db::Connection, owner_id: i6
     let mut rows: Vec<oops_db::PredictionRow> = Vec::new();
     match before {
         // the oldest plays of a history: nothing before them to size own numbers on
-        None => rows.extend(batch.iter().map(|p| (p.replay_hash.clone(), p.map_key.clone(), None, None, Some("too_few_earlier".to_string())))),
+        // Their played result is kept all the same: whether such a play was complete is what the attempts part needs of it.
+        None => {
+            let items: Vec<Value> = batch.iter().filter_map(|p| item(p)).collect();
+            let got = if items.is_empty() { Value::Null } else { ask_prediction(&core, work_folder, "predict-plays", &serde_json::json!({ "own": null, "plays": items }), Some(cache_folder))? };
+            for p in batch {
+                let played = got["results"].as_array().into_iter().flatten().find(|r| r["id"] == p.replay_hash.as_str()).map(|r| &r["played"]).filter(|v| v.is_object());
+                rows.push((p.replay_hash.clone(), p.map_key.clone(), None, played.map(|v| v.to_string()), Some("too_few_earlier".to_string())));
+            }
+        }
         Some(own_json) => {
             let own_value: Value = serde_json::from_str(&own_json).map_err(|e| format!("the stored own numbers can't be read: {e}"))?;
             let items: Vec<Value> = batch.iter().filter_map(|p| item(p)).collect();
@@ -1233,15 +1241,23 @@ pub fn prediction_step(core: &Core, conn: &mut oops_db::Connection, owner_id: i6
     Ok(progress_of(&plays, true, true, "block"))
 }
 
-/// Mark a prediction made for mods with their own settings as low confidence (iyc 2026-12-17 19:04: "show it
-/// with a low confidence indicator"). The fit never saw a changed speed, and nothing has graded the call
-/// there (the model session, the same evening), so the numbers are outside what the model was built on.
-/// `low_confidence` is "changed_speed" when the settings change the speed, "mod_settings" for any other
-/// setting; a prediction for plain mods does not get the field. The settings are the third part of the key.
+/// Say on a prediction that it is low confidence, for the screens (iyc 2026-12-17 19:04: "show it with a low
+/// confidence indicator"). Since core 1.0.25 the core says so itself (`confidence`: level and reasons, kept as
+/// they are): the app does not work out which rates of play the model was tested on. `low_confidence` is then
+/// "changed_speed" when the mods' settings change the speed, "mod_settings" for another setting, "untested_speed"
+/// for a low confidence with no settings. A prediction stored by an older core has no `confidence`: there the
+/// settings in the third part of its key decide, as before. A normal prediction does not get the field.
 fn mark_low_confidence(prediction: &mut Value) {
+    if !prediction.is_object() {
+        return;
+    }
     let settings = prediction["key"][2].as_str().unwrap_or("").to_string();
-    if !settings.is_empty() && prediction.is_object() {
-        prediction["low_confidence"] = if settings.contains("speed_change") { "changed_speed" } else { "mod_settings" }.into();
+    let low = match prediction["confidence"]["level"].as_str() {
+        Some(level) => level == "low",
+        None => !settings.is_empty(),
+    };
+    if low {
+        prediction["low_confidence"] = if settings.contains("speed_change") { "changed_speed" } else if !settings.is_empty() { "mod_settings" } else { "untested_speed" }.into();
     }
 }
 
@@ -1837,7 +1853,8 @@ mod tests {
         for (i, (hash, key, predicted, played, why)) in rows.iter().enumerate() {
             assert_eq!(hash, &hashes[i]);
             if i >= n - lone {
-                assert!(predicted.is_none() && played.is_none() && why.as_deref() == Some("too_few_earlier"));
+                assert!(predicted.is_none() && why.as_deref() == Some("too_few_earlier"));
+                assert!(serde_json::from_str::<Value>(played.as_deref().unwrap()).unwrap()["complete"].is_boolean(), "its played result is kept: the attempts part counts it");
             } else {
                 assert!(why.is_none() && key.as_deref() == plays[i].map_key.as_deref());
                 let (was, got): (Value, Value) = (serde_json::from_str(predicted.as_deref().unwrap()).unwrap(), serde_json::from_str(played.as_deref().unwrap()).unwrap());
@@ -1872,9 +1889,14 @@ mod tests {
         let on_demand = on_demand.as_array().unwrap();
         assert_eq!(on_demand.len(), 2, "the map whose file is gone is left out");
         for r in on_demand {
+            // every play of the map has been worked through, so the next attempts are there; a play among the oldest,
+            // which has no prediction, is counted as an earlier attempt and left out of the map's own offset (core 1.0.25)
             let key = r["prediction"]["key"].to_string();
-            let of_it: Vec<usize> = (0..n).filter(|&i| plays[i].map_key.as_deref() == Some(key.as_str())).collect();
-            assert_eq!(r["prediction"]["next_attempts"].is_array(), of_it.iter().all(|&i| i < n - lone), "next attempts only when every play of the map and mods was worked through");
+            let complete = |i: usize| rows[i].3.as_deref().is_some_and(|t| serde_json::from_str::<Value>(t).unwrap()["complete"] == true);
+            let of_it: Vec<usize> = (0..n).filter(|&i| plays[i].map_key.as_deref() == Some(key.as_str()) && complete(i)).collect();
+            let next = &r["prediction"]["next_attempts"];
+            assert_eq!(next[0]["earlier_attempts"].as_u64().unwrap() as usize, of_it.len(), "{key}");
+            assert!(next.as_array().unwrap().len() == 3 && r["prediction"]["confidence"]["level"] == "normal" && r["prediction"]["predicted_for_this_player"]["game_accuracy"].is_f64());
             assert!(r["prediction"]["expected_at_these_levels"]["by_skill"].is_object());
         }
         assert!(own_learning(&core, &conn, me, &dir).unwrap()["accuracy"].is_f64());
@@ -1885,6 +1907,13 @@ mod tests {
         let (changed, plain) = (&fast[0]["prediction"], &fast[1]["prediction"]);
         assert!(changed["key"][2].as_str().unwrap().contains("1.3") && changed["low_confidence"] == "changed_speed" && changed["predicted_for_this_player"]["pp"].is_null());
         assert!(plain["key"][2] == "" && plain.get("low_confidence").is_none() && plain["predicted_for_this_player"]["pp"].is_f64());
+        assert!(changed["confidence"]["level"] == "low" && !changed["confidence"]["reasons"][0].as_str().unwrap().is_empty() && plain["confidence"]["level"] == "normal");
+        // a prediction stored by the core before it said so itself: the settings in its key decide
+        let mut old = serde_json::json!({ "key": ["h", "DT", "DT(speed_change=1.3)"] });
+        mark_low_confidence(&mut old);
+        let mut old_plain = serde_json::json!({ "key": ["h", "DT", ""] });
+        mark_low_confidence(&mut old_plain);
+        assert!(old["low_confidence"] == "changed_speed" && old_plain.get("low_confidence").is_none());
         assert_ne!(changed["predicted_for_this_player"]["accuracy"], plain["predicted_for_this_player"]["accuracy"]);
         assert!(shown.as_array().unwrap().iter().all(|p| p["predicted"].get("low_confidence").is_none()));
 
