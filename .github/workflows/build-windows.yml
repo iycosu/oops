@@ -135,7 +135,15 @@ jobs:
           sha256sum * | tee ../sums.txt
           # the other build may be making the same release at the same moment: whoever is second finds it there
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --verify-tag --title "oO!ps ${TAG#v}" \
-            --notes "Not signed: Windows will warn before running the installer. SHA-256 checksums of the files:" || true
+            --notes-file - <<NOTES || true
+          oO!ps (oops) ${TAG#v}: a free desktop app that rates your osu! (osu!standard) skills note by note from your own lazer replays.
+
+          **Install.** Windows: download the .exe file below and run it. It is not signed, so Windows SmartScreen will warn you: choose "More info", then "Run anyway". Linux: download the .AppImage file, make it executable and run it.
+
+          After installing or updating, the app judges all your plays again, which takes a while on a long history.
+
+          **SHA-256 checksums**, to check a download is the file that was built here:
+          NOTES
           for try in 1 2 3; do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 10; done
           gh release upload "$TAG" * --clobber
           { gh release view "$TAG" --json body --jq .body; echo; echo '```'; cat ../sums.txt; echo '```'; } > ../notes.md
