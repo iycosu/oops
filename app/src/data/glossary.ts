@@ -26,11 +26,11 @@ export const GROUPS = ["oO!ps numbers", "Skills", "Your plays", "Maps and mods",
  */
 export const SKILLS_APPROVED = {
   /** the core's own version (CORE_VERSION in core/oops.py) */
-  core_version: "1.0.24",
+  core_version: "1.0.25",
   /** the model release folder (core/release/<name>) */
   release: "fit-v16",
   /** who approved, and when */
-  by: "iyc 2026-12-17 10:13 (entries unchanged from 1.0.22: fit v16 keeps the hand-built claims; the prediction call feeds no score, level or board)",
+  by: "iyc 2026-12-17 20:43 (entries unchanged: core 1.0.25 changes the prediction call only; release fit v16 is the same)",
 };
 
 /** The Glossary entry for a board's skill, by the board's id ("aim_control" -> "skill-aim-control"). */
