@@ -1,10 +1,16 @@
 # oO!ps
 
-**Open osu! Performance Score.** A desktop app that reads your own osu! plays and works out how good you are at each skill, what a map asks of you, and how your next play is likely to go. An attempt at a human difficulty scale for osu!standard.
+**oO!ps (oops): Open osu! Performance Score.** A free desktop app for osu! (osu) that reads your own osu!standard plays and works out how good you are at each skill, what a map asks of you, and how your next play is likely to go. An attempt at a human difficulty scale for osu!standard.
 
 oO!ps is written with Claude (Anthropic's AI model), directed and tested by iyc. It has no affiliation with ppy.
 
 **Current version: 0.4.0** (model: fit v16). Experimental: the model still changes, and every number is stamped with the model that made it.
+
+## Testers wanted
+
+oO!ps is looking for osu!standard players who already have a history of plays in osu!lazer (or osu!stable). The app reads the replays you already have, so it needs a play history to work with. Any level, mouse or tablet.
+
+To join, message **iyc** on osu! or use the Discord invite: https://discord.gg/STrZucbvQg
 
 ## What it shows
 
@@ -44,13 +50,9 @@ Everything the app keeps is on your PC:
 
 It holds a database of your plays and their values, copies of your replays and of the maps you played, your settings, your check-ins and your training sessions. To remove oO!ps completely, uninstall it (Windows: Settings, Apps) and delete those folders. Nothing in the osu! folders was changed, so nothing there needs undoing.
 
-## Testers wanted
+## Something looks wrong?
 
-oO!ps is built on the plays of a small group of testers, and the model gets better with more.
-
-- Join the testers' Discord: https://discord.gg/STrZucbvQg
-- Or message **iyc** on osu!.
-- Found something wrong? Open an [issue](../../issues).
+Open an [issue](../../issues), or say so in the Discord. The model gets better with every tester's plays.
 
 ## For developers
 
