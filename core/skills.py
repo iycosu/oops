@@ -51,7 +51,7 @@ def jumps(m, P):
 
 def jump_exit(m, P):
     """s19 (2026-11-18): the exit. Hitting a note while a fast move comes next costs accuracy (the motion runs into the next
-    move). Checked on iyc and Toby: next-move speed raises aim misses, turning back at the note lowers them, landing shifts
+    move). Checked on iyc and the second player: next-move speed raises aim misses, turning back at the note lowers them, landing shifts
     short before a fast reversal, and the effect is gone once the next note is 200-250 ms away. Note metrics only:
       gate = 1 / (1 + exp((gap to the next note - EXIT_GAP_MS) / EXIT_SOFT_MS))    soft, no hard line
       turn = (1 - cos(angle at this note)) / 2                                     0 = straight on, 1 = reverse
@@ -59,7 +59,7 @@ def jump_exit(m, P):
     Returns (gate, exit): two of jumps' own numbers, NOT multiplied into the jump score. Most of the effect is the gate itself
     (the next note is due, so you can't settle on this one); the next move's speed and turn add to it. How much each counts
     is the fit's job (model.COMBINE: EXIT_GATE_W, EXIT_W, added on the aim-miss link, not multiplied). Checked 2026-11-18
-    on all notes: gate + exit beside jumps, all other skills and carry-over: iyc +1,893, Toby +341 log-likelihood on aim
+    on all notes: gate + exit beside jumps, all other skills and carry-over: iyc +1,893, the second player +341 log-likelihood on aim
     misses (exit weight +0.67 / +0.55); the exit multiplied into the jump score instead gave only +43 / +22.
     Every circle and slider with a next note; the gate only needs the time to the next note (a long slider is far from its
     next note, so its gate is ~0 anyway). A missing angle (tiny or stacked move) counts as no turn. No AR in it (exit x AR
@@ -194,7 +194,7 @@ def aim_control(m, P):
     run          = sustained speed change over the moves BEFORE this note (memory block: RUN_KEEP per move, RUN_HALF_S rest fade)
     fade         = 1 / (1 + (move size in radii / SIZE_REF) ^ SIZE_POW): only small moves are affected
     ac_score     = run x fade.  In the fit it combines with jumps as jumps x (1 + AC_W x ac_score) (model.COMBINE in the
-                   settings), which is what was checked on iyc and Toby on 2026-11-17."""
+                   settings), which is what was checked on iyc and the second player on 2026-11-17."""
     mv = moves(m, P); ob = list(m.obj_type); slv = list(m.sl_vel_rps); W = P['SLIDER_PREV_SPEED']
     chg = np.zeros(len(mv)); fade = np.zeros(len(mv))
     for k in range(len(mv)):
@@ -217,7 +217,7 @@ def speed(m, P):
     """s9: rate only. score = (tap rate at the note / R_REF) ^ SPEED_POW; tap rate = presses per second from the tighter of
     the gaps before and after the note (real time, so DT/HT count). Short bursts aren't averaged away.
     "Inside a fast chain" is left to streams (chain length); the two work together on the same notes. (Until s8 speed also
-    had a keeping-it-up memory; checked on iyc and Toby it mostly measured the same thing as streams' chain length.)"""
+    had a keeping-it-up memory; checked on iyc and the second player it mostly measured the same thing as streams' chain length.)"""
     gp = list(m.gap_prev_ms); gn = list(m.gap_next_ms); e = []
     for k in range(len(gp)):
         gs = [g for g in (gp[k], gn[k]) if not pd.isna(g) and g > 0]
@@ -236,11 +236,11 @@ def streams(m, P, FL=None):
     capped chain = chain x LEN_CAP / (chain + LEN_CAP): a soft cap (s19, 2026-11-18), no hard line
     length  = log2(1 + chain): streams' second number (s19), the full chain length, weighted in the fit per result
     The chain count is this skill's run; there is no separate fading memory.
-    s19 calibration (2026-11-18, iyc, Toby, Grog): the old score (LEN_W 3, uncapped log2) overrated long streams for misses.
+    s19 calibration (2026-11-18, iyc, the second player, the third player): the old score (LEN_W 3, uncapped log2) overrated long streams for misses.
     Burst length matters up to ~8 notes; deeper in a long stream players miss LESS than a capped score predicts (misses gather
     at the start), while their timing spreads more. So the score caps the length (LEN_W 1, soft cap ~8) and the full length
     is its own number: weight on stream misses negative, on timing error positive (model.COMBINE ST_LEN_MISS_W,
-    ST_LEN_TIMING_W). On stream misses vs the old score: iyc +1,126, Toby +176, Grog +477 log-likelihood."""
+    ST_LEN_TIMING_W). On stream misses vs the old score: iyc +1,126, the second player +176, the third player +477 log-likelihood."""
     gp = list(m.gap_prev_ms); ang = list(m.angle_prev); turn = list(m.turn_signed); n = len(gp)
     def gate(g): return 0.0 if pd.isna(g) or g <= 0 else 1.0 / (1.0 + (g / P['CHAIN_MS']) ** P['CHAIN_POW'])
     if FL is None: G = [gate(g) for g in gp]
@@ -276,7 +276,7 @@ def spaced_streams(m, P, st_parts, w=None):
     continuity = the weaker of the chain link into the note and the link out of it (tapping carries on through the move);
                  chain length plays no part, so a hard 3-4 note spaced burst scores fully.
     ss_score   = spacing ^ SS_POW x continuity.  In the fit it combines as (jumps x speed x streams) x (1 + SS_W x ss_score)
-                 (model.COMBINE), which is what was checked on iyc and Toby on 2026-11-17."""
+                 (model.COMBINE), which is what was checked on iyc and the second player on 2026-11-17."""
     L = P.get('SLIDER_LENIENCY', 1.0)
     sp = (L * m.leave_r.fillna(m.jump_r).fillna(0).values + (1 - L) * m.jump_r.fillna(0).values) / 2.0
     cont = np.minimum(st_parts[:, 5], st_parts[:, 6])
@@ -288,12 +288,12 @@ def spaced_streams(m, P, st_parts, w=None):
 
 def ss_exit(m, P, ss):
     """s19 (2026-11-18): spaced streams' exit, its own number next to ss_score. A spaced next note due soon raises stream misses
-    on this note, and much more so the faster the tapping: checked on iyc and Toby, the next note's ss_score weight on stream
+    on this note, and much more so the faster the tapping: checked on iyc and the second player, the next note's ss_score weight on stream
     misses rose from about +0.2 under 170 BPM to +1.9 / +2.7 at 230+ BPM (1/4 notes), roughly with BPM^3.
       gate    = 1 / (1 + exp((gap to the next note - EXIT_GAP_MS) / EXIT_SOFT_MS))
       ss_exit = gate x next note's ss_score x (tap rate to the next note / R_REF) ^ EXIT_RATE_POW
     How much it counts is the fit's job (model.COMBINE: SS_EXIT_W, on log(1 + ss_exit), added on the stream-miss link).
-    Size of the effect, beside all skills, jumps' exit and carry-over: iyc +36, Toby +15 log-likelihood on stream misses
+    Size of the effect, beside all skills, jumps' exit and carry-over: iyc +36, the second player +15 log-likelihood on stream misses
     (small but the same direction for both); with the tap rate in it, about twice the gain of the next note's spacing alone."""
     gap = m.gap_next_ms.values.astype(float); out = np.zeros(len(ss))
     for k in range(len(ss) - 1):
@@ -309,7 +309,7 @@ def finger_control(m, P):
              + MIX_W x straight/triplet mix in the last 8 notes + TRIP_W x triplet-type gap
              + CHG_W x rhythm change into the note (|log2 gap ratio|, capped 2)
     fc_score = memory block of effort (KEEP per note, REST_HALF_S), including the note itself: sustained irregular placement.
-    Checked 2026-11-17 on iyc and Toby with tap rate and burst position equal: only syncopation cost both players (off-beat
+    Checked 2026-11-17 on iyc and the second player with tap rate and burst position equal: only syncopation cost both players (off-beat
     notes inside a steady rhythm cost iyc only, likely technique);
     triplet/mixed divisions cost iyc only; rhythm changes cost neither. Odd vs even burst length is NOT here: which one is
     hard depends on technique (single-tap: even; alternate: odd), so it is a player-side term in the fit."""
@@ -334,7 +334,7 @@ def slider_tech(m, P, sl):
     lenient tail), so between checkpoints the path can be cut. For each stretch between consecutive checkpoints:
     the straight-line distance between ball positions beyond SLACK radii (what the follow circle and re-acquiring absorb),
     divided by the time for it. sl_score = the fastest such stretch (radii per second); 0 when every checkpoint is within
-    reach of the last, however fast or long the ball's own path is (87% of sliders for both iyc and Toby).
+    reach of the last, however fast or long the ball's own path is (87% of sliders for both iyc and the second player).
     sl: {note_idx: (seg_d_r, seg_dt_s)} from slider-checkpoints-c1.parquet. Number of checkpoints is exposure (chances to
     break), not difficulty: it belongs to the fit's result link."""
     out = np.zeros(len(m)); nchk = np.zeros(len(m))
@@ -431,7 +431,7 @@ def reading(m, P, pos=None):
 
 def rd_exit(m, P, rd):
     """s19 (2026-11-18): reading's exit, its own number next to rd_score. A hard-to-read next note due soon raises skips and
-    misreads on this note; a next note due later doesn't. Checked on iyc and Toby on skips and wrong-note misses without any
+    misreads on this note; a next note due later doesn't. Checked on iyc and the second player on skips and wrong-note misses without any
     aim-miss kind (so it isn't jumps' exit): weight +0.86 / +0.41 beside all skills, jumps' exit and carry-over, unchanged
     with order ambiguity and distractors beside it, and not explained by what appears on screen around the hit (iyc's
     question, 2026-11-18). No tap rate in it: the effect didn't grow with BPM (unlike spaced streams).
@@ -447,7 +447,7 @@ def rd_exit(m, P, rd):
 def consistency(m, P):
     """s19 (2026-11-18): a placeholder skill for staying consistent through a map. For now its only number is time into the map:
     seconds since the map's first note (real time). On 2026-11-18 aim misses rose later in maps beyond every other score for
-    both players (iyc +483, Toby +187 log-likelihood), while a slow memory of each skill's demand did not explain it. It's the
+    both players (iyc +483, the second player +187 log-likelihood), while a slow memory of each skill's demand did not explain it. It's the
     same for every player at a given note. Its weight in the fit is 0 for now (model.COMBINE: CON_W), iyc's decision, so it
     doesn't change any grade until that is decided."""
     t = m.t_real_ms.values.astype(float)
@@ -459,7 +459,7 @@ def hd(m, P, pos=None):
     queue = notes still to hit that have already faded out when you start moving towards this note (from the positions file)
     gone  = this note had faded out before you started moving towards it (gone_before_move)
     hd_score = HD x (1 + QUEUE_W x log2(1 + queue) + GONE_W x gone)
-    Checked 2026-11-17 within HD plays (iyc 167, Toby 99): both pieces harder for both players, small on misses (+8 to +19),
+    Checked 2026-11-17 within HD plays (iyc 167, the second player 99): both pieces harder for both players, small on misses (+8 to +19),
     clearer on iyc's 100s/50s (+115 / +132)."""
     on = (m.m_hd.fillna(0).values == 1).astype(float); n = len(m); q = np.zeros(n)
     if pos is not None and on.any():
@@ -494,7 +494,7 @@ def flashlight(m, P, pos=None, sl=None):
              minus the light's follow delay (FL_FOLLOW_MS)
     fl_score = FL x (1 + OUT_W x log2(1 + out_r) + LIT_W x max(0, log2(LIT_REF_MS / lit_ms)))
     The light size uses the full-combo combo at each note (the smallest light the map can give); the fit swaps in the
-    play's real combo. NOT checked against results yet: no FL plays for iyc, one for Toby."""
+    play's real combo. NOT checked against results yet: no FL plays for iyc, one for the second player."""
     on = (m.m_fl.fillna(0).values == 1).astype(float); n = len(m)
     out_r = np.zeros(n); lit = np.full(n, 5000.0); combo = fl_combo(m, sl or {}); R = fl_radius(P, combo)
     if pos is not None and on.any():

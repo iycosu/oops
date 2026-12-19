@@ -112,7 +112,7 @@
      1.0
     ],
     "status": "guess",
-    "what": "s19: how much turning back at the note lowers the exit (1 = a full reversal cancels it). iyc and Toby both: reversing is easier than carrying on at an angle"
+    "what": "s19: how much turning back at the note lowers the exit (1 = a full reversal cancels it). iyc and the second player both: reversing is easier than carrying on at an angle"
    },
    "EXIT_GAP_MS": {
     "value": 210.0,
@@ -286,7 +286,7 @@
      10.0
     ],
     "status": "guess",
-    "what": "how much chain length raises the stream score: x log2(1 + capped chain). s19 (2026-11-18): 3 -> 1 with the soft cap; the old uncapped weight 3 overrated long streams for misses (iyc, Toby, Grog)"
+    "what": "how much chain length raises the stream score: x log2(1 + capped chain). s19 (2026-11-18): 3 -> 1 with the soft cap; the old uncapped weight 3 overrated long streams for misses (iyc, the second player, the third player)"
    },
    "ANGLE_W": {
     "value": 0.0,
@@ -378,7 +378,7 @@
      6.0
     ],
     "status": "guess",
-    "what": "s19: how fast the exit grows with tap rate. The next-note effect on stream misses rose roughly with BPM^3 for iyc, more steeply for Toby (2026-11-18)"
+    "what": "s19: how fast the exit grows with tap rate. The next-note effect on stream misses rose roughly with BPM^3 for iyc, more steeply for the second player (2026-11-18)"
    },
    "R_REF": {
     "value": 12.0,
@@ -419,7 +419,7 @@
      3.0
     ],
     "status": "guess",
-    "what": "last 8 notes mix straight and triplet divisions (poly_mix): harder for iyc, not for Toby"
+    "what": "last 8 notes mix straight and triplet divisions (poly_mix): harder for iyc, not for the second player"
    },
    "TRIP_W": {
     "value": 0.5,
@@ -428,7 +428,7 @@
      3.0
     ],
     "status": "guess",
-    "what": "triplet-type gap (1/3, 1/6, 1/12): harder for iyc, not for Toby"
+    "what": "triplet-type gap (1/3, 1/6, 1/12): harder for iyc, not for the second player"
    },
    "CHG_W": {
     "value": 0.25,
@@ -464,7 +464,7 @@
      3.0
     ],
     "status": "guess",
-    "what": "off-beat note the rhythm changes onto (syncopation): harder for both iyc (+234) and Toby (+87)"
+    "what": "off-beat note the rhythm changes onto (syncopation): harder for both iyc (+234) and the second player (+87)"
    },
    "OFF_STEADY_W": {
     "value": 0.0,
@@ -473,7 +473,7 @@
      3.0
     ],
     "status": "guess",
-    "what": "off-beat note inside a steady rhythm (e.g. the in-between notes of a 1/4 stream): harder for iyc only (+687, Toby +1), so likely technique; 0 in the score, player-side in the fit"
+    "what": "off-beat note inside a steady rhythm (e.g. the in-between notes of a 1/4 stream): harder for iyc only (+687, the second player +1), so likely technique; 0 in the score, player-side in the fit"
    }
   },
   "slider_tech": {
@@ -501,7 +501,7 @@
      3.0
     ],
     "status": "guess",
-    "what": "clutter when the note appears (s16): clearly beats clutter at the hit for both players (slopes iyc 1.33 vs 0.14, Toby 0.83 vs 0.22)"
+    "what": "clutter when the note appears (s16): clearly beats clutter at the hit for both players (slopes iyc 1.33 vs 0.14, the second player 0.83 vs 0.22)"
    },
    "SURP_W": {
     "value": 0.5,
@@ -561,7 +561,7 @@
      2.0
     ],
     "status": "guess",
-    "what": "clutter at the hit, on top of clutter at appearance (small for both; more for Toby's wrong-note misses)"
+    "what": "clutter at the hit, on top of clutter at appearance (small for both; more for the second player's wrong-note misses)"
    },
    "SURP2_W": {
     "value": 0.25,
@@ -570,7 +570,7 @@
      2.0
     ],
     "status": "guess",
-    "what": "surprise against the move two back (pattern repetition): harder for iyc (+177), not Toby"
+    "what": "surprise against the move two back (pattern repetition): harder for iyc (+177), not the second player"
    },
    "LEAD_W": {
     "value": 0.3,
@@ -579,7 +579,7 @@
      2.0
     ],
     "status": "guess",
-    "what": "lead time: how long the note has been visible when the previous note is hit (s). Longer = harder for both (iyc +2,105, Toby +241): the approach-rate effect, note by note"
+    "what": "lead time: how long the note has been visible when the previous note is hit (s). Longer = harder for both (iyc +2,105, the second player +241): the approach-rate effect, note by note"
    },
    "DISTR_W": {
     "value": 0.5,
@@ -872,7 +872,7 @@
      6.0
     ],
     "status": "guess",
-    "what": "jumps x (1 + AC_W x ac_score): how much aim control raises jump difficulty (iyc and Toby: about 2)"
+    "what": "jumps x (1 + AC_W x ac_score): how much aim control raises jump difficulty (iyc and the second player: about 2)"
    },
    "SS_W": {
     "value": 2.0,
@@ -881,7 +881,7 @@
      8.0
     ],
     "status": "guess",
-    "what": "(jumps x speed x streams) x (1 + SS_W x ss_score): how much spaced streams adds (iyc and Toby: 1-4)"
+    "what": "(jumps x speed x streams) x (1 + SS_W x ss_score): how much spaced streams adds (iyc and the second player: 1-4)"
    },
    "EXIT_GATE_W": {
     "value": -0.3,
@@ -890,7 +890,7 @@
      1.5
     ],
     "status": "guess",
-    "what": "s19: weight of jumps' exit gate (the next note is due within ~210 ms) on the aim-miss link, added in log-odds, not multiplied. Beside the exit number it is small and negative for both players (2026-11-18: iyc -0.42, Toby -0.23)"
+    "what": "s19: weight of jumps' exit gate (the next note is due within ~210 ms) on the aim-miss link, added in log-odds, not multiplied. Beside the exit number it is small and negative for both players (2026-11-18: iyc -0.42, the second player -0.23)"
    },
    "EXIT_W": {
     "value": 0.6,
@@ -899,7 +899,7 @@
      1.5
     ],
     "status": "guess",
-    "what": "s19: weight of jumps' exit number (gate x log(1 + next move speed) x (1 - EXIT_TURN_W x turn)) on the aim-miss link, added in log-odds. 2026-11-18, beside jumps, all other skills and carry-over: iyc +0.67 (+1,893 log-likelihood with the gate), Toby +0.55 (+341)"
+    "what": "s19: weight of jumps' exit number (gate x log(1 + next move speed) x (1 - EXIT_TURN_W x turn)) on the aim-miss link, added in log-odds. 2026-11-18, beside jumps, all other skills and carry-over: iyc +0.67 (+1,893 log-likelihood with the gate), the second player +0.55 (+341)"
    },
    "SS_EXIT_W": {
     "value": 0.4,
@@ -908,7 +908,7 @@
      2.0
     ],
     "status": "guess",
-    "what": "s19: weight of log(1 + spaced streams' exit) on the stream-miss link, added in log-odds. 2026-11-18, beside all skills, jumps' exit and carry-over: iyc +0.40 (+36 log-likelihood), Toby +0.45 (+15). Small, same direction for both"
+    "what": "s19: weight of log(1 + spaced streams' exit) on the stream-miss link, added in log-odds. 2026-11-18, beside all skills, jumps' exit and carry-over: iyc +0.40 (+36 log-likelihood), the second player +0.45 (+15). Small, same direction for both"
    },
    "RD_EXIT_W": {
     "value": 0.45,
@@ -917,7 +917,7 @@
      1.5
     ],
     "status": "guess",
-    "what": "s19: weight of log(1 + reading's exit) on the reading-miss link (skips and wrong-note misses), added in log-odds. 2026-11-18 on the stored rd_exit, beside all skills, jumps' exit and carry-over: iyc +0.62 (+66 log-likelihood), Toby +0.28 (+23)"
+    "what": "s19: weight of log(1 + reading's exit) on the reading-miss link (skips and wrong-note misses), added in log-odds. 2026-11-18 on the stored rd_exit, beside all skills, jumps' exit and carry-over: iyc +0.62 (+66 log-likelihood), the second player +0.28 (+23)"
    },
    "CON_W": {
     "value": 0.0,
@@ -926,7 +926,7 @@
      1.0
     ],
     "status": "fixed",
-    "what": "s19: weight of consistency (time into the map) in the fit. Held at 0 by iyc's decision (2026-11-18) until it's decided whether lateness in a map belongs in grading; 2026-11-18 it raised aim misses beyond every other score (iyc +483, Toby +187 log-likelihood)"
+    "what": "s19: weight of consistency (time into the map) in the fit. Held at 0 by iyc's decision (2026-11-18) until it's decided whether lateness in a map belongs in grading; 2026-11-18 it raised aim misses beyond every other score (iyc +483, the second player +187 log-likelihood)"
    },
    "ST_LEN_MISS_W": {
     "value": -0.5,
@@ -935,7 +935,7 @@
      0.5
     ],
     "status": "guess",
-    "what": "s19: weight of streams' full chain length (st_length = log2(1 + chain)) on the stream-miss link, added in log-odds. 2026-11-18 beside the capped score: iyc -0.81, Toby -0.59, Grog -0.31 (deeper in a long stream, fewer misses than the capped score predicts)"
+    "what": "s19: weight of streams' full chain length (st_length = log2(1 + chain)) on the stream-miss link, added in log-odds. 2026-11-18 beside the capped score: iyc -0.81, the second player -0.59, the third player -0.31 (deeper in a long stream, fewer misses than the capped score predicts)"
    },
    "ST_LEN_TIMING_W": {
     "value": 0.1,
@@ -944,7 +944,7 @@
      0.5
     ],
     "status": "guess",
-    "what": "s19: weight of st_length on timing error (log |error|) for stream notes. 2026-11-18: iyc +0.19, Toby +0.02, Grog +0.07 (timing spreads the longer a stream goes)"
+    "what": "s19: weight of st_length on timing error (log |error|) for stream notes. 2026-11-18: iyc +0.19, the second player +0.02, the third player +0.07 (timing spreads the longer a stream goes)"
    },
    "SS_LAND_W": {
     "value": 0.0,
