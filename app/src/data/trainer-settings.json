@@ -9,6 +9,9 @@
     "HDDT",
     "HT"
   ],
+  "background_also": [
+    "EZ"
+  ],
   "lighter_shift_points": -80,
   "weak_skills": 3,
   "weak_share": 0.5,

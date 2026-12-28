@@ -693,6 +693,45 @@ pub fn library_step(
     Ok(LibraryProgress { done_now: waiting.len() as i64, remaining, total })
 }
 
+/// The saved setting that lets the app rate the whole library by itself (iyc 2026-12-27): `true` or `false`.
+pub const LIBRARY_BACKGROUND_SETTING: &str = "library_background";
+
+/// How many (map, mods) pairs one background step rates: a few seconds of one core at the lowest priority.
+pub const LIBRARY_BACKGROUND_STEP: i64 = 12;
+
+/// Whether the player switched on rating the whole library in the background. Nothing saved means no.
+pub fn library_background_on(settings: &[Value]) -> bool {
+    settings.iter().find(|s| s["id"] == LIBRARY_BACKGROUND_SETTING).map(|s| s["value"] == true).unwrap_or(false)
+}
+
+/// The mod combinations the background rates the library under, from the trainer's settings file: the
+/// trainers' own (`"mods": ["", "HD", ...]`) and after them those rated in the background only
+/// (`"background_also": ["EZ"]`, iyc 2026-12-27), each once, as written.
+pub fn trainer_mods(settings_text: &str) -> Vec<String> {
+    let v: Value = serde_json::from_str(settings_text).unwrap_or(Value::Null);
+    let mut out: Vec<String> = Vec::new();
+    for m in ["mods", "background_also"].iter().flat_map(|key| v[*key].as_array().into_iter().flatten()).filter_map(Value::as_str) {
+        if !out.iter().any(|have| have == m) {
+            out.push(m.to_string());
+        }
+    }
+    out
+}
+
+/// The order the background goes through the mod combinations (iyc 2026-12-27): every combination without
+/// Hidden first, then Hidden and its combinations; within each group the order they were given in.
+pub fn background_mod_order(mods: &[String]) -> Vec<String> {
+    let hidden = |m: &String| m.as_bytes().chunks(2).any(|pair| pair == b"HD");
+    mods.iter().filter(|m| !hidden(m)).chain(mods.iter().filter(|m| hidden(m))).cloned().collect()
+}
+
+/// One slow step of rating the whole library under every one of `mods`, in `background_mod_order` (all maps
+/// under the first, then the next): `LIBRARY_BACKGROUND_STEP` pairs in one run of the core on one core at the
+/// lowest priority. It is `library_step` with those sizes, so what it stores is what the trainers' own rating stores.
+pub fn library_background_step(core: &Core, conn: &oops_db::Connection, folders: &[&Path], work_folder: &Path, mods: &[String], now: i64, also: &[String]) -> Result<LibraryProgress, String> {
+    library_step(core, conn, folders, work_folder, &background_mod_order(mods), LIBRARY_BACKGROUND_STEP, 1, now, also)
+}
+
 /// Everything the trainer's screens choose from: the counting maps of the
 /// library, and each (map, mods) the core has scored, with its summary.
 pub fn trainer_data(core: &Core, conn: &oops_db::Connection, also: &[String]) -> Result<Value, String> {
@@ -1986,6 +2025,22 @@ mod tests {
     }
 
     #[test]
+    fn the_background_library_switch_and_the_mod_list_are_read() {
+        assert!(!library_background_on(&[]));
+        assert!(!library_background_on(&[serde_json::json!({ "id": "library_background", "value": false })]));
+        assert!(!library_background_on(&[serde_json::json!({ "id": "library_background", "value": "yes" })]));
+        assert!(library_background_on(&[serde_json::json!({ "id": "other", "value": 1 }), serde_json::json!({ "id": "library_background", "value": true })]));
+        assert_eq!(trainer_mods(r#"{"mods": ["", "HD", "HDDT"], "count": 3}"#), vec!["", "HD", "HDDT"]);
+        assert_eq!(trainer_mods(r#"{"mods": ["", "HD"], "background_also": ["EZ", "HD"]}"#), vec!["", "HD", "EZ"]);
+        // the app's own file: the trainers' seven, and Easy for the background
+        let ours = trainer_mods(include_str!("../../../src/data/trainer-settings.json"));
+        assert_eq!(background_mod_order(&ours), vec!["", "HR", "DT", "HT", "EZ", "HD", "HDHR", "HDDT"]);
+        assert!(trainer_mods("not json").is_empty());
+        let order = |mods: &[&str]| background_mod_order(&mods.iter().map(|m| m.to_string()).collect::<Vec<_>>());
+        assert_eq!(order(&["", "HD", "HR", "HDHR", "DT", "HDDT", "HT"]), vec!["", "HR", "DT", "HT", "HD", "HDHR", "HDDT"]);
+    }
+
+    #[test]
     fn the_trainer_scores_library_maps_and_estimates_them() {
         let Some(data) = std::env::var_os("OOPS_TEST_DATA").map(PathBuf::from) else {
             return eprintln!("skipped: OOPS_TEST_DATA is not set");
@@ -2075,5 +2130,15 @@ mod tests {
         assert_eq!(oops_db::purge_trainer_maps(&conn).unwrap(), total);
         assert_eq!(library_waiting(&core, &conn, &mods, &[]).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
         assert_eq!(trainer_data(&core, &conn, &[]).unwrap()["library"].as_array().unwrap().len(), library.len());
+        // the slow background step rates them again, twelve (map, mods) pairs at a time, then finds nothing left
+        let first = library_background_step(&core, &conn, &[&data], &dir.join("background"), &mods, 9, &[]).unwrap();
+        assert_eq!(first, LibraryProgress { done_now: total.min(LIBRARY_BACKGROUND_STEP), remaining: total - total.min(LIBRARY_BACKGROUND_STEP), total });
+        let mut last = first;
+        while last.remaining > 0 {
+            last = library_background_step(&core, &conn, &[&data], &dir.join("background"), &mods, 9, &[]).unwrap();
+            assert!(last.done_now > 0);
+        }
+        assert_eq!(library_background_step(&core, &conn, &[&data], &dir.join("background"), &mods, 9, &[]).unwrap(), LibraryProgress { done_now: 0, remaining: 0, total });
+        assert_eq!(trainer_data(&core, &conn, &[]).unwrap()["maps"].as_array().unwrap().len(), hashes.len() * 2);
     }
 }
