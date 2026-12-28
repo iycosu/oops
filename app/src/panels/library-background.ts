@@ -41,11 +41,10 @@ export function libraryBackgroundBox(): HTMLElement {
   tick = document.createElement("input");
   tick.type = "checkbox";
   tick.disabled = true; // until the saved choice is known
-  label.append(tick, " Slowly rate my whole library in the background");
+  label.append(tick, " Rate the whole library in the background");
   const what = document.createElement("p");
   what.className = "hint";
-  what.textContent =
-    "Rates every map under every mod choice, a few at a time, while oO!ps is open. It uses one processor core at the lowest priority and waits while your plays are judged or your predictions are made. A large library takes many hours; closing the app loses nothing. To rate the mods you allow sooner, use the Rate button.";
+  what.textContent = "Slowly, on one processor core, under every mod combination, while the app is open."; // the wording iyc chose, 2026-12-28
   order = document.createElement("p");
   order.className = "hint";
   line = document.createElement("p");

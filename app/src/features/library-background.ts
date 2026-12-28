@@ -43,7 +43,7 @@ export async function libraryBackground(): Promise<LibraryBackground> {
 export function libraryBackgroundLine(s: Pick<LibraryBackground, "on" | "mods" | "remaining" | "total">): string | null {
   if (!s.total) return null;
   const n = (v: number) => v.toLocaleString("en-US");
-  if (s.remaining <= 0) return `Every map is rated under every mod choice (${n(s.total)} ratings).`;
-  const done = `${n(s.total - s.remaining)} of ${n(s.total)} ratings done, counting all ${s.mods.length} mod choices`; // the trainers' own count above it covers only the mods allowed
+  if (s.remaining <= 0) return `Every map is rated under every mod combination (${n(s.total)} ratings).`;
+  const done = `${n(s.total - s.remaining)} of ${n(s.total)} ratings done, counting all ${s.mods.length} mod combinations`; // the trainers' own count above it covers only the mods allowed
   return s.on ? `${done}.` : `${done}. Not running: the box is not ticked.`;
 }
