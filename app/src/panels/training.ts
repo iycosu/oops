@@ -15,6 +15,8 @@ import { PROMPT_APP, PROMPT_SESSION } from "../data/agent-prompts";
 import { PLAN_FORMAT, PLAN_MARK, matchPlays, parsePlan, tryCounts, type Plan } from "../data/plan";
 import { cancelOpen, nextMap, openWhenFree, setQuickWatch, tryToOpen } from "../data/autonext";
 import { onHotkey } from "../data/hotkey";
+import { LIBRARY_RATED, type Rated } from "../features/library-background";
+import { libraryBackgroundBox, refreshLibraryBackground } from "./library-background";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppProfile, ppTotal, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
@@ -976,6 +978,7 @@ function libraryBox(): HTMLElement {
     button.addEventListener("click", () => (scoring ? pause() : score()));
     box.append(bar, button, el("p", { class: "hint" }, ["This runs in the background at the lowest priority and can be paused; it carries on while you use other tabs. The number of processor cores is the Judging speed in Settings."]));
   }
+  box.append(libraryBackgroundBox());
   return box;
 }
 
@@ -1118,6 +1121,7 @@ async function refresh() {
   const player = currentPlayer();
   if (!player) return paint();
   paint();
+  void refreshLibraryBackground();
   try {
     checkins = await loadCheckins().catch(() => []);
     if (!scoring) progress = await librarySync(allowed());
@@ -1148,6 +1152,16 @@ export function initTraining(panel: HTMLElement) {
     [data, set, note, ppFound, ppNote, ppSearching, ppProgress] = [null, [], "", [], "", false, { done: 0, total: 0 }];
     estimates = new Map();
     if (!root.hidden) refresh();
+  });
+  let ratedSince = 0;
+  document.addEventListener(LIBRARY_RATED, (e) => {
+    // the background rated a few more maps: take them in now and then, keeping the set on screen and what is being typed
+    const step = (e as CustomEvent<Rated>).detail;
+    ratedSince += step.done_now;
+    if (ratedSince < 300 && step.remaining > 0) return;
+    if (root.hidden || scoring || view === "session" || root.contains(document.activeElement)) return; // opening the tab reads it all anyway
+    ratedSince = 0;
+    void refresh();
   });
   void onHotkey(hotkeyNext); // the bound key, pressed anywhere (also inside osu!)
   document.addEventListener("oops:plays-updated", () => {

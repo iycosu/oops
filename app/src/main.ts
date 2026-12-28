@@ -1,5 +1,6 @@
 import { initGlossary, showTerm } from "./panels/glossary";
 import { initPredictionStatus } from "./features/prediction-status";
+import { initLibraryBackground } from "./features/library-background";
 import { initSkills } from "./panels/skills";
 import { initBoards } from "./panels/boards";
 import { initTraining } from "./panels/training";
@@ -124,6 +125,7 @@ window.addEventListener("DOMContentLoaded", () => {
   if (training) initTraining(training);
   initSimilarKey(); // the similar map hotkey, pressed anywhere (also inside osu!)
   initPredictionStatus(); // the history's progress in the top bar (iyc 2026-12-17)
+  void initLibraryBackground(); // the steps of rating the whole library (iyc 2026-12-27)
   const glossary = document.querySelector<HTMLElement>("#glossary");
   if (glossary) initGlossary(glossary);
   // An underlined word on any screen opens its entry in the Glossary.

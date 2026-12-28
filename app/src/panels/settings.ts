@@ -6,6 +6,7 @@ import {
   THEMES,
   ThemeId,
   currentTextSize,
+  getSetting,
   loadTextSize,
   loadTheme,
   saveTextSize,
@@ -14,6 +15,7 @@ import {
   showTheme,
   stepTextSize,
 } from "../data/settings";
+import { LIBRARY_BACKGROUND_SETTING } from "../data/library-background";
 import { DISCORD, openLink } from "../data/links";
 import { checkCore, loadLevels, exportPlays, guestPlaysOn, setGuestPlays, judgeWorkers, mostJudgeWorkers, saveJudgeWorkers, type ExportResult } from "../data/plays";
 import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
@@ -397,7 +399,7 @@ export async function initSettings(panel: HTMLElement) {
   const showData = async () => {
     const p = currentPlayer();
     try {
-      const sizes = await loadSizes();
+      const [sizes, background] = await Promise.all([loadSizes(), getSetting<unknown>(LIBRARY_BACKGROUND_SETTING, false).then((v) => v === true)]);
       const { lines, total } = sizeLines(sizes);
       const table = document.createElement("table");
       table.className = "set-sizes";
@@ -420,7 +422,7 @@ export async function initSettings(panel: HTMLElement) {
       purgeHead.textContent = "Purge map ratings";
       const purgeNote = document.createElement("p");
       purgeNote.className = "hint";
-      purgeNote.textContent = `Forgets the Training tab's ${sizes.ratings.toLocaleString("en-US")} map ratings; rating the library again takes as long as the first time. Nothing else is touched.`;
+      purgeNote.textContent = `Forgets the Training tab's ${sizes.ratings.toLocaleString("en-US")} map ratings; rating the library again takes as long as the first time. Nothing else is touched.${background ? " Rating in the background is switched on in the Training tab, so it starts over by itself." : ""}`;
       const purge = twice("Purge map ratings", `Really forget ${sizes.ratings.toLocaleString("en-US")} ratings? Click again`, async () => {
         const n = await purgeRatings();
         dataStatus.textContent = `${n.toLocaleString("en-US")} ratings forgotten.`;
