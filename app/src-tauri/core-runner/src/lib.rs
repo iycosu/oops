@@ -706,7 +706,7 @@ pub fn library_background_on(settings: &[Value]) -> bool {
 
 /// The mod combinations the background rates the library under, from the trainer's settings file: the
 /// trainers' own (`"mods": ["", "HD", ...]`) and after them those rated in the background only
-/// (`"background_also": ["EZ"]`, iyc 2026-12-27), each once, as written.
+/// (`"background_also": ["EZ", "EZDT", ...]`, iyc 2026-12-27 and 28), each once, as written.
 pub fn trainer_mods(settings_text: &str) -> Vec<String> {
     let v: Value = serde_json::from_str(settings_text).unwrap_or(Value::Null);
     let mut out: Vec<String> = Vec::new();
@@ -2032,9 +2032,9 @@ mod tests {
         assert!(library_background_on(&[serde_json::json!({ "id": "other", "value": 1 }), serde_json::json!({ "id": "library_background", "value": true })]));
         assert_eq!(trainer_mods(r#"{"mods": ["", "HD", "HDDT"], "count": 3}"#), vec!["", "HD", "HDDT"]);
         assert_eq!(trainer_mods(r#"{"mods": ["", "HD"], "background_also": ["EZ", "HD"]}"#), vec!["", "HD", "EZ"]);
-        // the app's own file: the trainers' seven, and Easy for the background
+        // the app's own file: the trainers' seven, and Easy with its combinations for the background
         let ours = trainer_mods(include_str!("../../../src/data/trainer-settings.json"));
-        assert_eq!(background_mod_order(&ours), vec!["", "HR", "DT", "HT", "EZ", "HD", "HDHR", "HDDT"]);
+        assert_eq!(background_mod_order(&ours), vec!["", "HR", "DT", "HT", "EZ", "EZDT", "EZHT", "HD", "HDHR", "HDDT", "EZHD", "EZHDDT"]);
         assert!(trainer_mods("not json").is_empty());
         let order = |mods: &[&str]| background_mod_order(&mods.iter().map(|m| m.to_string()).collect::<Vec<_>>());
         assert_eq!(order(&["", "HD", "HR", "HDHR", "DT", "HDDT", "HT"]), vec!["", "HR", "DT", "HT", "HD", "HDHR", "HDDT"]);
