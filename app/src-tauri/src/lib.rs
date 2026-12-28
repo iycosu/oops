@@ -510,7 +510,7 @@ async fn library_sync(app: tauri::AppHandle, mods: Vec<String>) -> Result<Value,
 /// Held while library maps are being rated, so the trainers' own rating and the background's never rate the same maps twice.
 static LIBRARY_RATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The mod combinations the background rates under: the trainers' own and Easy, from the file the screens read.
+/// The mod combinations the background rates under: the trainers' own, and Easy with its combinations, from the file the screens read.
 fn trainer_mods() -> Vec<String> {
     oops_core_runner::trainer_mods(include_str!("../../src/data/trainer-settings.json"))
 }

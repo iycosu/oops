@@ -34,7 +34,7 @@ export async function initLibraryBackground() {
 export async function libraryBackground(): Promise<LibraryBackground> {
   const real = await loadLibraryBackground();
   if (real) return real;
-  const mods = [...TRAINER.mods, "EZ"];
+  const mods = [...TRAINER.mods, ...TRAINER.background_also];
   const all = [...mods.filter((m) => !m.includes("HD")), ...mods.filter((m) => m.includes("HD"))];
   return { on: (await getSetting<unknown>(LIBRARY_BACKGROUND_SETTING, false)) === true, mods: all, remaining: 7410, total: 9600 };
 }

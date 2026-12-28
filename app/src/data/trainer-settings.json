@@ -10,7 +10,11 @@
     "HT"
   ],
   "background_also": [
-    "EZ"
+    "EZ",
+    "EZDT",
+    "EZHT",
+    "EZHD",
+    "EZHDDT"
   ],
   "lighter_shift_points": -80,
   "weak_skills": 3,
