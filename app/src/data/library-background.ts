@@ -1,6 +1,6 @@
 // Rating the whole library by itself (iyc 2026-12-27): a switch in the saved settings, off until the player
 // turns it on. While it is on, the app's one background worker rates every map of the trainers' library under
-// every mod combination of the trainers (TRAINER.mods: those without Hidden first, then Hidden and its combinations), twelve (map, mods) pairs a step on one
+// every mod combination of the trainers and Easy (TRAINER.mods and TRAINER.background_also: those without Hidden first, then Hidden and its combinations), twelve (map, mods) pairs a step on one
 // processor core at the lowest priority. It works only while the predictions have nothing to do and no plays
 // wait to be judged, and it steps aside whenever the trainers' own "rate the library" is running.
 //
