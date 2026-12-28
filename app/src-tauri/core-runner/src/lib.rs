@@ -710,11 +710,18 @@ pub fn trainer_mods(settings_text: &str) -> Vec<String> {
     v["mods"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
-/// One slow step of rating the whole library under every one of `mods` (all maps under the first, then the
-/// next): `LIBRARY_BACKGROUND_STEP` pairs in one run of the core on one core at the lowest priority. It is
-/// `library_step` with those sizes, so what it stores is what the trainers' own rating stores.
+/// The order the background goes through the mod combinations (iyc 2026-12-27): every combination without
+/// Hidden first, then Hidden and its combinations; within each group the order they were given in.
+pub fn background_mod_order(mods: &[String]) -> Vec<String> {
+    let hidden = |m: &String| m.as_bytes().chunks(2).any(|pair| pair == b"HD");
+    mods.iter().filter(|m| !hidden(m)).chain(mods.iter().filter(|m| hidden(m))).cloned().collect()
+}
+
+/// One slow step of rating the whole library under every one of `mods`, in `background_mod_order` (all maps
+/// under the first, then the next): `LIBRARY_BACKGROUND_STEP` pairs in one run of the core on one core at the
+/// lowest priority. It is `library_step` with those sizes, so what it stores is what the trainers' own rating stores.
 pub fn library_background_step(core: &Core, conn: &oops_db::Connection, folders: &[&Path], work_folder: &Path, mods: &[String], now: i64, also: &[String]) -> Result<LibraryProgress, String> {
-    library_step(core, conn, folders, work_folder, mods, LIBRARY_BACKGROUND_STEP, 1, now, also)
+    library_step(core, conn, folders, work_folder, &background_mod_order(mods), LIBRARY_BACKGROUND_STEP, 1, now, also)
 }
 
 /// Everything the trainer's screens choose from: the counting maps of the
@@ -2017,6 +2024,8 @@ mod tests {
         assert!(library_background_on(&[serde_json::json!({ "id": "other", "value": 1 }), serde_json::json!({ "id": "library_background", "value": true })]));
         assert_eq!(trainer_mods(r#"{"mods": ["", "HD", "HDDT"], "count": 3}"#), vec!["", "HD", "HDDT"]);
         assert!(trainer_mods("not json").is_empty());
+        let order = |mods: &[&str]| background_mod_order(&mods.iter().map(|m| m.to_string()).collect::<Vec<_>>());
+        assert_eq!(order(&["", "HD", "HR", "HDHR", "DT", "HDDT", "HT"]), vec!["", "HR", "DT", "HT", "HD", "HDHR", "HDDT"]);
     }
 
     #[test]

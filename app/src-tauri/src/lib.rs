@@ -538,7 +538,7 @@ fn library_background_step(app: &tauri::AppHandle) -> Result<Option<oops_core_ru
 async fn library_background(app: tauri::AppHandle) -> Result<Value, String> {
     let mods = trainer_mods();
     let p = oops_core_runner::library_waiting(&scoring_core(&app)?, &open_db(&app)?, &mods, &also_statuses(&app)?)?;
-    Ok(serde_json::json!({ "on": library_background_on(&app), "mods": mods, "remaining": p.remaining, "total": p.total }))
+    Ok(serde_json::json!({ "on": library_background_on(&app), "mods": oops_core_runner::background_mod_order(&mods), "remaining": p.remaining, "total": p.total }))
 }
 
 /// The trainer: score a few more maps of the library. Called repeatedly, like `judge_step`.
