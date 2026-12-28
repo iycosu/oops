@@ -693,6 +693,30 @@ pub fn library_step(
     Ok(LibraryProgress { done_now: waiting.len() as i64, remaining, total })
 }
 
+/// The saved setting that lets the app rate the whole library by itself (iyc 2026-12-27): `true` or `false`.
+pub const LIBRARY_BACKGROUND_SETTING: &str = "library_background";
+
+/// How many (map, mods) pairs one background step rates: a few seconds of one core at the lowest priority.
+pub const LIBRARY_BACKGROUND_STEP: i64 = 12;
+
+/// Whether the player switched on rating the whole library in the background. Nothing saved means no.
+pub fn library_background_on(settings: &[Value]) -> bool {
+    settings.iter().find(|s| s["id"] == LIBRARY_BACKGROUND_SETTING).map(|s| s["value"] == true).unwrap_or(false)
+}
+
+/// The trainer's mod combinations, from its settings file (`{"mods": ["", "HD", ...]}`), no mod first as written.
+pub fn trainer_mods(settings_text: &str) -> Vec<String> {
+    let v: Value = serde_json::from_str(settings_text).unwrap_or(Value::Null);
+    v["mods"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+/// One slow step of rating the whole library under every one of `mods` (all maps under the first, then the
+/// next): `LIBRARY_BACKGROUND_STEP` pairs in one run of the core on one core at the lowest priority. It is
+/// `library_step` with those sizes, so what it stores is what the trainers' own rating stores.
+pub fn library_background_step(core: &Core, conn: &oops_db::Connection, folders: &[&Path], work_folder: &Path, mods: &[String], now: i64, also: &[String]) -> Result<LibraryProgress, String> {
+    library_step(core, conn, folders, work_folder, mods, LIBRARY_BACKGROUND_STEP, 1, now, also)
+}
+
 /// Everything the trainer's screens choose from: the counting maps of the
 /// library, and each (map, mods) the core has scored, with its summary.
 pub fn trainer_data(core: &Core, conn: &oops_db::Connection, also: &[String]) -> Result<Value, String> {
@@ -1986,6 +2010,16 @@ mod tests {
     }
 
     #[test]
+    fn the_background_library_switch_and_the_mod_list_are_read() {
+        assert!(!library_background_on(&[]));
+        assert!(!library_background_on(&[serde_json::json!({ "id": "library_background", "value": false })]));
+        assert!(!library_background_on(&[serde_json::json!({ "id": "library_background", "value": "yes" })]));
+        assert!(library_background_on(&[serde_json::json!({ "id": "other", "value": 1 }), serde_json::json!({ "id": "library_background", "value": true })]));
+        assert_eq!(trainer_mods(r#"{"mods": ["", "HD", "HDDT"], "count": 3}"#), vec!["", "HD", "HDDT"]);
+        assert!(trainer_mods("not json").is_empty());
+    }
+
+    #[test]
     fn the_trainer_scores_library_maps_and_estimates_them() {
         let Some(data) = std::env::var_os("OOPS_TEST_DATA").map(PathBuf::from) else {
             return eprintln!("skipped: OOPS_TEST_DATA is not set");
@@ -2075,5 +2109,15 @@ mod tests {
         assert_eq!(oops_db::purge_trainer_maps(&conn).unwrap(), total);
         assert_eq!(library_waiting(&core, &conn, &mods, &[]).unwrap(), LibraryProgress { done_now: 0, remaining: total, total });
         assert_eq!(trainer_data(&core, &conn, &[]).unwrap()["library"].as_array().unwrap().len(), library.len());
+        // the slow background step rates them again, twelve (map, mods) pairs at a time, then finds nothing left
+        let first = library_background_step(&core, &conn, &[&data], &dir.join("background"), &mods, 9, &[]).unwrap();
+        assert_eq!(first, LibraryProgress { done_now: total.min(LIBRARY_BACKGROUND_STEP), remaining: total - total.min(LIBRARY_BACKGROUND_STEP), total });
+        let mut last = first;
+        while last.remaining > 0 {
+            last = library_background_step(&core, &conn, &[&data], &dir.join("background"), &mods, 9, &[]).unwrap();
+            assert!(last.done_now > 0);
+        }
+        assert_eq!(library_background_step(&core, &conn, &[&data], &dir.join("background"), &mods, 9, &[]).unwrap(), LibraryProgress { done_now: 0, remaining: 0, total });
+        assert_eq!(trainer_data(&core, &conn, &[]).unwrap()["maps"].as_array().unwrap().len(), hashes.len() * 2);
     }
 }

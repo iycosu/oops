@@ -507,12 +507,47 @@ async fn library_sync(app: tauri::AppHandle, mods: Vec<String>) -> Result<Value,
     serde_json::to_value(oops_core_runner::library_waiting(&scoring_core(&app)?, &conn, &mods, &also_statuses(&app)?)?).map_err(|e| e.to_string())
 }
 
+/// Held while library maps are being rated, so the trainers' own rating and the background's never rate the same maps twice.
+static LIBRARY_RATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The trainer's mod combinations: the same file the screens read.
+fn trainer_mods() -> Vec<String> {
+    oops_core_runner::trainer_mods(include_str!("../../src/data/trainer-settings.json"))
+}
+
+/// Whether the player switched on rating the whole library in the background (Settings).
+fn library_background_on(app: &tauri::AppHandle) -> bool {
+    store::data_file(app, store::SETTINGS_FILE).and_then(|f| store::load_list(&f, "settings")).map(|s| oops_core_runner::library_background_on(&s)).unwrap_or(false)
+}
+
+/// One slow step of rating the whole library under every mod combination of the trainers. None when the
+/// switch is off or the trainers' own rating is running just now.
+fn library_background_step(app: &tauri::AppHandle) -> Result<Option<oops_core_runner::LibraryProgress>, String> {
+    if !library_background_on(app) {
+        return Ok(None);
+    }
+    let Ok(_one_at_a_time) = LIBRARY_RATING.try_lock() else { return Ok(None) };
+    let data = store::data_dir(app)?;
+    let (archive, osu) = (data.join("archive"), lazer::osu_folder(app)?);
+    oops_core_runner::library_background_step(&scoring_core(app)?, &open_db(app)?, &[&osu, &archive], &data.join("work").join("library-background"), &trainer_mods(), now(), &also_statuses(app)?).map(Some)
+}
+
+/// Where rating the whole library stands: `{ on, mods, remaining, total }`, counted in (map, mods) pairs
+/// over every mod combination of the trainers. Reads only; nothing is rated.
+#[tauri::command]
+async fn library_background(app: tauri::AppHandle) -> Result<Value, String> {
+    let mods = trainer_mods();
+    let p = oops_core_runner::library_waiting(&scoring_core(&app)?, &open_db(&app)?, &mods, &also_statuses(&app)?)?;
+    Ok(serde_json::json!({ "on": library_background_on(&app), "mods": mods, "remaining": p.remaining, "total": p.total }))
+}
+
 /// The trainer: score a few more maps of the library. Called repeatedly, like `judge_step`.
 #[tauri::command]
 async fn library_step(app: tauri::AppHandle, mods: Vec<String>, limit: i64, workers: Option<usize>) -> Result<Value, String> {
     let data = store::data_dir(&app)?;
     let archive = data.join("archive");
     let osu = lazer::osu_folder(&app)?;
+    let _one_at_a_time = LIBRARY_RATING.lock().unwrap_or_else(|e| e.into_inner()); // the background step waits its turn
     let step = oops_core_runner::library_step(
         &scoring_core(&app)?,
         &open_db(&app)?,
@@ -557,6 +592,10 @@ fn chosen_player(app: &tauri::AppHandle) -> Option<i64> {
 /// asked, one step at a time on one core at the lowest priority, each step saved. It looks once a minute
 /// whether there is something to do for the chosen player; while the core has the work switched off, or
 /// something fails, every five minutes. The screens hear `oops:predictions-changed` after a step that did something.
+///
+/// The same worker rates the whole library when the player switched that on (iyc 2026-12-27): only while the
+/// predictions have nothing to do and no plays wait to be judged, twelve (map, mods) pairs a step, on the same
+/// one core at the lowest priority. The screens hear `oops:library-changed` with the progress after each step.
 fn prediction_watch(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(20)); // let the app start first
@@ -567,7 +606,9 @@ fn prediction_watch(app: tauri::AppHandle) {
                 let (archive, osu) = (data.join("archive"), lazer::osu_folder(&app)?);
                 oops_core_runner::prediction_step(&scoring_core(&app)?, &mut open_db(&app)?, user_id, &[&archive, &osu], &data.join("work"), &data.join("model-cache"), now())
             })();
-            let wait = match step.as_ref().map(|p| p.did) {
+            // the library is rated only when the predictions have nothing to do, so the two never share the core
+            let free = !matches!(step.as_ref().map(|p| p.did), Ok("own") | Ok("block") | Ok("waiting"));
+            let mut wait = match step.as_ref().map(|p| p.did) {
                 Ok("own") | Ok("block") => {
                     let _ = app.emit("oops:predictions-changed", step.ok());
                     1
@@ -575,6 +616,16 @@ fn prediction_watch(app: tauri::AppHandle) {
                 Ok("nothing") | Ok("waiting") => 60,
                 _ => 300,
             };
+            if free {
+                match library_background_step(&app) {
+                    Ok(Some(p)) if p.done_now > 0 => {
+                        let _ = app.emit("oops:library-changed", &p);
+                        wait = 1;
+                    }
+                    Ok(_) => wait = wait.min(60), // off, busy or all rated: look again in a minute
+                    Err(_) => {}
+                }
+            }
             std::thread::sleep(std::time::Duration::from_secs(wait));
         }
     });
@@ -826,6 +877,7 @@ pub fn run() {
             trend,
             library_sync,
             library_step,
+            library_background,
             trainer_data,
             alike_library,
             prediction_progress,
