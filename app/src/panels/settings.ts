@@ -22,6 +22,7 @@ import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untrimAll } from "../data/storage";
 import { loadTrainerData } from "../data/trainer";
 import { sourceChooser } from "./source";
+import { claudeLinkChooser } from "./claude-link";
 import { statusChooser } from "./statuses";
 import { SIMILAR_NOTES, hotkeyChooser } from "./hotkey";
 import { SIMILAR_HOTKEY_SETTING } from "../data/hotkey";
@@ -162,6 +163,16 @@ export async function initSettings(panel: HTMLElement) {
   showLast();
   document.addEventListener("oops:similar-said", showLast);
   similarBox.append(similarHead, hotkeyChooser(SIMILAR_HOTKEY_SETTING, SIMILAR_NOTES), similarLast);
+
+  // The folder shared with Claude, in place of pasting (iyc 2026-12-28): off unless switched on
+  const linkBox = document.createElement("section");
+  linkBox.className = "ci-sub";
+  const linkHead = document.createElement("h2");
+  linkHead.textContent = "Claude link folder";
+  const linkNote = document.createElement("p");
+  linkNote.className = "hint";
+  linkNote.textContent = "Lets Claude send a prediction request or a training session as a file. The app handles it as if you had pasted it.";
+  linkBox.append(linkHead, linkNote, claudeLinkChooser());
 
   // Which maps count beyond ranked and approved: off unless ticked, with the disclaimer always in view
   const alsoBox = document.createElement("section");
@@ -540,7 +551,7 @@ export async function initSettings(panel: HTMLElement) {
       coreLine.textContent = `Scoring core: not working. ${err}`;
     });
 
-  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, hotkeyBox, similarBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
+  panel.replaceChildren(heading, playerBox, sourceBox, alsoBox, hotkeyBox, similarBox, linkBox, box, sizeBox, speedBox, strainBox, exportBox, dataBox, talkBox, aboutBox);
 
   try {
     showTextSize(await loadTextSize());
