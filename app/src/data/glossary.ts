@@ -229,7 +229,7 @@ export const TERMS: Term[] = [
     group: "Sessions and check-ins",
     also: ["oops_prediction_request", "AI"],
     text: [
-      "A list of up to 100 maps your AI would like real predictions on before it makes your session. Paste it where a session is pasted (Training, Pasted session). The app saves the answers where your AI can read them, or you can copy them to it.",
+      "A list of up to 100 maps your AI would like real predictions on before it makes your session. Paste it where a session is pasted (Training, Pasted session), or let your AI send it through the Claude link folder (Settings). The app saves the answers where your AI can read them, or you can copy them to it.",
     ],
   },
   {

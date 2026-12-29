@@ -350,3 +350,6 @@
 
 /* rating the whole library in the background (iyc 2026-12-27), under "Your library" */
 .tr-background { margin-top: 16px; }
+
+/* a session from the Claude link folder that waits for the player's yes (iyc 2026-12-28) */
+.tr-waiting { border-color: var(--accent); }

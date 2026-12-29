@@ -18,6 +18,10 @@ import { onHotkey } from "../data/hotkey";
 import { LIBRARY_RATED, type Rated } from "../features/library-background";
 import { libraryBackgroundBox, refreshLibraryBackground } from "./library-background";
 import { TRAINER, ZONE, useReleaseZone, buildSet, estimatePicks, libraryStep, librarySync, loadTrainerData, mapsPp, modName, pickFor, ppProfile, ppTotal, zone, type Ask, type BoardEstimate, type LibraryMap, type Mode, type Pick, type Candidate, type PpPick, type PpSource, type Progress, type TrainerData } from "../data/trainer";
+import { onClaudeSession, CLAUDE_FILE_HANDLED, type ClaudeFileHandled, type ClaudeSession } from "../data/claude-link";
+import { loadPlayer } from "../data/player";
+import { notice } from "../features/notice";
+import { queueKey, readQueue, takeIn, takeOut, type SessionQueue } from "../features/session-queue";
 import { currentPlayer } from "./player";
 import { allPlays } from "./sessions";
 
@@ -714,6 +718,118 @@ function openTry(tries: { map: number }[], i: number) {
     paint();
   });
 }
+/** Make this the session in progress (null: none). The switch that opens maps by itself goes back to off. */
+function holdSession(next: Held | null) {
+  cancelOpen();
+  [autoNext, autoFor, autoSeen, autoNote] = [false, null, null, ""];
+  setQuickWatch(false);
+  held = next;
+}
+
+// ---- sessions from the Claude link folder (iyc 2026-12-28) ----
+
+let queue: SessionQueue = { waiting: [], taken: [] }; // the player's in `heldFor`, read with `held`
+const shortTitle = (plan: Plan) => (plan.title.length > 60 ? `${plan.title.slice(0, 59)}…` : plan.title);
+const triesText = (plan: Plan) => `${plan.tries.length} ${plan.tries.length === 1 ? "try" : "tries"}`;
+
+/** How many tries of the held session are done, by a play or by hand. */
+function heldDone(): number {
+  if (!held) return 0;
+  const mine = matchPlays(held.plan.tries, allPlays(), held.loaded_at);
+  return held.plan.tries.filter((_, i) => held!.ticks[i] ?? mine[i] !== null).length;
+}
+const heldFree = () => !held || heldDone() === held.plan.tries.length;
+
+/** Wait for the plays, which tick tries off, to be read after the app started; not for ever: a player may have none. */
+function playsRead(): Promise<void> {
+  if (allPlays().length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("oops:plays-updated", look);
+      resolve();
+    };
+    const look = () => {
+      if (allPlays().length) finish();
+    };
+    const timer = window.setTimeout(finish, 15_000);
+    document.addEventListener("oops:plays-updated", look);
+  });
+}
+
+/**
+ * Take in a session from the folder. Once this returns the file is never read again, so what it changes is
+ * saved first, and a failed save throws (Claude then gets an error reply). The question to the player is asked
+ * on the tab afterwards, not here.
+ */
+export async function takeClaudeSession(s: ClaudeSession): Promise<void> {
+  let player = await loadPlayer();
+  if (!player) throw new Error("no player is chosen in the app");
+  loadHeld(player.user_id); // the session in progress is otherwise read only when the tab is drawn
+  if (!heldFree()) {
+    await playsRead(); // it may have been finished by plays that are not read yet
+    player = (await loadPlayer()) ?? player;
+    loadHeld(player.user_id);
+  }
+  const { queue: next, what } = takeIn(queue, { id: s.id, raw: s.raw, plan: s.plan }, heldFree());
+  if (what === "again") return;
+  const load: Held | null = what === "load" ? { raw: s.raw, plan: s.plan, loaded_at: Math.floor(Date.now() / 1000), ticks: {} } : null;
+  if (load) localStorage.setItem(heldKey(player.user_id), JSON.stringify(load));
+  localStorage.setItem(queueKey(player.user_id), JSON.stringify(next));
+  queue = next;
+  if (load) {
+    holdSession(load);
+    pasteProblem = "";
+    if (root.hidden) (view = "session"), remember(); // the tab opens on it; a trainer in use is left alone
+    notice(`Training session from Claude loaded: ${shortTitle(s.plan)} (${triesText(s.plan)}). It is in Training, Pasted session.`);
+  } else notice(`A training session from Claude is waiting: ${shortTitle(s.plan)} (${triesText(s.plan)}). Open Training to load it or keep the one you have.`);
+  paint();
+}
+
+/** The question about the oldest waiting session, on every page of the tab. Null when none waits. */
+function waitingBox(): HTMLElement | null {
+  const first = queue.waiting[0];
+  if (!first) return null;
+  const leave = (load: boolean) => {
+    const out = takeOut(queue);
+    if (!out.session) return;
+    queue = out.queue;
+    if (load) {
+      holdSession({ raw: out.session.raw, plan: out.session.plan, loaded_at: Math.floor(Date.now() / 1000), ticks: {} });
+      pasteProblem = "";
+      view = "session";
+      remember();
+      saveHeld();
+    }
+    saveQueue();
+    paint();
+  };
+  const replaces = held && !heldFree();
+  const yes = el("button", { type: "button", class: "set-button", textContent: replaces ? "Replace it" : "Load it" });
+  yes.addEventListener("click", () => leave(true));
+  const no = el("button", { type: "button", class: "set-button", textContent: "Discard the new one", title: "The app forgets this session. Claude's file stays in the folder, but it is not read again." });
+  no.addEventListener("click", () => leave(false));
+  const more = queue.waiting.length - 1;
+  return el("section", { class: "ci-sub tr-waiting" }, [
+    el("h2", {}, ["A session from Claude is waiting"]),
+    el("p", {}, [el("strong", {}, [first.plan.title]), ` (${triesText(first.plan)})`]),
+    el("p", { class: "hint" }, [
+      replaces ? `Replace your session "${held!.plan.title}" with it? You have done ${heldDone()} of its ${triesText(held!.plan)}. The new one waits here until you choose.` : "Load it when you are ready: tries count from then on.",
+      more ? ` ${more} more ${more === 1 ? "waits" : "wait"} after it.` : "",
+    ]),
+    el("div", { class: "tr-planfoot" }, [yes, no]),
+  ]);
+}
+
+function saveQueue() {
+  if (heldFor === null) return;
+  try {
+    localStorage.setItem(queueKey(heldFor), JSON.stringify(queue));
+  } catch {
+    // it holds while the app is open
+  }
+}
+
 let pasteText = "";
 let pasteProblem = "";
 const heldKey = (player: number) => `oops.session.${player}`;
@@ -721,6 +837,11 @@ const heldKey = (player: number) => `oops.session.${player}`;
 function loadHeld(player: number) {
   if (heldFor === player) return;
   [heldFor, held, pasteText, pasteProblem] = [player, null, "", ""];
+  try {
+    queue = readQueue(localStorage.getItem(queueKey(player)));
+  } catch {
+    queue = { waiting: [], taken: [] };
+  }
   try {
     const v = JSON.parse(localStorage.getItem(heldKey(player)) ?? "null") as Held | null;
     if (v && Array.isArray(v.plan?.tries) && typeof v.loaded_at === "number") held = { raw: String(v.raw ?? ""), plan: v.plan, loaded_at: v.loaded_at, ticks: v.ticks ?? {} };
@@ -814,7 +935,7 @@ function pasteBox(): HTMLElement {
   return el("section", { class: "ci-sub tr-controls" }, [
     el("h2", {}, ["Paste a session"]),
     el("p", { class: "hint" }, [
-      "A session made for you, for example by Claude: every try in order, ticked off as you play it.",
+      "A session made for you, for example by Claude: every try in order, ticked off as you play it. Claude can also send it here by itself: see Claude link folder in Settings.",
     ]),
     box,
     ...(pasteProblem ? [el("p", { class: "cs-warn" }, [pasteProblem])] : []),
@@ -834,6 +955,8 @@ function pasteBox(): HTMLElement {
 function sessionView(head: HTMLElement, player: number) {
   loadHeld(player);
   const children: (Node | string)[] = [head, viewSeg()];
+  const waiting = waitingBox();
+  if (waiting) children.push(waiting);
   const request = requestBox(paint); // a prediction request's answers, until closed
   if (request) children.push(request);
   if (!held) return root.replaceChildren(...children, pasteBox(), promptsBox());
@@ -920,10 +1043,7 @@ function sessionView(head: HTMLElement, player: number) {
   const remove = el("button", { type: "button", class: "set-button", textContent: "Remove session", title: "Take this session away and empty the paste box, ready for the next one" });
   remove.addEventListener("click", () => {
     [pasteText, pasteProblem] = ["", ""]; // iyc: the paste box starts empty, ready for the next session
-    cancelOpen();
-    [autoNext, autoFor, autoSeen, autoNote] = [false, null, null, ""];
-    setQuickWatch(false);
-    held = null;
+    holdSession(null);
     saveHeld();
     paint();
   });
@@ -936,7 +1056,7 @@ function sessionView(head: HTMLElement, player: number) {
       el("ol", { class: "tr-plan" }, rows),
       el("div", { class: "tr-planfoot" }, [clear, remove]),
       el("p", { class: "hint" }, [
-        `Play top to bottom. O! opens the map in osu!. A try is ticked when a play of that map made after you loaded the session (${new Date(held.loaded_at * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}) reaches oO!ps: the first such play goes to the map's first row, the next to its second. Only plays that left a replay are seen, so tick a try yourself if it was not picked up. Click a played try to open it in the Play inspector. This list was pasted in: the app did not choose or check the maps.`,
+        `Play top to bottom. O! opens the map in osu!. A try is ticked when a play of that map made after you loaded the session (${new Date(held.loaded_at * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}) reaches oO!ps: the first such play goes to the map's first row, the next to its second. Only plays that left a replay are seen, so tick a try yourself if it was not picked up. Click a played try to open it in the Play inspector. This list came from outside: the app did not choose or check the maps.`,
       ]),
     ]),
     promptsBox(),
@@ -992,7 +1112,9 @@ function paint() {
   ]);
   if (!player) return root.replaceChildren(head, el("p", { class: "empty" }, ["Choose your player first (Settings)."]));
   if (view === "session") return sessionView(head, player.user_id); // works without levels or a rated library
-  if (problem) return root.replaceChildren(head, viewSeg(), el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
+  loadHeld(player.user_id);
+  const waiting = waitingBox();
+  if (problem) return root.replaceChildren(head, viewSeg(), ...(waiting ? [waiting] : []), el("p", { class: "empty" }, [`The trainer can't start: ${problem}`]));
   const children: (Node | string)[] = [head];
   children.push(el("p", { class: "hint" }, ["Ranked maps from your library, by their level against yours in ", termLink("oops-level", "oO!ps points"), ", none from the last ", String(TRAINER.no_repeat_days), " days."]));
   const high = sore();
@@ -1004,6 +1126,8 @@ function paint() {
     return root.replaceChildren(...children, el("p", { class: "empty" }, ["You have no level on any skill yet (see the Skills tab), so there is nothing to choose by."]));
   }
   children.splice(1, 0, viewSeg());
+  const intro = children[2]; // the skill trainer's own introduction
+  if (waiting) children.splice(2, 0, waiting);
   const modChips = () =>
     chips("Mods allowed", TRAINER.mods.map((m) => ({ id: m, text: modName(m) })), mods, (id) => {
       const next = mods.includes(id) ? mods.filter((x) => x !== id) : [...mods, id];
@@ -1016,7 +1140,7 @@ function paint() {
         .catch(() => {});
     });
   if (view === "pp") {
-    children.splice(2, 1); // the skill trainer's own introduction
+    children.splice(children.indexOf(intro), 1);
     const find = el("button", { type: "button", class: "set-button tr-go", textContent: ppFound.length ? "Search again" : "Find pp maps" });
     find.disabled = ppSearching || !data.candidates.some((c) => mods.includes(c.mods));
     find.addEventListener("click", findPp);
@@ -1162,6 +1286,11 @@ export function initTraining(panel: HTMLElement) {
     if (root.hidden || scoring || view === "session" || root.contains(document.activeElement)) return; // opening the tab reads it all anyway
     ratedSince = 0;
     void refresh();
+  });
+  onClaudeSession(takeClaudeSession); // at startup, not when the tab opens: a file can come at any time
+  document.addEventListener(CLAUDE_FILE_HANDLED, (e) => {
+    const { kind, status, error } = (e as CustomEvent<ClaudeFileHandled>).detail;
+    if (kind === "session" && status === "error") notice(`A training session from Claude could not be loaded. ${error ?? ""}`);
   });
   void onHotkey(hotkeyNext); // the bound key, pressed anywhere (also inside osu!)
   document.addEventListener("oops:plays-updated", () => {
