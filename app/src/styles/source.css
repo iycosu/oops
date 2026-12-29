@@ -83,3 +83,11 @@
   align-items: baseline;
   gap: 0.35rem;
 }
+
+/* the Claude link folder's path, whole */
+.src-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

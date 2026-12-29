@@ -1,4 +1,4 @@
-//! The "Claude link folder" (iyc 2026-12-28): a folder the player chose, where Claude drops a prediction
+//! The "Claude link folder" (iyc 2026-12-28): a folder the app makes for itself, where Claude drops a prediction
 //! request or a training session as a file and the app answers with a file.
 //!
 //! Inside it the app makes two folders: `to app` (Claude writes, the app only reads) and `from app` (the app
@@ -26,8 +26,11 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// The saved setting: `{"on": bool, "folder": "<path>"}`. Nothing saved means off.
+/// The saved setting: `{"on": bool}`. Nothing saved means off. A `folder` in it is from the first version, where
+/// the player named one; it is no longer read (iyc 2026-12-29).
 pub const SETTING: &str = "claude_link";
+/// The folder's name, inside the app's own data folder.
+pub const FOLDER: &str = "claude link";
 pub const TO_APP: &str = "to app";
 pub const FROM_APP: &str = "from app";
 /// A larger file is ignored.
@@ -44,11 +47,9 @@ const TIDY_EVERY: Duration = Duration::from_secs(3600);
 pub const HANDLED_FILE: &str = "claude-link.json";
 const HANDLED_KEY: &str = "handled";
 
-/// The folder from the saved settings; None while the link is off or no folder was chosen.
-pub fn chosen_folder(settings: &[Value]) -> Option<PathBuf> {
-    let value = &settings.iter().find(|s| s["id"] == SETTING)?["value"];
-    let folder = value["folder"].as_str()?.trim();
-    (value["on"] == true && !folder.is_empty()).then(|| PathBuf::from(folder))
+/// Whether the player switched the link on.
+pub fn is_on(settings: &[Value]) -> bool {
+    settings.iter().find(|s| s["id"] == SETTING).is_some_and(|s| s["value"]["on"] == true)
 }
 
 /// A file waiting to be handled.
@@ -69,6 +70,7 @@ struct Seen {
 
 /// One link folder being watched.
 pub struct Link {
+    folder: PathBuf,
     to_app: PathBuf,
     from_app: PathBuf,
     record: PathBuf,
@@ -96,41 +98,22 @@ fn plain_folder(path: &Path) -> Result<(), String> {
 }
 
 impl Link {
-    /// Start on a folder: check it, make the two folders inside it and read which ids were handled before.
-    /// `data` is the app's own data folder; `never` are folders the link may not be in or around (osu!'s own).
-    pub fn open(folder: &Path, data: &Path, never: &[PathBuf]) -> Result<Link, String> {
-        if !folder.is_absolute() {
-            return Err("Give the folder's whole path, for example C:\\Users\\you\\Documents\\app link.".to_string());
-        }
-        if !folder.is_dir() {
-            return Err(format!("There is no folder at {}.", folder.display()));
-        }
-        let real = |p: &Path| fs::canonicalize(p).ok();
-        let here = real(folder).ok_or_else(|| format!("can't open {}", folder.display()))?;
-        for no in never.iter().filter_map(|p| real(p)) {
-            if here.starts_with(&no) || no.starts_with(&here) {
-                return Err("That folder is part of an osu! folder, or has one inside it. oO!ps never writes there: choose another.".to_string());
-            }
-        }
+    /// Start on a folder: make it and the two folders inside it, and read which ids were handled before.
+    /// `data` is the app's own data folder.
+    pub fn open(folder: &Path, data: &Path) -> Result<Link, String> {
+        plain_folder(folder)?;
         // a record that can't be read stops the link: without it, old files would be handled again
         let record = data.join(HANDLED_FILE);
         let handled = oops_store::load_list(&record, HANDLED_KEY)?.iter().filter_map(|h| Some((same(h["id"].as_str()?), h["at"].as_u64().unwrap_or(0)))).collect();
-        let link = Link { to_app: folder.join(TO_APP), from_app: folder.join(FROM_APP), record, handled, seen: HashMap::new(), tidied: None };
+        let link = Link { folder: folder.to_path_buf(), to_app: folder.join(TO_APP), from_app: folder.join(FROM_APP), record, handled, seen: HashMap::new(), tidied: None };
         link.folders()?;
         Ok(link)
     }
 
     fn folders(&self) -> Result<(), String> {
+        plain_folder(&self.folder)?;
         plain_folder(&self.to_app)?;
         plain_folder(&self.from_app)
-    }
-
-    pub fn to_app(&self) -> &Path {
-        &self.to_app
-    }
-
-    pub fn from_app(&self) -> &Path {
-        &self.from_app
     }
 
     /// The ids in `to app` that were not handled yet, oldest file first. Opens no file.
@@ -338,19 +321,19 @@ mod tests {
     }
 
     #[test]
-    fn it_is_off_until_switched_on_with_a_folder() {
-        let with = |v: Value| chosen_folder(&[json!({ "id": SETTING, "value": v })]);
-        assert_eq!(chosen_folder(&[]), None);
-        assert_eq!(with(json!({ "on": false, "folder": "/x" })), None);
-        assert_eq!(with(json!({ "on": true, "folder": "  " })), None);
-        assert_eq!(with(json!({ "on": "yes", "folder": "/x" })), None);
-        assert_eq!(with(json!({ "on": true, "folder": " /x " })), Some(PathBuf::from("/x")));
+    fn it_is_off_until_switched_on() {
+        let with = |v: Value| is_on(&[json!({ "id": SETTING, "value": v })]);
+        assert!(!is_on(&[]));
+        assert!(!with(json!({ "on": false })));
+        assert!(!with(json!({ "on": "yes" })));
+        assert!(with(json!({ "on": true })));
+        assert!(with(json!({ "on": true, "folder": "C:\\from the first version" })));
     }
 
     #[test]
     fn the_two_folders_are_made_and_only_json_files_directly_in_one_are_found() {
         let (dir, data) = place("found");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         assert!(dir.join("to app").is_dir() && dir.join("from app").is_dir());
         let to = dir.join("to app");
         fs::write(to.join("a.json"), "{}").unwrap();
@@ -366,7 +349,7 @@ mod tests {
     #[test]
     fn a_file_over_1_mb_is_ignored_and_one_of_exactly_1_mb_is_not() {
         let (dir, data) = place("large");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         fs::write(dir.join("to app/large.json"), vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert!(ids(&mut link).is_empty());
         fs::write(dir.join("to app/just.json"), vec![b' '; MAX_BYTES as usize]).unwrap();
@@ -376,7 +359,7 @@ mod tests {
     #[test]
     fn a_reply_is_written_whole_and_the_request_is_left_alone() {
         let (dir, data) = place("reply");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         let asked = dir.join("to app/2026-12-28-slider-tech-request.json");
         fs::write(&asked, "{\"x\": 1}").unwrap();
         let id = ids(&mut link).remove(0);
@@ -395,7 +378,7 @@ mod tests {
     #[test]
     fn a_handled_id_stays_handled_after_a_restart_even_when_the_reply_is_gone() {
         let (dir, data) = place("restart");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         for id in ["one", "two"] {
             fs::write(dir.join(format!("to app/{id}.json")), "{}").unwrap();
         }
@@ -404,19 +387,19 @@ mod tests {
         link.reply("two", &Reply { status: "working", ..done(None) }).unwrap(); // and the app closes
         fs::remove_file(dir.join("from app/one.json")).unwrap();
         fs::write(dir.join("to app/one.json"), "{\"changed\": true}").unwrap();
-        let mut again = Link::open(&dir, &data, &[]).unwrap();
+        let mut again = Link::open(&dir, &data).unwrap();
         assert_eq!(ids(&mut again), vec!["two"], "only the one that never got its answer");
     }
 
     #[test]
     fn a_final_reply_counts_as_handled_when_the_record_missed_it() {
         let (dir, data) = place("record");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         fs::write(dir.join("to app/one.json"), "{}").unwrap();
         ids(&mut link);
         link.reply("one", &done(None)).unwrap();
         fs::remove_file(data.join(HANDLED_FILE)).unwrap();
-        let mut again = Link::open(&dir, &data, &[]).unwrap();
+        let mut again = Link::open(&dir, &data).unwrap();
         assert!(ids(&mut again).is_empty());
         assert!(fs::read_to_string(data.join(HANDLED_FILE)).unwrap().contains("\"one\""), "and it is noted down again");
     }
@@ -437,7 +420,7 @@ mod tests {
     fn what_was_handled_over_48_hours_ago_is_deleted_at_the_next_start_and_not_repeated() {
         let (dir, data) = place("tidy");
         let (to, from) = (dir.join("to app"), dir.join("from app"));
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         for id in ["Old", "fresh"] {
             fs::write(to.join(format!("{id}.json")), "{}").unwrap();
         }
@@ -452,7 +435,7 @@ mod tests {
         // two days pass and the app starts again
         let record = data.join(HANDLED_FILE);
         oops_store::save_item(&record, HANDLED_KEY, json!({ "id": "Old", "status": "done", "at": unix(SystemTime::now()) - 49 * 3600 })).unwrap();
-        let mut again = Link::open(&dir, &data, &[]).unwrap();
+        let mut again = Link::open(&dir, &data).unwrap();
         assert!(ids(&mut again).is_empty());
         assert_eq!((names(&to), names(&from)), (vec!["fresh.json".to_string()], vec!["fresh.json".to_string()]));
         fs::write(to.join("Old.json"), "{}").unwrap();
@@ -467,7 +450,7 @@ mod tests {
     fn only_the_links_own_leftovers_are_deleted() {
         let (dir, data) = place("keep");
         let (to, from) = (dir.join("to app"), dir.join("from app"));
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         fs::write(to.join("waiting.json"), "{}").unwrap();
         ids(&mut link);
         link.reply("waiting", &Reply { status: "working", ..done(None) }).unwrap();
@@ -493,13 +476,13 @@ mod tests {
     fn a_damaged_record_stops_the_link_instead_of_repeating_everything() {
         let (dir, data) = place("damaged");
         fs::write(data.join(HANDLED_FILE), "{ not json").unwrap();
-        assert!(Link::open(&dir, &data, &[]).is_err());
+        assert!(Link::open(&dir, &data).is_err());
     }
 
     #[test]
     fn a_file_settles_after_five_quiet_seconds_and_a_change_starts_them_again() {
         let (dir, data) = place("settle");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         let file = dir.join("to app/half.json");
         fs::write(&file, "{\"oops").unwrap();
         let start = Instant::now();
@@ -515,7 +498,7 @@ mod tests {
     #[test]
     fn text_that_is_not_utf_8_is_passed_on_as_unreadable() {
         let (dir, data) = place("bytes");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         fs::write(dir.join("to app/odd.json"), [0xff, 0xfe, 0x7b]).unwrap();
         assert_eq!(link.waiting().unwrap()[0].text, None);
     }
@@ -523,7 +506,7 @@ mod tests {
     #[test]
     fn a_reply_goes_only_to_a_file_that_was_found() {
         let (dir, data) = place("names");
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         for id in ["../evil", "..", "never-seen", "/etc/x", "C:x"] {
             assert!(link.reply(id, &done(None)).is_err(), "{id}");
         }
@@ -531,21 +514,18 @@ mod tests {
     }
 
     #[test]
-    fn folders_that_can_not_be_used_say_why() {
-        let (dir, data) = place("folders");
-        let osu = dir.join("osu");
-        fs::create_dir_all(osu.join("files")).unwrap();
-        let why = |p: &Path, never: &[PathBuf]| Link::open(p, &data, never).err().unwrap();
-        assert!(why(Path::new("app link"), &[]).contains("whole path"));
-        assert!(why(&dir.join("nothing"), &[]).contains("There is no folder"));
-        for bad in [&osu, &osu.join("files"), &dir] {
-            assert!(why(bad, &[osu.clone()]).contains("osu! folder"));
-            assert!(!bad.join("to app").exists(), "nothing is made there");
-        }
-        // a folder that only starts with the same letters is another folder
-        let near = dir.join("osu!persoimprove");
-        fs::create_dir(&near).unwrap();
-        assert!(Link::open(&near, &data, &[osu]).is_ok());
+    fn the_folder_itself_is_made_and_made_again_when_it_is_deleted() {
+        let (dir, data) = place("made");
+        fs::remove_dir(&dir).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
+        assert_eq!(names(&dir), ["from app", "to app"]);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(ids(&mut link).is_empty());
+        assert_eq!(names(&dir), ["from app", "to app"]);
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, "a file in its place").unwrap();
+        assert!(link.look().is_err());
+        assert!(Link::open(&dir, &data).err().unwrap().contains("not an ordinary folder"));
     }
 
     #[cfg(unix)]
@@ -555,7 +535,7 @@ mod tests {
         let (dir, data) = place("links");
         let outside = data.join("secret.json");
         fs::write(&outside, "{\"secret\": 1}").unwrap();
-        let mut link = Link::open(&dir, &data, &[]).unwrap();
+        let mut link = Link::open(&dir, &data).unwrap();
         symlink(&outside, dir.join("to app/a.json")).unwrap();
         assert!(ids(&mut link).is_empty());
         fs::write(dir.join("to app/b.json"), "{}").unwrap();
@@ -568,6 +548,6 @@ mod tests {
         fs::remove_dir_all(dir.join("from app")).unwrap();
         symlink(&data, dir.join("from app")).unwrap();
         assert!(link.look().is_err());
-        assert!(Link::open(&dir, &data, &[]).is_err());
+        assert!(Link::open(&dir, &data).is_err());
     }
 }

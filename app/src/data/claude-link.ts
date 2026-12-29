@@ -4,7 +4,8 @@
 // The desktop side (src-tauri/claude-link) looks in the folder once a second, reads the files as text, writes
 // the replies and remembers which ids were handled, also after a restart. It deletes the link's own files 48 hours after they were handled. Here the text is read with the
 // Pasted session box's own parsers, a prediction request is worked out, and a training session is handed to
-// the screen that keeps sessions (`onClaudeSession`). Off until the player switches it on and names a folder.
+// the screen that keeps sessions (`onClaudeSession`). Off until the player switches it on; the app makes the folder
+// itself (iyc 2026-12-29).
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PLAN_MARK, parsePlan, type Plan } from "./plan";
@@ -13,22 +14,15 @@ import { answerPredictionRequest, isPredictionRequest, parsePredictionRequest, t
 import { getSetting, setSetting } from "./settings";
 import { librarySync } from "./trainer";
 
-/** The saved setting's id; its value is a ClaudeLink. */
+/** The saved setting's id; its value is `{ on }`. A `folder` beside it is from the first version and no longer read. */
 export const CLAUDE_LINK_SETTING = "claude_link";
 /** Heard on the page after each file that was handled, with a ClaudeFileHandled as its detail. */
 export const CLAUDE_FILE_HANDLED = "oops:claude-file-handled";
 
-export interface ClaudeLink {
-  on: boolean;
-  /** the folder's whole path; "to app" and "from app" are made inside it */
-  folder: string;
-}
-
 export interface ClaudeLinkStatus {
   on: boolean;
-  /** the two folders, once the link is open */
-  to_app: string | null;
-  from_app: string | null;
+  /** the folder's whole path, also while the link is off; the app makes it, with "to app" and "from app" inside */
+  folder: string | null;
   /** why it does not work, in words for the player; null while it does */
   problem: string | null;
 }
@@ -122,24 +116,18 @@ export function onClaudeSession(take: (s: ClaudeSession) => Promise<void> | void
   takesSessions = take;
 }
 
-export async function loadClaudeLink(): Promise<ClaudeLink> {
-  const v = await getSetting<Partial<ClaudeLink> | null>(CLAUDE_LINK_SETTING, null);
-  return { on: v?.on === true, folder: typeof v?.folder === "string" ? v.folder : "" };
-}
-
-/** Save the setting and start or stop at once. The answer's `problem` says when the folder can't be used. */
-export async function saveClaudeLink(link: ClaudeLink): Promise<ClaudeLinkStatus> {
-  await setSetting(CLAUDE_LINK_SETTING, { on: link.on, folder: link.folder.trim() });
+/** Switch the link on or off, at once. Switching on makes the folder; `problem` says when that failed. */
+export async function setClaudeLink(on: boolean): Promise<ClaudeLinkStatus> {
+  await setSetting(CLAUDE_LINK_SETTING, { on });
   if (isTauri()) return invoke<ClaudeLinkStatus>("claude_link_reload");
   return claudeLinkStatus();
 }
 
-/** Whether the link is on and working. Outside the desktop app it says where the folders would be. */
+/** Whether the link is on and working, and where its folder is. A made-up place outside the desktop app. */
 export async function claudeLinkStatus(): Promise<ClaudeLinkStatus> {
   if (isTauri()) return invoke<ClaudeLinkStatus>("claude_link_status");
-  const { on, folder } = await loadClaudeLink();
-  const open = on && folder !== "";
-  return { on: open, to_app: open ? `${folder}\\to app` : null, from_app: open ? `${folder}\\from app` : null, problem: null };
+  const v = await getSetting<{ on?: unknown } | null>(CLAUDE_LINK_SETTING, null);
+  return { on: v?.on === true, folder: "C:\\Users\\you\\AppData\\Roaming\\app.oops.desktop\\claude link", problem: null };
 }
 
 /** After a reply that could not be written, the file is left alone this long before it is tried again. */

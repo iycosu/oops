@@ -53,6 +53,14 @@ describe("the prompts for an AI agent", () => {
     expect(parsePredictionRequest(block)).toEqual([{ map: 123456, mods: "HD" }]);
   });
 
+  it("name the Claude link folder as the app makes it", () => {
+    const rust = file("app/src-tauri/claude-link/src/lib.rs");
+    const name = (what: string) => new RegExp(`pub const ${what}: &str = "([^"]+)"`).exec(rust)![1];
+    for (const prompt of [PROMPT_APP, PROMPT_SESSION]) expect(prompt, FIX).toContain(`%APPDATA%\\app.oops.desktop\\${name("FOLDER")}`);
+    for (const inside of ["TO_APP", "FROM_APP"]) expect(PROMPT_SESSION, FIX).toContain(`"${name(inside)}"`);
+    expect(PROMPT_APP, FIX).toContain(name("SETTING"));
+  });
+
   it("say nothing about a particular player", () => {
     for (const word of ["iyc", "4049894"]) expect((PROMPT_APP + PROMPT_SESSION).toLowerCase()).not.toContain(word);
     // no path into somebody's own user folder: the prompts name the data folder by %APPDATA% only

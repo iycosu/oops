@@ -1,10 +1,10 @@
-// The "Claude link folder" setting (iyc 2026-12-28): off until the player switches it on and names a folder.
-// The folder's path is pasted, as the osu!stable folder's is.
+// The "Claude link folder" setting (iyc 2026-12-28): off until the player switches it on. The app makes the folder
+// itself and shows where it is (iyc 2026-12-29).
 
-import { claudeLinkStatus, loadClaudeLink, saveClaudeLink, type ClaudeLink, type ClaudeLinkStatus } from "../data/claude-link";
+import { claudeLinkStatus, setClaudeLink, type ClaudeLinkStatus } from "../data/claude-link";
 
 export const CLAUDE_LINK_NOTES = [
-  "Choose a folder that already exists. The app makes two folders in it: \"to app\", where Claude puts its files, and \"from app\", where the app puts its replies.",
+  "Give Claude access to this folder. It puts its files in \"to app\", and the app puts its replies in \"from app\".",
   "A prediction request is answered by itself. A training session is loaded in the Training tab; if you are in the middle of one, the app asks before replacing it.",
   "The files are only read, never run, and each is handled once. A file over 1 MB is ignored, with no reply.",
   "Files the app has handled are deleted after 48 hours, with their replies. A session that waits for you is kept by the app itself.",
@@ -17,7 +17,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""):
   return node;
 }
 
-export function claudeLinkChooser(): HTMLElement {
+export function claudeLinkSwitch(): HTMLElement {
   const box = el("div", "src-box");
   const seg = el("div", "ci-seg");
   seg.setAttribute("role", "group");
@@ -27,17 +27,24 @@ export function claudeLinkChooser(): HTMLElement {
   seg.append(off, on);
 
   const part = el("div", "src-stable");
-  const label = el("label", "", "The folder to share with Claude");
-  const input = el("input");
-  input.type = "text";
-  input.id = "claude-link-folder";
-  input.autocomplete = "off";
-  input.spellcheck = false;
-  label.htmlFor = input.id;
-  const use = el("button", "set-button", "Use this folder");
-  use.type = "button";
+  const label = el("p", "", "The folder the app made");
+  const path = el("code", "src-path"); // text and not a field: the whole path shows, over two lines if need be
+  const copy = el("button", "set-button", "Copy");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(path.textContent ?? "");
+      ok = true;
+    } catch {
+      window.getSelection()?.selectAllChildren(path); // the clipboard is not open to the page: copy the text itself
+      ok = document.execCommand("copy");
+    }
+    copy.textContent = ok ? "Copied" : "Could not copy";
+    window.setTimeout(() => (copy.textContent = "Copy"), 2500);
+  });
   const row = el("div", "src-row");
-  row.append(input, use);
+  row.append(path, copy);
   const notes = el("ul", "src-notes");
   notes.append(...CLAUDE_LINK_NOTES.map((t) => el("li", "", t)));
   part.append(label, row, notes);
@@ -45,68 +52,35 @@ export function claudeLinkChooser(): HTMLElement {
   status.setAttribute("role", "status");
   box.append(seg, part, status);
 
-  let saved: ClaudeLink = { on: false, folder: "" };
-  let open = false; // the folder part is showing: the link is on, or about to be
-  const paint = () => {
-    off.setAttribute("aria-pressed", String(!open));
-    on.setAttribute("aria-pressed", String(open));
-    part.hidden = !open;
+  let isOn = false;
+  const show = (s: ClaudeLinkStatus) => {
+    isOn = s.on;
+    off.setAttribute("aria-pressed", String(!s.on));
+    on.setAttribute("aria-pressed", String(s.on));
+    part.hidden = !s.on;
+    path.textContent = s.folder ?? "";
+    status.textContent = s.on && s.problem ? `Not working: ${s.problem}` : "";
   };
-  const say = (s: ClaudeLinkStatus) => {
-    status.textContent = s.problem ? `Not working: ${s.problem}` : s.on && s.to_app && s.from_app ? `Working. Claude's files go in ${s.to_app}, and the replies are in ${s.from_app}.` : "";
-  };
-  const save = async (next: ClaudeLink) => {
+  const turn = async (to: boolean) => {
+    if (to === isOn) return;
     try {
-      const s = await saveClaudeLink(next);
-      saved = next;
-      say(s);
+      show(await setClaudeLink(to));
     } catch (err) {
       status.textContent = `That could not be saved: ${err}`;
     }
   };
+  off.addEventListener("click", () => void turn(false));
+  on.addEventListener("click", () => void turn(true));
 
-  off.addEventListener("click", () => {
-    open = false;
-    paint();
-    status.textContent = "";
-    if (saved.on) void save({ ...saved, on: false });
-  });
-  on.addEventListener("click", () => {
-    open = true;
-    paint();
-    if (saved.on) return;
-    if (saved.folder) void save({ ...saved, on: true });
-    else {
-      status.textContent = "Not on yet: paste the folder's path, then press Use this folder.";
-      input.focus();
-    }
-  });
-  const choose = () => {
-    const folder = input.value.trim().replace(/^"(.*)"$/, "$1"); // Windows' "Copy as path" puts quotes around it
-    if (!folder) return void (status.textContent = "Paste the folder's path first.");
-    input.value = folder;
-    void save({ on: true, folder });
-  };
-  use.addEventListener("click", choose);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") choose();
-  });
-  // the folder can go away, or come back, while the app runs
-  document.addEventListener("oops:tab-shown", (e) => {
-    if ((e as CustomEvent<string>).detail === "settings" && saved.on) void claudeLinkStatus().then(say, () => {});
-  });
-
-  paint();
-  void (async () => {
-    try {
-      saved = await loadClaudeLink();
-      open = saved.on;
-      input.value = saved.folder;
-      paint();
-      if (saved.on) say(await claudeLinkStatus());
-    } catch (err) {
+  const read = () =>
+    claudeLinkStatus().then(show, (err) => {
       status.textContent = `This setting could not be read: ${err}`;
-    }
-  })();
+    });
+  // something can go wrong with the folder, or come right, while the app runs
+  document.addEventListener("oops:tab-shown", (e) => {
+    if ((e as CustomEvent<string>).detail === "settings") void read();
+  });
+  show({ on: false, folder: null, problem: null });
+  void read();
   return box;
 }

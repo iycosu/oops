@@ -897,10 +897,10 @@ function promptsBox(): HTMLElement {
   return el("section", { class: "ci-sub" }, [
     el("h2", {}, ["Prompts for an AI agent"]),
     el("p", { class: "hint" }, [
-      "Give these two prompts, in order, to an AI agent that can read files on this PC; it answers with a session to paste above. They contain nothing about you.",
+      "Give these two prompts, in order, to an AI agent that can read files on this PC; it answers with a session to paste above, or sends it by itself while the Claude link folder is on (Settings). They contain nothing about you.",
     ]),
     promptField("1. The app and its data", "What oO!ps is, what it measures, and where its files and tables are.", PROMPT_APP),
-    promptField("2. Building a training session", "What to ask you first, how to choose maps from your library, and exactly what to send back.", PROMPT_SESSION),
+    promptField("2. Building a training session", "What to ask you first, how to choose maps from your library, and exactly what to send back, pasted or through the Claude link folder.", PROMPT_SESSION),
   ]);
 }
 

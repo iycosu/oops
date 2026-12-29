@@ -127,7 +127,7 @@ window.addEventListener("DOMContentLoaded", () => {
   initSimilarKey(); // the similar map hotkey, pressed anywhere (also inside osu!)
   initPredictionStatus(); // the history's progress in the top bar (iyc 2026-12-17)
   void initLibraryBackground(); // the steps of rating the whole library (iyc 2026-12-27)
-  void startClaudeLink(); // files from the Claude link folder (iyc 2026-12-28); off until chosen in Settings
+  void startClaudeLink(); // files from the Claude link folder (iyc 2026-12-28); off until switched on in Settings
   const glossary = document.querySelector<HTMLElement>("#glossary");
   if (glossary) initGlossary(glossary);
   // An underlined word on any screen opens its entry in the Glossary.

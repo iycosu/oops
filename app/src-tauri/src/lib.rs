@@ -669,12 +669,21 @@ async fn prediction_request(app: tauri::AppHandle, user_id: i64, maps: Vec<(i64,
     Ok(answers)
 }
 
-/// The Claude link folder (iyc 2026-12-28): the folder chosen in Settings, and what became of opening it.
+/// The Claude link folder (iyc 2026-12-28): whether it is on, and what became of opening it.
 #[derive(Default)]
 struct ClaudeLink {
-    chosen: Option<std::path::PathBuf>,
+    on: bool,
     link: Option<oops_claude_link::Link>,
     problem: Option<String>,
+}
+
+/// The link folder, among the app's own files (iyc 2026-12-29), so it outlives updates of the program.
+///
+/// Known risk, told to iyc before the choice: Windows puts NEW files that a packaged (MSIX) program writes in
+/// AppData in a private copy no other program sees. If Claude runs that way, its files never arrive here and
+/// neither side gets an error. The prompts tell an agent what to do when no reply comes.
+fn claude_link_folder(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(store::data_dir(app)?.join(oops_claude_link::FOLDER))
 }
 
 static CLAUDE_LINK: std::sync::Mutex<Option<ClaudeLink>> = std::sync::Mutex::new(None);
@@ -686,11 +695,9 @@ fn claude_link_slot() -> std::sync::MutexGuard<'static, Option<ClaudeLink>> {
 /// Read the setting and open the folder (at start, and after Settings changed it).
 fn claude_link_open(app: &tauri::AppHandle) -> Result<(), String> {
     let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
-    let mut now = ClaudeLink { chosen: oops_claude_link::chosen_folder(&settings), ..Default::default() };
-    if let Some(folder) = &now.chosen {
-        // osu!'s own folders are read only, always: the link may not be in one
-        let never: Vec<_> = [lazer::osu_folder(app).ok(), oops_stable_reader::chosen_folder(&settings), oops_stable_reader::also_folder(&settings).map(|a| a.folder)].into_iter().flatten().collect();
-        match oops_claude_link::Link::open(folder, &store::data_dir(app)?, &never) {
+    let mut now = ClaudeLink { on: oops_claude_link::is_on(&settings), ..Default::default() };
+    if now.on {
+        match claude_link_folder(app).and_then(|f| oops_claude_link::Link::open(&f, &store::data_dir(app)?)) {
             Ok(link) => now.link = Some(link),
             Err(e) => now.problem = Some(e),
         }
@@ -699,29 +706,26 @@ fn claude_link_open(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn claude_link_now() -> Value {
+fn claude_link_now(app: &tauri::AppHandle) -> Value {
     let slot = claude_link_slot();
-    let l = slot.as_ref();
-    let link = l.and_then(|l| l.link.as_ref());
     serde_json::json!({
-        "on": l.is_some_and(|l| l.chosen.is_some()),
-        "to_app": link.map(|k| k.to_app().to_string_lossy()),
-        "from_app": link.map(|k| k.from_app().to_string_lossy()),
-        "problem": l.and_then(|l| l.problem.clone()),
+        "on": slot.as_ref().is_some_and(|l| l.on),
+        "folder": claude_link_folder(app).ok().map(|f| f.to_string_lossy().into_owned()),
+        "problem": slot.as_ref().and_then(|l| l.problem.clone()),
     })
 }
 
-/// Whether the Claude link is on and working: `{ on, to_app, from_app, problem }`.
+/// Whether the Claude link is on and working: `{ on, folder, problem }`.
 #[tauri::command]
-fn claude_link_status() -> Value {
-    claude_link_now()
+fn claude_link_status(app: tauri::AppHandle) -> Value {
+    claude_link_now(&app)
 }
 
 /// Take in a changed setting; answers like `claude_link_status`.
 #[tauri::command]
 async fn claude_link_reload(app: tauri::AppHandle) -> Result<Value, String> {
     claude_link_open(&app)?;
-    Ok(claude_link_now())
+    Ok(claude_link_now(&app))
 }
 
 /// The files waiting in "to app", as text: `[{ id, text, settled }]`. The screens read them with the parsers
@@ -765,13 +769,13 @@ fn claude_link_watch(app: tauri::AppHandle) {
                 match l.link.as_mut().map(|k| k.look()) {
                     Some(Ok(ids)) => (waiting, l.problem) = (!ids.is_empty(), None),
                     Some(Err(e)) => l.problem = Some(e), // the folder went away: it is looked for again every second
-                    None => closed = l.chosen.is_some(),
+                    None => closed = l.on,
                 }
             }
             if waiting {
                 let _ = app.emit("oops:claude-files", ());
             }
-            // a folder that could not be opened (a drive not there yet) is tried again now and then
+            // a folder that could not be opened is tried again now and then
             since_open = if closed { since_open + 1 } else { 0 };
             if since_open >= 15 {
                 since_open = 0;
