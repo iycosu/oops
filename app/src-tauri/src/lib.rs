@@ -669,6 +669,118 @@ async fn prediction_request(app: tauri::AppHandle, user_id: i64, maps: Vec<(i64,
     Ok(answers)
 }
 
+/// The Claude link folder (iyc 2026-12-28): the folder chosen in Settings, and what became of opening it.
+#[derive(Default)]
+struct ClaudeLink {
+    chosen: Option<std::path::PathBuf>,
+    link: Option<oops_claude_link::Link>,
+    problem: Option<String>,
+}
+
+static CLAUDE_LINK: std::sync::Mutex<Option<ClaudeLink>> = std::sync::Mutex::new(None);
+
+fn claude_link_slot() -> std::sync::MutexGuard<'static, Option<ClaudeLink>> {
+    CLAUDE_LINK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Read the setting and open the folder (at start, and after Settings changed it).
+fn claude_link_open(app: &tauri::AppHandle) -> Result<(), String> {
+    let settings = store::load_list(&store::data_file(app, store::SETTINGS_FILE)?, "settings")?;
+    let mut now = ClaudeLink { chosen: oops_claude_link::chosen_folder(&settings), ..Default::default() };
+    if let Some(folder) = &now.chosen {
+        // osu!'s own folders are read only, always: the link may not be in one
+        let never: Vec<_> = [lazer::osu_folder(app).ok(), oops_stable_reader::chosen_folder(&settings), oops_stable_reader::also_folder(&settings).map(|a| a.folder)].into_iter().flatten().collect();
+        match oops_claude_link::Link::open(folder, &store::data_dir(app)?, &never) {
+            Ok(link) => now.link = Some(link),
+            Err(e) => now.problem = Some(e),
+        }
+    }
+    *claude_link_slot() = Some(now);
+    Ok(())
+}
+
+fn claude_link_now() -> Value {
+    let slot = claude_link_slot();
+    let l = slot.as_ref();
+    let link = l.and_then(|l| l.link.as_ref());
+    serde_json::json!({
+        "on": l.is_some_and(|l| l.chosen.is_some()),
+        "to_app": link.map(|k| k.to_app().to_string_lossy()),
+        "from_app": link.map(|k| k.from_app().to_string_lossy()),
+        "problem": l.and_then(|l| l.problem.clone()),
+    })
+}
+
+/// Whether the Claude link is on and working: `{ on, to_app, from_app, problem }`.
+#[tauri::command]
+fn claude_link_status() -> Value {
+    claude_link_now()
+}
+
+/// Take in a changed setting; answers like `claude_link_status`.
+#[tauri::command]
+async fn claude_link_reload(app: tauri::AppHandle) -> Result<Value, String> {
+    claude_link_open(&app)?;
+    Ok(claude_link_now())
+}
+
+/// The files waiting in "to app", as text: `[{ id, text, settled }]`. The screens read them with the parsers
+/// of the Pasted session box and answer each with `claude_link_reply`.
+#[tauri::command]
+async fn claude_link_files() -> Result<Vec<oops_claude_link::Waiting>, String> {
+    match claude_link_slot().as_mut().and_then(|l| l.link.as_mut()) {
+        Some(link) => link.waiting(),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Write the reply to one file: "working", "done" or "error". The last two are final.
+#[tauri::command]
+async fn claude_link_reply(app: tauri::AppHandle, id: String, status: String, error: Option<String>, answers: Option<Value>) -> Result<(), String> {
+    static STAMP: std::sync::OnceLock<String> = std::sync::OnceLock::new(); // asking the core starts a program: once is enough
+    if STAMP.get().is_none() {
+        if let Some(s) = scoring_core(&app).and_then(|c| c.version()).ok().and_then(|v| v["stamp_text"].as_str().map(str::to_string)) {
+            let _ = STAMP.set(s);
+        }
+    }
+    let version = app.package_info().version.to_string();
+    let reply = oops_claude_link::Reply { status: &status, error: error.as_deref(), answers: answers.as_ref(), app_version: &version, model_stamp: STAMP.get().map(String::as_str) };
+    match claude_link_slot().as_mut().and_then(|l| l.link.as_mut()) {
+        Some(link) => link.reply(&id, &reply),
+        None => Err("the Claude link folder is off".to_string()),
+    }
+}
+
+/// Look in the link folder once a second for as long as the app runs, and tell the screens when a file waits
+/// (`oops:claude-files`). It is done here and not by a timer on the page, because the page's timers slow down
+/// while the window is behind osu!. With the link off it does nothing.
+fn claude_link_watch(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut since_open = 0;
+        let _ = claude_link_open(&app);
+        loop {
+            std::thread::sleep(oops_claude_link::POLL);
+            let (mut waiting, mut closed) = (false, false);
+            if let Some(l) = claude_link_slot().as_mut() {
+                match l.link.as_mut().map(|k| k.look()) {
+                    Some(Ok(ids)) => (waiting, l.problem) = (!ids.is_empty(), None),
+                    Some(Err(e)) => l.problem = Some(e), // the folder went away: it is looked for again every second
+                    None => closed = l.chosen.is_some(),
+                }
+            }
+            if waiting {
+                let _ = app.emit("oops:claude-files", ());
+            }
+            // a folder that could not be opened (a drive not there yet) is tried again now and then
+            since_open = if closed { since_open + 1 } else { 0 };
+            if since_open >= 15 {
+                since_open = 0;
+                let _ = claude_link_open(&app);
+            }
+        }
+    });
+}
+
 /// The player's shape (a description for a player's page); null when there is none yet.
 #[tauri::command]
 async fn player_shape(app: tauri::AppHandle, user_id: i64) -> Result<Value, String> {
@@ -849,7 +961,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let _ = hotkey_read(&handle); // no settings yet, or none readable: no key is bound
             hotkey_watch(handle.clone());
-            prediction_watch(handle);
+            prediction_watch(handle.clone());
+            claude_link_watch(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -884,6 +997,10 @@ pub fn run() {
             play_predictions,
             predict_maps,
             prediction_request,
+            claude_link_status,
+            claude_link_reload,
+            claude_link_files,
+            claude_link_reply,
             player_shape,
             own_learning,
             trainer_estimate,

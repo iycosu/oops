@@ -52,7 +52,7 @@ From `app/`:
 From the repository root, with the private test data cloned and `OOPS_TEST_DATA` pointing at it:
 
 - `python3 -m pytest -q tests` (the core as the app calls it)
-- `cargo test` in `app/src-tauri/db`, `lazer-reader`, `stable-reader`, `core-runner`, `store-core`, `links`, `hotkey`
+- `cargo test` in `app/src-tauri/db`, `lazer-reader`, `stable-reader`, `core-runner`, `store-core`, `links`, `hotkey`, `claude-link`
 
 `app/src-tauri/src/lib.rs` (the commands the screens call) needs the window's libraries to compile. On Linux, with `libwebkit2gtk-4.1-dev` and `librsvg2-dev` installed and an empty folder `app/src-tauri/core-dist/oops-core`, `cargo check` in `app/src-tauri` checks it without a build. Its Windows-only parts are still unproven until a Windows build.
 
