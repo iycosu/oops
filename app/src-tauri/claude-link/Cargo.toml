@@ -1,0 +1,10 @@
+[package]
+name = "oops-claude-link"
+version = "0.1.0"
+description = "The shared folder where Claude drops a prediction request or a training session and the app answers. Kept separate from the window so it can be tested on its own."
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+oops-store = { path = "../store-core" }

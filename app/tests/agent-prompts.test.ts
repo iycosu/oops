@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DESCRIBES, PROMPT_APP, PROMPT_SESSION } from "../src/data/agent-prompts";
 import { BODY_AREAS, GENERAL } from "../src/data/checkins";
 import { PLAN_FORMAT, PLAN_MARK, parsePlan } from "../src/data/plan";
+import { PREDICTION_REQUEST_MARK, parsePredictionRequest } from "../src/data/prediction-request";
 
 // The prompts players hand to an AI agent describe the app's data. When the data changes shape, they
 // go stale without anyone noticing, so each check here names what moved.
@@ -44,6 +45,12 @@ describe("the prompts for an AI agent", () => {
     const block = PROMPT_SESSION.slice(PROMPT_SESSION.indexOf(`{"${PLAN_MARK}"`), PROMPT_SESSION.indexOf("]}") + 2)
       .replace(/<beatmap_id>/, "123456").replace(/<tries in a row, or leave out for 1>/, "2").replace(/<[^>]*>/g, "text");
     expect(parsePlan(block).tries.map((t) => t.map)).toEqual([123456, 123456]);
+  });
+
+  it("show the prediction request the app really reads", () => {
+    const from = PROMPT_SESSION.indexOf(`{"${PREDICTION_REQUEST_MARK}"`);
+    const block = PROMPT_SESSION.slice(from, PROMPT_SESSION.indexOf("]}", from) + 2).replace(/<beatmap_id>/, "123456").replace(/<[^>]*>/g, "HD");
+    expect(parsePredictionRequest(block)).toEqual([{ map: 123456, mods: "HD" }]);
   });
 
   it("say nothing about a particular player", () => {

@@ -24,3 +24,5 @@
 /core-dist/
 /hotkey/target/
 /hotkey/Cargo.lock
+/claude-link/target/
+/claude-link/Cargo.lock

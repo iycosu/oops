@@ -8,6 +8,7 @@
 // done. Changes a test cannot see also belong here: a new tab or file an agent should know about,
 // a field whose meaning changed, a new rule about what the app may touch.
 import { PLAN_FORMAT } from "./plan";
+import { PREDICTION_REQUEST_FORMAT, PREDICTION_REQUEST_MAX } from "./prediction-request";
 
 /** What the prompts were last checked against. Change these only after reading the prompts again. */
 export const DESCRIBES = {
@@ -110,7 +111,11 @@ THE FILES
 In %APPDATA%\app.oops.desktop:
 - oops.db        SQLite database. Almost everything is here (tables below).
 - checkins.json  The player's check-ins: how body and mind felt before a session.
-- settings.json  App settings, including which player is chosen.
+- settings.json  App settings, including which player is chosen. An entry with
+                 the id claude_link names a folder for exchanging files with
+                 you, when the player has switched that on (second message).
+- prediction-answers.json   The answers to the last prediction request.
+- claude-link.json          Which files from the exchange folder were handled.
 - archive\       The app's own copies of replays and beatmap files, stored by
                  hash under archive\files\<a>\<ab>\<hash>. You rarely need these.
 - model-cache\, work\, lazer\, stable\   The app's working files. Leave them alone.
@@ -466,9 +471,41 @@ WHAT TO SEND BACK
    - Valid JSON: double quotes, no trailing commas, no comments.
 3. Under the block, anything the player should know that does not fit in it,
    kept short.
-Do not send files, collections or links to downloads. The app lists the block
+Do not send files, collections or links to downloads, except through the
+exchange folder below. The app lists the block
 as rows, gives each map a button that opens it in osu!, and ticks a try off when
 a play of that map arrives.
+
+ASKING FOR PREDICTIONS
+Before you settle on the maps you can ask the app what it predicts for this
+player on them, at most ${PREDICTION_REQUEST_MAX} maps at a time, with this block:
+
+{"oops_prediction_request": ${PREDICTION_REQUEST_FORMAT},
+ "maps": [
+  {"map": <beatmap_id>, "mods": "<letters, or leave out for none>"}
+ ]}
+
+The player pastes it where a session is pasted, and the answers are written to
+prediction-answers.json in the app's data folder. A map without a prediction
+has a reason instead.
+
+THE EXCHANGE FOLDER (ONLY IF THE PLAYER USES IT)
+If settings.json has an entry claude_link with "on": true, and you can write to
+the folder it names, you can hand over both blocks as files, and nothing has to
+be pasted while the app is open:
+- Write only in "to app" inside that folder. Read the replies in "from app".
+- One block per file, UTF-8, under 1 MB, named <id>.json. Choose an id never
+  used before, such as the date and what it is for: each id is handled once.
+  Write the file as <id>.json.tmp first, then rename it to <id>.json.
+- The reply has the same name: {"id", "status", "error", "app_version",
+  "model_stamp", "answers"}. "working" is followed by "done" or "error".
+  answers holds what prediction-answers.json would. For a session, "done" means
+  it was loaded or is waiting for the player to say yes.
+- The app deletes handled files and its replies after 48 hours. Read a reply
+  before then; you need not clean up.
+- After an error, correct the block and send it under a new id.
+- No reply after half a minute: the app is probably closed, or the file is over
+  1 MB. Say so, and give the player the block to paste instead.
 
 AFTERWARDS: REVIEWING THE SESSION
 When the player comes back and asks how it went, read the new plays (the app
