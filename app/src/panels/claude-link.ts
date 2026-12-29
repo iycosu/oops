@@ -6,7 +6,8 @@ import { claudeLinkStatus, loadClaudeLink, saveClaudeLink, type ClaudeLink, type
 export const CLAUDE_LINK_NOTES = [
   "Choose a folder that already exists. The app makes two folders in it: \"to app\", where Claude puts its files, and \"from app\", where the app puts its replies.",
   "A prediction request is answered by itself. A training session is loaded in the Training tab; if you are in the middle of one, the app asks before replacing it.",
-  "The files are only read, never run, changed or deleted, and each is handled once. A file over 1 MB is ignored, with no reply.",
+  "The files are only read, never run, and each is handled once. A file over 1 MB is ignored, with no reply.",
+  "Files the app has handled are deleted after 48 hours, with their replies. A session that waits for you is kept by the app itself.",
 ];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {

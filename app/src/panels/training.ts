@@ -807,7 +807,7 @@ function waitingBox(): HTMLElement | null {
   const replaces = held && !heldFree();
   const yes = el("button", { type: "button", class: "set-button", textContent: replaces ? "Replace it" : "Load it" });
   yes.addEventListener("click", () => leave(true));
-  const no = el("button", { type: "button", class: "set-button", textContent: "Discard the new one", title: "The app forgets this session. Claude's file stays in the folder, but it is not read again." });
+  const no = el("button", { type: "button", class: "set-button", textContent: "Discard the new one", title: "The app forgets this session, and does not read its file again." });
   no.addEventListener("click", () => leave(false));
   const more = queue.waiting.length - 1;
   return el("section", { class: "ci-sub tr-waiting" }, [
