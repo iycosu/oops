@@ -2,7 +2,7 @@
 // in "to app", and the app handles it as if it had been pasted and answers with a file in "from app".
 //
 // The desktop side (src-tauri/claude-link) looks in the folder once a second, reads the files as text, writes
-// the replies and remembers which ids were handled, also after a restart. Here the text is read with the
+// the replies and remembers which ids were handled, also after a restart. It deletes the link's own files 48 hours after they were handled. Here the text is read with the
 // Pasted session box's own parsers, a prediction request is worked out, and a training session is handed to
 // the screen that keeps sessions (`onClaudeSession`). Off until the player switches it on and names a folder.
 
