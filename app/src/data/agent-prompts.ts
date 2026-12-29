@@ -501,6 +501,8 @@ be pasted while the app is open:
   "model_stamp", "answers"}. "working" is followed by "done" or "error".
   answers holds what prediction-answers.json would. For a session, "done" means
   it was loaded or is waiting for the player to say yes.
+- The app deletes handled files and its replies after 48 hours. Read a reply
+  before then; you need not clean up.
 - After an error, correct the block and send it under a new id.
 - No reply after half a minute: the app is probably closed, or the file is over
   1 MB. Say so, and give the player the block to paste instead.
