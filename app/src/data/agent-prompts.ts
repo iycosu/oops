@@ -28,15 +28,21 @@ build a training session from it.
 FIRST: ASK FOR ACCESS
 Ask the player to give you read access to the app's data folder. On Windows it is
   %APPDATA%\app.oops.desktop
-Everything you need is in there. Treat it as read-only:
-- Never change, move or delete anything in that folder. Open the database
-  read-only. If it is locked because the app is running, work from a copy you
-  make somewhere else.
+Everything you need to read is in there. Treat it as read-only:
+- Never change, move or delete anything in that folder. The one exception is the
+  Claude link folder, below. Open the database read-only. If it is locked
+  because the app is running, work from a copy you make somewhere else.
 - Never touch the osu! game folders. You do not need them.
 - Do not use the osu! website or its API, and do not download maps. Work only
   from this player's own data.
 - The folder can hold plays of other accounts (guest plays). Use only the chosen
   player's, see owner_id below.
+Also ask whether they use the app's Claude link folder (Settings, "Claude link
+folder"). It lets you hand sessions and prediction requests straight to the app,
+with nothing to paste. If they do, also ask for read and write access to
+  %APPDATA%\app.oops.desktop\claude link
+The app makes this folder when the player switches it on; Settings shows its
+path. It is the only place you may write. The second message says how.
 If you cannot get file access, say so and ask the player to tell you what you
 need instead (their levels from the Skills tab, a few maps they have). Do not
 guess numbers.
@@ -111,11 +117,13 @@ THE FILES
 In %APPDATA%\app.oops.desktop:
 - oops.db        SQLite database. Almost everything is here (tables below).
 - checkins.json  The player's check-ins: how body and mind felt before a session.
-- settings.json  App settings, including which player is chosen. An entry with
-                 the id claude_link names a folder for exchanging files with
-                 you, when the player has switched that on (second message).
+- claude link\   For exchanging files with you, when switched on (above).
+- settings.json  App settings, including which player is chosen. The entry
+                 with the id claude_link has {"on": true} while the Claude link
+                 folder is in use (above). Ignore any "folder" in it: it is left
+                 from an older version.
 - prediction-answers.json   The answers to the last prediction request.
-- claude-link.json          Which files from the exchange folder were handled.
+- claude-link.json          Which files from the Claude link folder were handled.
 - archive\       The app's own copies of replays and beatmap files, stored by
                  hash under archive\files\<a>\<ab>\<hash>. You rarely need these.
 - model-cache\, work\, lazer\, stable\   The app's working files. Leave them alone.
@@ -452,8 +460,10 @@ length they asked for, using each map's length and the number of tries.
 WHAT TO SEND BACK
 1. Two or three sentences: what the session is for and how it follows from what
    they asked and what the data shows.
-2. The session as ONE block in exactly this form, inside a code block, so the
-   player can copy it and paste it into oO!ps (Training tab, Pasted session):
+2. The session as ONE block in exactly this form. If you can use the Claude link
+   folder (below), send it there and tell the player its title. If not, show it
+   inside a code block, so the player can copy it and paste it into oO!ps
+   (Training tab, Pasted session):
 
 {"oops_training_session": ${PLAN_FORMAT},
  "title": "<date and what the session trains>",
@@ -471,10 +481,9 @@ WHAT TO SEND BACK
    - Valid JSON: double quotes, no trailing commas, no comments.
 3. Under the block, anything the player should know that does not fit in it,
    kept short.
-Do not send files, collections or links to downloads, except through the
-exchange folder below. The app lists the block
-as rows, gives each map a button that opens it in osu!, and ticks a try off when
-a play of that map arrives.
+Do not send any other files, collections or links to downloads. The app lists
+the block as rows, gives each map a button that opens it in osu!, and ticks a
+try off when a play of that map arrives.
 
 ASKING FOR PREDICTIONS
 Before you settle on the maps you can ask the app what it predicts for this
@@ -485,14 +494,17 @@ player on them, at most ${PREDICTION_REQUEST_MAX} maps at a time, with this bloc
   {"map": <beatmap_id>, "mods": "<letters, or leave out for none>"}
  ]}
 
-The player pastes it where a session is pasted, and the answers are written to
-prediction-answers.json in the app's data folder. A map without a prediction
-has a reason instead.
+Send it through the Claude link folder and the answers come back in the reply. If
+you can't use that folder, the player pastes the block where a session is
+pasted, and the answers are written to prediction-answers.json in the app's
+data folder. A map without a prediction has a reason instead.
 
-THE EXCHANGE FOLDER (ONLY IF THE PLAYER USES IT)
-If settings.json has an entry claude_link with "on": true, and you can write to
-the folder it names, you can hand over both blocks as files, and nothing has to
-be pasted while the app is open:
+THE CLAUDE LINK FOLDER
+Use it when the player has switched it on in the app's Settings and you can
+write to it: %APPDATA%\app.oops.desktop\claude link. If it is not there, it is
+switched off, or the player can copy its path from Settings. Do not make it
+yourself.
+While the app is open it handles both blocks from there by itself:
 - Write only in "to app" inside that folder. Read the replies in "from app".
 - One block per file, UTF-8, under 1 MB, named <id>.json. Choose an id never
   used before, such as the date and what it is for: each id is handled once.
@@ -500,12 +512,21 @@ be pasted while the app is open:
 - The reply has the same name: {"id", "status", "error", "app_version",
   "model_stamp", "answers"}. "working" is followed by "done" or "error".
   answers holds what prediction-answers.json would. For a session, "done" means
-  it was loaded or is waiting for the player to say yes.
+  it is loaded in the Training tab or, when the player is in the middle of
+  another one, waits there until they choose. Tell them to look there.
+- The app looks once a second. "working" comes within seconds; 100 maps that were
+  never predicted before can take a minute after that.
 - The app deletes handled files and its replies after 48 hours. Read a reply
-  before then; you need not clean up.
+  before then, and leave the cleaning up to the app.
 - After an error, correct the block and send it under a new id.
-- No reply after half a minute: the app is probably closed, or the file is over
-  1 MB. Say so, and give the player the block to paste instead.
+- No reply at all after half a minute: the app is probably closed, the folder is
+  switched off, or the file is over 1 MB. Ask the player. A file left there is
+  handled when the app is next opened, so do not send it a second time.
+- If the app is open, the folder is switched on and still nothing comes back,
+  your files may not be reaching it: Windows keeps new files that some programs
+  write in AppData in a private copy only they can see. Have the player look in
+  "to app" with File Explorer. If your file is not there, stop using the folder
+  and give them the blocks to paste.
 
 AFTERWARDS: REVIEWING THE SESSION
 When the player comes back and asks how it went, read the new plays (the app

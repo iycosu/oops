@@ -45,6 +45,7 @@ const PARTS: [RegExp, string][] = [
   [/^work$/, "Working files"],
   [/^checkins/, "Check-ins"],
   [/^settings/, "Settings"],
+  [/^claude.link/, "Files exchanged with Claude"],
 ];
 
 /** The sizes as lines to show, largest first, with a total. */

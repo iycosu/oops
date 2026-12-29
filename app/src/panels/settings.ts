@@ -22,7 +22,7 @@ import { currentPlayer, openPlayerPicker, playerLabel } from "./player";
 import { loadSizes, purgeRatings, sizeLines, sizeText, trimMaps, trimPlan, untrimAll } from "../data/storage";
 import { loadTrainerData } from "../data/trainer";
 import { sourceChooser } from "./source";
-import { claudeLinkChooser } from "./claude-link";
+import { claudeLinkSwitch } from "./claude-link";
 import { statusChooser } from "./statuses";
 import { SIMILAR_NOTES, hotkeyChooser } from "./hotkey";
 import { SIMILAR_HOTKEY_SETTING } from "../data/hotkey";
@@ -172,7 +172,7 @@ export async function initSettings(panel: HTMLElement) {
   const linkNote = document.createElement("p");
   linkNote.className = "hint";
   linkNote.textContent = "Lets Claude send a prediction request or a training session as a file. The app handles it as if you had pasted it.";
-  linkBox.append(linkHead, linkNote, claudeLinkChooser());
+  linkBox.append(linkHead, linkNote, claudeLinkSwitch());
 
   // Which maps count beyond ranked and approved: off unless ticked, with the disclaimer always in view
   const alsoBox = document.createElement("section");
